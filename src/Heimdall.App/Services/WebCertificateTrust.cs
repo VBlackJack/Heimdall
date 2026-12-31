@@ -88,27 +88,7 @@ public sealed class WebCertificateTrust
 
     /// <summary>Splits a store key back into the host and port <see cref="FtpsCertificateStore"/> takes.</summary>
     internal static bool TryParseKey(string? key, out string host, out int port)
-    {
-        host = string.Empty;
-        port = 0;
-        if (string.IsNullOrWhiteSpace(key))
-        {
-            return false;
-        }
-
-        int separator = key.LastIndexOf(':');
-        if (separator <= 0
-            || !int.TryParse(key.AsSpan(separator + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out port)
-            || port is < 1 or > 65535)
-        {
-            port = 0;
-            return false;
-        }
-
-        // The store brackets an IPv6 literal itself, so the brackets come off here.
-        host = key[..separator].Trim('[', ']');
-        return host.Length > 0;
-    }
+        => FtpsCertificateStore.TryParseKey(key, out host, out port);
 
     internal WebCertificateVerdict Evaluate(string host, int port, string fingerprint)
     {

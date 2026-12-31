@@ -421,7 +421,10 @@ public sealed class ServerItemViewModelLocalizationTests
     }
 
     /// <summary>
-    /// The dot, its tooltip and the spoken name have to take the same branch.
+    /// With a reachability verdict, the dot, its tooltip and the spoken name take the same branch.
+    /// Without one (HealthState.Initial, the usual case with the probes off), the tooltip and the
+    /// name give the connection state, while the dot stays an empty ring unless the session state
+    /// colours it (see StatusDescribesConnectionState in ServerItemViewModel).
     /// </summary>
     /// <remarks>
     /// They render it differently on purpose - the tooltip carries the longer explanation, the
@@ -688,6 +691,42 @@ public sealed class ServerItemViewModelLocalizationTests
         Assert.NotEqual(viewModel.HealthTooltipText, viewModel.ConnectionStateDisplayName);
         Assert.Contains(viewModel.HealthTooltipText, viewModel.AccessibleName, StringComparison.Ordinal);
         Assert.DoesNotContain(viewModel.ConnectionStateDisplayName, viewModel.AccessibleName, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// With the background probes off, the usual case, no row ever gets a verdict: it says the
+    /// session state rather than "Unknown · never". A verdict, even an Unknown one, is still said.
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    [InlineData("es")]
+    public async Task NeverProbedRow_SaysTheSessionState_AndARealVerdictIsStillSaid(string locale)
+    {
+        LocalizationManager localizer = await CreateLocalizerAsync(locale);
+        ServerItemViewModel viewModel = ServerItemViewModel.FromDto(
+            CreateSshServer(),
+            connectionState: "Disconnected",
+            localizer: localizer);
+        string disconnected = localizer["SessionStatusDisconnected"];
+
+        Assert.False(viewModel.StatusShowsConnectionState);
+        Assert.Equal(disconnected, viewModel.StatusTooltipText);
+        Assert.Contains(disconnected, viewModel.AccessibleName, StringComparison.Ordinal);
+        Assert.DoesNotContain(localizer["HealthStatusUnknown"], viewModel.AccessibleName, StringComparison.Ordinal);
+        Assert.DoesNotContain(localizer["HealthLastCheckedNever"], viewModel.AccessibleName, StringComparison.Ordinal);
+
+        viewModel.HealthState = new HealthState(HealthStatus.Unknown, DateTime.UtcNow, null, "behind-gateway");
+
+        Assert.Equal(viewModel.HealthTooltipText, viewModel.StatusTooltipText);
+        Assert.Contains(localizer["HealthReasonBehindGateway"], viewModel.StatusTooltipText, StringComparison.Ordinal);
+        Assert.Contains(viewModel.HealthTooltipText, viewModel.AccessibleName, StringComparison.Ordinal);
+
+        // The probes switched off again: the verdict is withdrawn and the state is said again.
+        viewModel.HealthState = HealthState.Initial;
+
+        Assert.Equal(disconnected, viewModel.StatusTooltipText);
+        Assert.Contains(disconnected, viewModel.AccessibleName, StringComparison.Ordinal);
     }
 
     [Fact]

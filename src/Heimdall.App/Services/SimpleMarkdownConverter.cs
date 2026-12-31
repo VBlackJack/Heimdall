@@ -67,8 +67,12 @@ public static partial class SimpleMarkdownConverter
     [GeneratedRegex(@"`([^`]+)`")]
     private static partial Regex InlineCodeRegex();
 
-    [GeneratedRegex(@"!\[(.*?)\]\((.+?)\)")]
+    [GeneratedRegex(@"!\[(.*?)\]\((.+?)(?:\s+""(?<title>(?:\\.|[^""\\])*)"")?\)")]
     private static partial Regex InlineImageRegex();
+
+    // A Markdown backslash escape: a backslash in front of an ASCII punctuation character.
+    [GeneratedRegex(@"\\([!-/:-@\[-`{-~])")]
+    private static partial Regex BackslashEscapeRegex();
 
     [GeneratedRegex(@"\[(.*?)\]\((.+?)\)")]
     private static partial Regex InlineLinkRegex();
@@ -278,8 +282,7 @@ public static partial class SimpleMarkdownConverter
 
             if (indent > baseIndent)
             {
-                var nestedOrdered = OrderedItemRegex().IsMatch(line);
-                index = AppendList(lines, index, builder, nestedOrdered);
+                index = AppendIndentedContent(lines, index, builder);
                 continue;
             }
 
@@ -330,6 +333,29 @@ public static partial class SimpleMarkdownConverter
 
         builder.AppendLine(ordered ? "</ol>" : "</ul>");
         return index;
+    }
+
+    /// <summary>
+    /// Appends what is indented under an open list item: a nested list, a fenced code block, or
+    /// otherwise a continuation line of the item. Always consumes at least one line.
+    /// </summary>
+    private static int AppendIndentedContent(IReadOnlyList<string> lines, int index, StringBuilder builder)
+    {
+        var line = lines[index];
+        var ordered = OrderedItemRegex().IsMatch(line);
+        if (ordered || TaskItemRegex().IsMatch(line) || BulletItemRegex().IsMatch(line))
+        {
+            return AppendList(lines, index, builder, ordered);
+        }
+
+        var fence = FenceRegex().Match(line);
+        if (fence.Success)
+        {
+            return AppendCodeBlock(lines, index, fence.Groups["lang"].Value, builder);
+        }
+
+        builder.Append("<br />").Append(ConvertInline(line.Trim()));
+        return index + 1;
     }
 
     private static int GetIndentLevel(string line)
@@ -414,8 +440,10 @@ public static partial class SimpleMarkdownConverter
         {
             var alt = match.Groups[1].Value;
             var url = match.Groups[2].Value;
+            var title = BackslashEscapeRegex().Replace(match.Groups["title"].Value, "$1");
+            var titleAttribute = title.Length == 0 ? string.Empty : $" title=\"{WebUtility.HtmlEncode(title)}\"";
             return IsAllowedUrl(url, isImage: true)
-                ? Store($"""<img src="{WebUtility.HtmlEncode(url)}" alt="{WebUtility.HtmlEncode(alt)}" />""")
+                ? Store($"""<img src="{WebUtility.HtmlEncode(url)}" alt="{WebUtility.HtmlEncode(alt)}"{titleAttribute} />""")
                 : Store(WebUtility.HtmlEncode(alt));
         });
         value = NoteLinkRegex().Replace(value, match =>

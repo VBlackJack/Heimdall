@@ -43,6 +43,9 @@ internal abstract class LabeledConfirmDialogServiceBase
     /// <summary>The answer the labeled overload gives.</summary>
     public bool Answer { get; set; }
 
+    /// <summary>Answers each labeled question on its own, for an act that asks two.</summary>
+    public Func<LabeledConfirmCall, bool>? AnswerFor { get; set; }
+
     /// <summary>The title of every call that reached the plain 3-arg overload, in order.</summary>
     public List<string> PlainTitles { get; } = [];
 
@@ -149,7 +152,7 @@ internal abstract class LabeledConfirmDialogServiceBase
     {
         LabeledCalls.Add(call);
         WhileOpen?.Invoke();
-        return Task.FromResult(Answer);
+        return Task.FromResult(AnswerFor?.Invoke(call) ?? Answer);
     }
 }
 

@@ -82,16 +82,19 @@ identifiants des clients SSH et RDP de bureau, celui-ci compris.
 ### DACL de la mémoire partagée Pageant
 
 `PageantClient.SendMessage` crée un file mapping nommé avec **deux couches de
-durcissement** contre l'espionnage userland au sein de la même session :
+durcissement** :
 
 1. **DACL self-only** via `SecurityAttributesScope.CreateSelfOnly` - le handle
    de mapping est créé avec un `SECURITY_ATTRIBUTES` explicite dont le SDDL est
-   `D:P(A;;FA;;;<currentUserSid>)`, refusant l'accès y compris aux autres
-   processus exécutés sous le **même** utilisateur Windows.
+   `D:P(A;;FA;;;<currentUserSid>)`. Il écarte les autres comptes. Il n'écarte
+   pas les autres programmes du même compte Windows : Windows vérifie le SID de
+   l'appelant, pas le processus, et Pageant lui-même lit le mapping grâce à ce
+   droit.
 2. **Nom de mapping cryptographiquement aléatoire** -
    `RandomNumberGenerator.GetHexString(16)` fournit 64 bits d'entropie dans le
    nom du mapping, ce qui met en échec l'énumération opportuniste par un
-   processus malveillant connaissant le PID de Heimdall.
+   processus malveillant connaissant le PID de Heimdall. Face à un programme du
+   même compte, devoir découvrir ce nom est le seul obstacle.
 
 La poignée de main IPC vérifie en outre que la fenêtre Pageant appartient à un
 processus dont le nom figure dans la liste blanche de confiance
@@ -540,7 +543,9 @@ stockée. Accepter la nouvelle clé ou ne lui faire confiance que pour une
 session demande un clic explicite. L'invite de certificat FTPS n'est qu'une
 invite de première utilisation : un certificat FTPS qui a changé est refusé
 sans invite, et approuver un remplaçant passe par la suppression du
-certificat enregistré. Remplacer une clé ne reporte jamais l'ancien blob de clé publique :
+certificat enregistré, dans `Paramètres > Sécurité > Certificats FTPS`. Un
+certificat approuvé pour une session reste en mémoire et n'y figure pas :
+redémarrer Heimdall l'oublie. Remplacer une clé ne reporte jamais l'ancien blob de clé publique :
 l'entrée porte la nouvelle empreinte avec le blob de l'appelant ou aucun, si
 bien que l'export known_hosts ne peut jamais réécrire une clé que
 l'utilisateur vient de rejeter. Accepter une clé qui a changé enregistre la
@@ -1184,8 +1189,16 @@ Elle n'atteint pas non plus tout ce qui ressemble aux outils d'un pack. Limites 
 
 ### Politique de machine des sondes de joignabilité
 
-Heimdall colore la pastille de chaque session en ouvrant une connexion vers son serveur à
-intervalle régulier (voir *Sondes en arrière-plan* dans
+Les sondes de joignabilité en arrière-plan sont désactivées par défaut : l'utilisateur les active
+dans `Paramètres > Avancé > Diagnostics`, le choix est ensuite conservé, et **Tester
+l'accessibilité**, dans le menu du clic droit d'une session, contrôle une session à la demande. Les
+installations où elles étaient actives avant ce changement de valeur par défaut les voient coupées
+une fois. Un administrateur qui les veut actives pour les nouveaux utilisateurs écrit
+`"sessionHealthProbesEnabled": true` dans `config/settings.default.json` ; l'ancienne clé,
+`sessionHealthMonitorEnabled`, n'a aucun effet.
+
+Quand elles sont actives, Heimdall colore la pastille de chaque session en ouvrant une connexion vers
+son serveur à intervalle régulier (voir *Sondes en arrière-plan* dans
 [SETTINGS-FAQ.md](SETTINGS-FAQ.md#sondes-en-arrière-plan)). Sur une machine de rebond partagée par
 plusieurs personnes, chaque Heimdall ouvert sonde sa propre liste de sessions, toute la journée et
 depuis une seule adresse. Les sessions derrière une passerelle, et les sessions WinRM, Citrix et de
@@ -1213,7 +1226,7 @@ change :
 Background reachability probes: off; set by: organisation; interval: 60 s; targets: 0
 ```
 
-`set by` vaut `user` (l'utilisateur) ou `organisation`, et `targets` est le nombre de sessions
+`set by` vaut `user` (l'utilisateur, valeur par défaut comprise) ou `organisation`, et `targets` est le nombre de sessions
 sondées à chaque intervalle. La ligne ne nomme jamais un hôte, un utilisateur ni une session.
 
 Pour reconnaître une sonde dans le journal d'un serveur ou d'un pare-feu : elle ouvre une connexion
@@ -1707,8 +1720,9 @@ puisse être présenté. Une clé trouvée dans aucun agent est refusée, sans r
 sur les autres clés. Le choix limite les clés d'agent seulement : il n'agit ni
 sur un mot de passe enregistré, ni sur un fichier de clé, ni sur
 l'authentification interactive au clavier. La valeur est locale à la machine :
-l'assainisseur des profils partagés la retire, tout import l'efface et l'export
-des réglages la supprime. Avec le transfert d'agent activé, l'hôte distant peut
+l'assainisseur des profils partagés la retire, aucun import
+ne la reprend d'un fichier (un remplacement JSON de même destination garde celle
+enregistrée ici) et l'export des réglages la supprime. Avec le transfert d'agent activé, l'hôte distant peut
 quand même utiliser toutes les clés de l'agent, quelle que soit la clé désignée
 par la session. Sur le chemin Plink (transfert d'agent avec Pageant, nouvel
 essai après un échec du client intégré), la clé est remise à Plink sous la forme
@@ -1955,7 +1969,8 @@ d'éviter toute fuite DNS split-horizon.
   l'analyse à 4 096 caractères par segment. Les messages WebView2
   `last-cmd-output:` OSC 133 propagent l'état de troncature vers
   `MaskedCopyDialogViewModel` et sont journalisés uniquement par leur longueur.
-  Un enregistrement arrêté par une déconnexion ou une fermeture d'onglet est
+  Un enregistrement arrêté par une déconnexion ou une fermeture d'onglet, ou arrêté
+  à la main puis dont l'export échoue ou est refusé par le masquage, est
   conservé par `LastCastRecordingStore` pour une action ultérieure "Exporter le
   dernier enregistrement" : un seul emplacement, en mémoire gérée uniquement
   (jusqu'à 32 Mio), jamais écrit sur disque. Les secrets saisis avec écho restent
@@ -2088,7 +2103,13 @@ d'éviter toute fuite DNS split-horizon.
   l'approbation enregistrée de ses commandes actuelles), la tentative
   s'arrête avant de se connecter, la chaîne prend fin et l'onglet dit que ses
   commandes post-connexion demandent une confirmation ; **Reconnecter** pose la
-  question habituelle. Les étapes ne s'exécutent qu'avec le client intégré :
+  question habituelle. Dans un volet scindé, des étapes post-connexion non
+  approuvées n'arrêtent pas la tentative : le volet se reconnecte, les étapes
+  ne sont pas lancées et la barre d'état le dit. Un volet scindé est ici un
+  terminal qui partage son onglet avec une autre session, ou qui a été échangé
+  avec son panneau SFTP ; un terminal qui n'a que son propre panneau SFTP à côté
+  de lui se comporte comme un onglet normal, où la tentative s'arrête comme
+  ci-dessus. Les étapes ne s'exécutent qu'avec le client intégré :
   un profil OpenSSH ou à client externe dont les seules commandes non
   approuvées sont ses étapes post-connexion se reconnecte quand même ; ces
   clients n'exécutent jamais les étapes. Cas limite connu : quand le client intégré échoue puis que
@@ -2273,6 +2294,18 @@ relancé.
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
 
 L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP, redirection USB RDP, redirection de la webcam RDP et redirection des ports COM RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut). NLA est importé tel que le fichier l'indique, mais l'aperçu d'import signale un profil dont le fichier le désactive. Quand un fichier `.rdp` remplace un profil existant et change son protocole, son hôte, son port, sa passerelle Bureau à distance ou son compte, les mots de passe enregistrés pour cet hôte sont effacés, pour qu'un fichier ne puisse pas détourner un mot de passe stocké vers une autre machine ; le récapitulatif d'import dit combien ont été effacés.
+
+Un export JSON ne contient aucun secret. Quand un import JSON remplace un profil, chaque
+secret enregistré n'est gardé que si ce pour quoi il a été donné n'a pas changé : pour un
+mot de passe, le protocole, l'hôte, le port, le compte et le transport, ainsi que la route
+par passerelle SSH (réglages de dossier appliqués, identifiants de passerelle réconciliés),
+et la passerelle Bureau à distance pour celui du RDP ; pour une phrase secrète de clé, le
+fichier de clé ; pour un mot de passe de proxy, le proxy ; pour une commande de lancement
+Citrix, le StoreFront et l'application. Un identifiant de passerelle enregistré qui ne désignait
+aucune passerelle sur cet ordinateur compte comme une route modifiée. Sinon il est effacé, et le
+récapitulatif dit combien l'ont été, les commandes de lancement Citrix à part des mots de passe.
+Un fichier à l'ancien format brut, qui range la phrase secrète d'une clé dans le champ du mot de
+passe, garde ce sens.
 
 Une redirection distante (`RemoteForward`, `ssh -R`) demande au serveur d'ouvrir un port qui revient vers cet ordinateur : un profil issu d'un fichier est donc soumis au même contrôle que les commandes ci-dessus. Tant que `ExecutionConfirmed` est faux, Heimdall demande avant d'ouvrir toute redirection distante, quel que soit le mode SSH (client intégré, PuTTY externe, Plink, OpenSSH natif, tunnel de passerelle), même si le profil ne porte aucune commande : la question nomme le port du serveur et le port local atteint, et quand une commande de démarrage est aussi en attente, pour un profil de cet ordinateur une seule question liste les deux, tandis qu'une session partagée est interrogée séparément sur la redirection. L'import OpenSSH conserve la redirection et la liste dans son aperçu. Refuser connecte sans la redirection et le dit dans la barre d'état ; accepter enregistre l'approbation sur le profil enregistré. Une session partagée est interrogée à chaque connexion et rien n'est enregistré. Une reconnexion automatique ne pose jamais la question : elle s'arrête sur la redirection, l'onglet le dit, et son bouton Reconnecter (interactif) la pose. Les outils d'analyse des clés, de rotation des clés et d'`authorized_keys` n'ouvrent jamais la redirection d'un profil non approuvé, et un profil non approuvé d'un autre protocole n'en ouvre jamais.
 
@@ -2483,13 +2516,18 @@ un rechargement en échec ne transforme jamais une issue non confirmée en succ�
 la suppression de la source.
 
 Une fois chaque noeud publié et si rien n'a été laissé de côté, la source du
-couper est supprimée. Une source SFTP est supprimée en entier, y compris un
-fichier qui y a été ajouté pendant la copie. Une source FTP ne perd que les
-fichiers copiés, puis chaque dossier copié qui est vide : un fichier caché que
-la liste ne montrait pas, ou un fichier ajouté pendant la copie, reste avec son
-dossier, et le volet dit que le dossier source n'a pas pu être supprimé. Un
-dossier SFTP dont la suppression a dépassé la limite de dix minutes est signalé
-de la même façon, car une partie a peut-être déjà disparu.
+couper est supprimée. Une source SFTP ou FTP ne perd que les fichiers copiés,
+puis chaque dossier copié qui est vide : un fichier ajouté pendant la copie, ou
+un fichier caché qu'une liste FTP ne montrait pas, reste avec son dossier, et le
+volet dit que le dossier source n'a pas pu être supprimé. SFTP conserve aussi un
+fichier dont la taille ou la seconde de modification a changé avant que vienne son
+tour d'être supprimé : il redemande chaque fichier au serveur juste avant la
+suppression, de sorte que seule une écriture entre cette réponse et la demande de
+suppression, ou qui conserve les deux valeurs, passe inaperçue. Un fichier seul
+conservé ainsi est signalé comme modifié. FTP ne compare pas. La suppression d'un dossier interrompue (annulation, session
+perdue, délai dépassé) arrête le collage avec son propre avertissement, car une
+partie de la source a peut-être déjà disparu, et laisse l'entrée dans le
+presse-papiers.
 
 L'atomicité est par noeud, pas transactionnelle à l'échelle d'une arborescence. Un collage interrompu
 en cours de route peut laisser une arborescence partielle sur la destination. C'est délibéré :

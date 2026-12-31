@@ -474,6 +474,8 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     private Func<string, string, Task<bool>>? _confirmAsync;
     private readonly IPasswordPresetStorage _presetStorage;
     private PasswordGeneratorStore? _cachedStore;
+    private int _storeRevision;
+    private readonly List<Action<PasswordGeneratorStore>> _unsavedChanges = [];
     private string[][] _wordLists = [];
 
     /// <summary>Creates the view model over the supplied preset storage.</summary>
@@ -1032,10 +1034,11 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
     internal void SavePreset(string name)
     {
         var preset = SnapshotCurrentPreset(name);
-        var presets = LoadCustomPresets();
-        presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-        presets.Add(preset);
-        SaveCustomPresets(presets);
+        UpdateStore(store =>
+        {
+            store.Presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+            store.Presets.Add(preset);
+        });
         OnPropertyChanged(nameof(CustomPresetsChanged));
     }
 
@@ -1051,9 +1054,8 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
             }
         }
 
-        var presets = LoadCustomPresets();
-        presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
-        SaveCustomPresets(presets);
+        UpdateStore(store =>
+            store.Presets.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)));
         OnPropertyChanged(nameof(CustomPresetsChanged));
         return true;
     }
@@ -3586,11 +3588,99 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
 
     private List<PasswordPreset> LoadCustomPresets() => LoadStore().Presets;
 
-    private void SaveCustomPresets(List<PasswordPreset> presets)
+    /// <summary>
+    /// Saves one change over what the file holds now, not over the copy this tab read when it
+    /// opened: another tab may have written since. A change that did not reach the file is kept and
+    /// applied again, in order, ahead of the next one.
+    /// </summary>
+    private void UpdateStore(Action<PasswordGeneratorStore> change)
     {
-        var store = LoadStore();
-        store.Presets = presets;
-        _presetStorage.Save(store);
+        if (RefuseUnreadableStore(change))
+        {
+            return;
+        }
+
+        _storeRevision++;
+        _unsavedChanges.Add(change);
+        Action<PasswordGeneratorStore>[] batch = [.. _unsavedChanges];
+        PasswordGeneratorStore saved = _presetStorage.Update(store => Apply(batch, store));
+        ForgetSaved(batch, saved);
+        AdoptStore(saved, change);
+    }
+
+    // With no change of its own, this only retries what an earlier save failed to write.
+    private async Task UpdateStoreInBackgroundAsync(Action<PasswordGeneratorStore>? change)
+    {
+        if (change is not null)
+        {
+            if (RefuseUnreadableStore(change))
+            {
+                return;
+            }
+
+            _unsavedChanges.Add(change);
+        }
+
+        if (_unsavedChanges.Count == 0)
+        {
+            return;
+        }
+
+        Action<PasswordGeneratorStore>[] batch = [.. _unsavedChanges];
+        int revision = ++_storeRevision;
+        PasswordGeneratorStore saved =
+            await _presetStorage.UpdateAsync(store => Apply(batch, store)).ConfigureAwait(true);
+        ForgetSaved(batch, saved);
+
+        // A later update has already brought a newer copy back.
+        if (revision == _storeRevision)
+        {
+            AdoptStore(saved, change);
+        }
+    }
+
+    // A tab that could not read the file knows nothing of what it holds: it keeps the change for
+    // itself, and the storage refuses the write.
+    private bool RefuseUnreadableStore(Action<PasswordGeneratorStore> change)
+    {
+        PasswordGeneratorStore cached = LoadStore();
+        if (!cached.IsUnreadable)
+        {
+            return false;
+        }
+
+        change(cached);
+        _presetStorage.Save(cached);
+        return true;
+    }
+
+    private static void Apply(Action<PasswordGeneratorStore>[] changes, PasswordGeneratorStore store)
+    {
+        foreach (Action<PasswordGeneratorStore> change in changes)
+        {
+            change(store);
+        }
+    }
+
+    private void ForgetSaved(Action<PasswordGeneratorStore>[] batch, PasswordGeneratorStore saved)
+    {
+        if (!saved.IsUnreadable && !saved.IsUnsaved)
+        {
+            _unsavedChanges.RemoveAll(batch.Contains);
+        }
+    }
+
+    private void AdoptStore(PasswordGeneratorStore saved, Action<PasswordGeneratorStore>? change)
+    {
+        if (saved.IsUnreadable)
+        {
+            // The cached copy already holds the earlier changes.
+            change?.Invoke(LoadStore());
+        }
+        else
+        {
+            _cachedStore = saved;
+        }
     }
 
     /// <summary>
@@ -3619,16 +3709,33 @@ public sealed partial class PasswordGeneratorViewModel : ObservableObject
             return;
         }
 
-        var store = LoadStore();
-        store.RememberSettings = RememberSettings;
-        store.Settings = RememberSettings ? SnapshotCurrentPreset(string.Empty) : null;
+        bool remember = RememberSettings;
+        PasswordPreset? settings = remember ? SnapshotCurrentPreset(string.Empty) : null;
         if (inBackground)
         {
-            _ = _presetStorage.SaveAsync(store);
+            // Turning the switch saves at once, so putting a tool away never writes the switch:
+            // another tab may have turned it since, and this one would undo that.
+            Action<PasswordGeneratorStore>? keepSettings = null;
+            if (remember)
+            {
+                keepSettings = store =>
+                {
+                    if (store.RememberSettings)
+                    {
+                        store.Settings = settings;
+                    }
+                };
+            }
+
+            _ = UpdateStoreInBackgroundAsync(keepSettings);
         }
         else
         {
-            _presetStorage.Save(store);
+            UpdateStore(store =>
+            {
+                store.RememberSettings = remember;
+                store.Settings = settings;
+            });
         }
     }
 

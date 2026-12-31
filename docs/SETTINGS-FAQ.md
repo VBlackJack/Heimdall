@@ -40,8 +40,9 @@ glyph's name, and the legend under the list of sections repeats it:
   its colours and the way it copies text.
 - **Applies to connections opened after Save** (the SSH and RDP defaults, and Connection
   security): a connection already open keeps what it was opened with.
-- **Saved immediately, not by Save** (Application PIN, Master password, trusted host keys, trusted
-  RDP certificates): these write on the spot, so Undo changes cannot take them back.
+- **Saved immediately, not by Save** (Session tree, Application PIN, Master password,
+  trusted host keys, trusted RDP certificates, trusted web and FTPS certificates): these write on
+  the spot, so Undo changes cannot take them back.
 
 The Git sync access token is written when you leave its field: clicking elsewhere, pressing
 Ctrl+S, switching to another tab or closing Heimdall all write it. It is not written on each
@@ -86,7 +87,7 @@ Reset defaults loads. Language, theme and accent are marked too, and Reset is th
 their default back, since Reset defaults keeps them. The resolution presets are marked as a whole
 list. Three things carry no marker: the credential provider unlock secret (a secret), the list of
 external tools (your own entries, which a reset would delete), and anything saved immediately
-(PIN, master password, Windows Hello, trust lists).
+(PIN, master password, Windows Hello, Session tree, trust lists).
 
 **Find modified settings**, beside the search box, searches for that badge: the count is the
 number of settings you changed from their default, and Enter walks through them. It is not a
@@ -121,8 +122,11 @@ redirections, microphone included; Credential Guard, Windows Hello, the automati
 master password delay; the SSH cryptographic policy, the SSH agent, the SSHFP check and the
 `known_hosts` import; SFTP retries as root; clipboard writes from the terminal; session
 transcripts; TFTP sharing; and the update check. Read them before accepting a file someone else
-gave you. The other changes follow, and "and N more" counts only those. An export takes any
-user name and token written into the Git sync address out of it.
+gave you. The other changes follow, and "and N more" counts only those. An export takes the user
+name and token out of a `://` Git sync address, except that an `ssh://` address keeps its user
+name and loses its password only. An address of the form `user@host:path`, or without an `@`,
+travels as typed. An address that holds more than one `@`, or that cannot be read with
+certainty, is left out of the file: the computer that imports it keeps its own.
 
 ## Locking Heimdall itself
 
@@ -316,7 +320,14 @@ gateways, so that a firewall or the server does not drop an idle connection.
 
 ## Background probes
 
-**Enable background reachability probes** - Heimdall periodically opens a TCP connection to
+**Enable background reachability probes** - off by default. To turn it on, tick the box in
+`Settings > Advanced > Diagnostics` and save; it then stays on. Installations that had the probes on
+before this default changed are switched off once, and ticking the box again keeps them. While they
+are off, the ring of a session that is not connected stays grey and its tooltip gives the session
+state; **Test reachability** in the session's right-click menu checks one session on demand and
+shows the result in the status bar.
+
+When the probes are on, Heimdall periodically opens a TCP connection to
 each configured server to colour the dot in the session tree. Servers reached through an SSH
 gateway (set on the session or inherited from its folder's defaults) or through an RD Gateway are
 not probed, since from your machine they would always look down; their ring's tooltip says "Behind
@@ -325,8 +336,12 @@ one short connection per interval from your machine even when you are not connec
 a connection attempt and it does not authenticate.
 
 **Check interval**, **Probe timeout** and **Max concurrent probes** control how often, how long
-and how many at a time. Turn the whole thing off if you manage many servers and the noise in
+and how many at a time. Leave the whole thing off if you manage many servers and the noise in
 their logs matters more to you than the status dots.
+
+An administrator who wants the probes on for new users writes
+`"sessionHealthProbesEnabled": true` in `config/settings.default.json`, which is read at first start
+and by a reset to defaults. The former key, `sessionHealthMonitorEnabled`, has no effect.
 
 An administrator can forbid the probes for every user of a machine, a shared jump host for
 example. The switch then shows off and greyed out, with a line saying your organisation set it. In
@@ -494,8 +509,8 @@ where there is none says "No folder at this path." under the field.
 
 ## External editor
 
-The editor opened when you edit a remote file over SFTP. Left empty, Windows opens the file with
-whatever it associates with that extension.
+The editor opened when you edit a remote file over SFTP. Left empty, Heimdall opens the file in
+Notepad.
 
 ## Where a setting's range lives, and what happens outside it
 

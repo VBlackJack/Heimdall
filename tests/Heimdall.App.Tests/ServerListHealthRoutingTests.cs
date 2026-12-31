@@ -109,6 +109,120 @@ public sealed partial class ServerListSelectionTests
             fixture.ServerById("scale-499").HealthState.Status);
     }
 
+    [Fact]
+    public async Task HealthRouting_WhileTheUiThreadIsStuck_QueuesOneOperationForAnyNumberOfCycles()
+    {
+        await using var fixture = await ServerListSelectionFixture.CreateAsync(
+            withHealthMonitor: true);
+        SessionHealthMonitor monitor = Assert.IsType<SessionHealthMonitor>(
+            fixture.HealthMonitor);
+        // Probes on and driven by hand: with no timer armed, only the cycles below publish.
+        AppSettings settings = new() { SessionHealthProbesEnabled = true };
+        monitor.Start(settings, armTimer: false);
+        await fixture.LoadServersAsync(
+            settings,
+            CreateServer("health-1", "health-1", string.Empty),
+            CreateServer("health-2", "health-2", string.Empty),
+            CreateServer("health-3", "health-3", string.Empty));
+        List<Action> queued = [];
+        fixture.Dispatcher.InvokeAsyncActionHandler = queued.Add;
+
+        for (int cycle = 0; cycle < 5; cycle++)
+        {
+            await monitor.RunCycleAsync(CancellationToken.None);
+        }
+
+        Action batch = Assert.Single(queued);
+        Assert.Equal(HealthStatus.Unknown, fixture.ServerById("health-1").HealthState.Status);
+
+        batch();
+
+        Assert.All(
+            fixture.ViewModel.Servers,
+            server => Assert.Equal(HealthStatus.Up, server.HealthState.Status));
+
+        await monitor.RunCycleAsync(CancellationToken.None);
+
+        Assert.Equal(2, queued.Count);
+    }
+
+    [Fact]
+    public async Task HealthRouting_WhenABatchWaits_TheLatestStateOfEachServerWins()
+    {
+        await using var fixture = await ServerListSelectionFixture.CreateAsync(
+            withHealthMonitor: true);
+        fixture.LoadServers(
+            new AppSettings(),
+            CreateServer("health-1", "health-1", string.Empty),
+            CreateServer("health-2", "health-2", string.Empty));
+        SessionHealthMonitor monitor = Assert.IsType<SessionHealthMonitor>(
+            fixture.HealthMonitor);
+        List<Action> queued = [];
+        fixture.Dispatcher.InvokeAsyncActionHandler = queued.Add;
+
+        monitor.PublishState("health-1", CreateState(HealthStatus.Down), generation: 3);
+        monitor.PublishState("health-2", CreateState(HealthStatus.Down), generation: 3);
+        monitor.PublishState("health-1", CreateState(HealthStatus.Probing), generation: 4);
+        monitor.PublishState("health-1", CreateState(HealthStatus.Up), generation: 4);
+        Assert.Single(queued)();
+
+        Assert.Equal(HealthStatus.Up, fixture.ServerById("health-1").HealthState.Status);
+        Assert.Equal(HealthStatus.Down, fixture.ServerById("health-2").HealthState.Status);
+        Assert.False(fixture.ViewModel.ApplyServerHealthChange(
+            new HealthStateChange("health-1", CreateState(HealthStatus.Down), Generation: 3)));
+    }
+
+    [Fact]
+    public async Task HealthRouting_AnOlderGenerationReachingTheWaitingBatchLast_IsDropped()
+    {
+        await using var fixture = await ServerListSelectionFixture.CreateAsync(
+            withHealthMonitor: true,
+            beforeViewModelSubscribes: monitor => monitor.StatusChanged += change =>
+            {
+                // The monitor raises outside its gate, so two publishers can reach the view model
+                // in the other order. Publishing from here produces that order every time.
+                if (change.Generation == 7)
+                {
+                    monitor.PublishState("health-1", CreateState(HealthStatus.Up), generation: 8);
+                }
+            });
+        fixture.LoadServers(new AppSettings(), CreateServer("health-1", "health-1", string.Empty));
+        List<Action> queued = [];
+        fixture.Dispatcher.InvokeAsyncActionHandler = queued.Add;
+
+        fixture.HealthMonitor!.PublishState("health-1", CreateState(HealthStatus.Down), generation: 7);
+        Assert.Single(queued)();
+
+        Assert.Equal(HealthStatus.Up, fixture.ServerById("health-1").HealthState.Status);
+    }
+
+    [Fact]
+    public async Task HealthRouting_WhenTheDispatcherRefusesABatch_TheNextChangeQueuesAnother()
+    {
+        await using var fixture = await ServerListSelectionFixture.CreateAsync(
+            withHealthMonitor: true);
+        fixture.LoadServers(
+            new AppSettings(),
+            CreateServer("health-1", "health-1", string.Empty),
+            CreateServer("health-2", "health-2", string.Empty));
+        fixture.Dispatcher.InvokeAsyncActionHandler =
+            _ => throw new InvalidOperationException("dispatcher refused");
+        Assert.Throws<InvalidOperationException>(() =>
+            fixture.HealthMonitor!.PublishState("health-1", CreateState(HealthStatus.Up), generation: 1));
+        List<Action> queued = [];
+        fixture.Dispatcher.InvokeAsyncActionHandler = queued.Add;
+
+        fixture.HealthMonitor!.PublishState("health-2", CreateState(HealthStatus.Up), generation: 1);
+        Assert.Single(queued)();
+
+        Assert.All(
+            fixture.ViewModel.Servers,
+            server => Assert.Equal(HealthStatus.Up, server.HealthState.Status));
+    }
+
+    private static HealthState CreateState(HealthStatus status) =>
+        new(status, DateTime.UtcNow, null, null);
+
     private sealed class FixtureHealthProbe : IHealthProbe
     {
         public Task<HealthState> ProbeAsync(

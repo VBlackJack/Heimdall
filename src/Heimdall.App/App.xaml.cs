@@ -484,7 +484,7 @@ public partial class App : System.Windows.Application
             ftpsCertificateStore.LoadEntriesFromConfig(settings.TrustedFtpsCertificates);
             ftpsCertificateStore.CertificateTrusted += (key, entry) =>
             {
-                _ = PersistTrustedFtpsCertificateEntryAsync(configManager, key, entry);
+                _ = PersistTrustedFtpsCertificateEntryAsync(configManager, key, entry, ftpsCertificateStore);
             };
 
             var webCertificateTrust = _serviceProvider.GetRequiredService<WebCertificateTrust>();
@@ -514,6 +514,9 @@ public partial class App : System.Windows.Application
             var themeService = _serviceProvider.GetRequiredService<HeimdallThemeService>();
             themeService.ApplyTheme(settings.DefaultTheme);
             themeService.ApplyAccentTint(settings.AccentTint);
+
+            // A damaged inventory is only found by reading it, so it is read before the notice.
+            await configManager.LoadServersAsync();
 
             // A configuration file left unreadable (a power cut mid-save) was loaded from its last
             // good copy: say so, because whatever was saved after that copy is missing.
@@ -1309,6 +1312,7 @@ public partial class App : System.Windows.Application
         services.AddTransient<TrustedHostKeysSettingsViewModel>();
         services.AddTransient<TrustedRdpCertificatesSettingsViewModel>();
         services.AddTransient<TrustedWebCertificatesSettingsViewModel>();
+        services.AddTransient<TrustedFtpsCertificatesSettingsViewModel>();
         // CommandLibraryViewModel and NotesToolViewModel are deliberately NOT registered: both are
         // IDisposable and owned by their tool view, which builds them through ToolViewModelFactory.
         // A disposable transient resolved from the root is kept by the container until exit.
@@ -1498,12 +1502,19 @@ public partial class App : System.Windows.Application
     internal static async Task PersistTrustedFtpsCertificateEntryAsync(
         IConfigManager configManager,
         string key,
-        FtpsCertificateEntry entry)
+        FtpsCertificateEntry entry,
+        FtpsCertificateStore? store = null)
     {
         try
         {
             await configManager.MergeSettingAsync(settings =>
             {
+                // Asked inside the merge: a pin forgotten since this write was raised stays so.
+                if (store is not null && !store.GetAllEntries().ContainsKey(key))
+                {
+                    return;
+                }
+
                 settings.TrustedFtpsCertificates[key] = entry;
             });
         }

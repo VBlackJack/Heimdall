@@ -40,7 +40,7 @@ public sealed partial class SettingsViewModelTests
     [InlineData(false)]
     public async Task UnderAProbeVetoTheBoxReadsOffAndSaveKeepsTheUsersChoice(bool usersChoice)
     {
-        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthMonitorEnabled = usersChoice } };
+        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthProbesEnabled = usersChoice } };
         SettingsViewModel viewModel = CreateViewModel(config, sessionHealthMonitorPolicy: ProbesForbidden());
         viewModel.LoadFromSettings(config.Settings);
 
@@ -50,20 +50,20 @@ public sealed partial class SettingsViewModelTests
 
         viewModel.SessionHealthMonitorSwitch = !usersChoice;
 
-        Assert.Equal(usersChoice, viewModel.SessionHealthMonitorEnabled);
+        Assert.Equal(usersChoice, viewModel.SessionHealthProbesEnabled);
         Assert.False(viewModel.SessionHealthMonitorSwitch);
 
         // Something else to save, so Save has a change to write.
         viewModel.IsDirty = true;
         await viewModel.SaveCommand.ExecuteAsync(null);
 
-        Assert.Equal(usersChoice, Assert.IsType<AppSettings>(config.SavedSettings).SessionHealthMonitorEnabled);
+        Assert.Equal(usersChoice, Assert.IsType<AppSettings>(config.SavedSettings).SessionHealthProbesEnabled);
     }
 
     [Fact]
     public async Task OpeningThePanelUnderAProbeVetoDoesNotMakeItDirty()
     {
-        FakeConfigManager config = new();
+        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthProbesEnabled = true } };
         SettingsViewModel viewModel = CreateViewModel(config, sessionHealthMonitorPolicy: ProbesForbidden());
 
         viewModel.LoadFromSettings(config.Settings);
@@ -77,7 +77,7 @@ public sealed partial class SettingsViewModelTests
     [Fact]
     public void WithoutAProbePolicyTheBoxGoesBothWaysAndSaysSo()
     {
-        FakeConfigManager config = new();
+        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthProbesEnabled = true } };
         SettingsViewModel viewModel = CreateViewModel(config);
         viewModel.LoadFromSettings(config.Settings);
         List<string?> raised = [];
@@ -88,7 +88,7 @@ public sealed partial class SettingsViewModelTests
 
         viewModel.SessionHealthMonitorSwitch = false;
 
-        Assert.False(viewModel.SessionHealthMonitorEnabled);
+        Assert.False(viewModel.SessionHealthProbesEnabled);
         Assert.False(viewModel.SessionHealthMonitorSwitch);
         Assert.Contains(nameof(SettingsViewModel.SessionHealthMonitorSwitch), raised);
         Assert.True(viewModel.IsDirty);
@@ -96,7 +96,7 @@ public sealed partial class SettingsViewModelTests
         raised.Clear();
         viewModel.SessionHealthMonitorSwitch = true;
 
-        Assert.True(viewModel.SessionHealthMonitorEnabled);
+        Assert.True(viewModel.SessionHealthProbesEnabled);
         Assert.True(viewModel.SessionHealthMonitorSwitch);
         Assert.Contains(nameof(SettingsViewModel.SessionHealthMonitorSwitch), raised);
     }
@@ -132,17 +132,17 @@ public sealed partial class SettingsViewModelTests
     [InlineData(false)]
     public void TheProbeMarkerAndItsResetLeaveAVetoedChoiceAlone(bool forbidden)
     {
-        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthMonitorEnabled = false } };
+        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthProbesEnabled = true } };
         SettingsViewModel viewModel = CreateViewModel(
             config,
             sessionHealthMonitorPolicy: forbidden ? ProbesForbidden() : null);
         viewModel.LoadFromSettings(config.Settings);
 
-        Assert.Equal(!forbidden, viewModel.Defaults[nameof(SettingsViewModel.SessionHealthMonitorEnabled)].IsModified);
+        Assert.Equal(!forbidden, viewModel.Defaults[nameof(SettingsViewModel.SessionHealthProbesEnabled)].IsModified);
 
-        viewModel.ResetSettingToDefault(nameof(SettingsViewModel.SessionHealthMonitorEnabled));
+        viewModel.ResetSettingToDefault(nameof(SettingsViewModel.SessionHealthProbesEnabled));
 
-        Assert.Equal(!forbidden, viewModel.SessionHealthMonitorEnabled);
+        Assert.Equal(forbidden, viewModel.SessionHealthProbesEnabled);
         Assert.Equal(!forbidden, viewModel.IsDirty);
     }
 
@@ -151,7 +151,7 @@ public sealed partial class SettingsViewModelTests
     [InlineData(false)]
     public async Task TheFullResetKeepsAVetoedProbeChoice(bool forbidden)
     {
-        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthMonitorEnabled = false } };
+        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthProbesEnabled = true } };
         SettingsViewModel viewModel = CreateViewModel(
             config,
             new FakeDialogService { ConfirmResult = true },
@@ -161,7 +161,7 @@ public sealed partial class SettingsViewModelTests
         await viewModel.ResetToDefaultsCommand.ExecuteAsync(null);
         await viewModel.SaveCommand.ExecuteAsync(null);
 
-        Assert.Equal(!forbidden, Assert.IsType<AppSettings>(config.SavedSettings).SessionHealthMonitorEnabled);
+        Assert.Equal(forbidden, Assert.IsType<AppSettings>(config.SavedSettings).SessionHealthProbesEnabled);
     }
 
     [Theory]
@@ -171,7 +171,7 @@ public sealed partial class SettingsViewModelTests
     {
         FakeConfigManager config = new()
         {
-            Settings = new AppSettings { SessionHealthMonitorEnabled = false, TerminalFontSize = 14 },
+            Settings = new AppSettings { SessionHealthProbesEnabled = false, TerminalFontSize = 14 },
         };
         FakeDialogService dialog = new() { ConfirmResult = true };
         LocalizationManager localizer = await CreateLocalizerAsync();
@@ -183,7 +183,7 @@ public sealed partial class SettingsViewModelTests
             forbidden,
             new()
             {
-                [nameof(AppSettings.SessionHealthMonitorEnabled)] = true,
+                [nameof(AppSettings.SessionHealthProbesEnabled)] = true,
                 [nameof(AppSettings.TerminalFontSize)] = 18,
             });
 
@@ -192,14 +192,14 @@ public sealed partial class SettingsViewModelTests
             !forbidden,
             message.Contains(localizer["SettingsLabelSessionHealthMonitorEnabled"], StringComparison.Ordinal));
         AppSettings saved = Assert.IsType<AppSettings>(config.SavedSettings);
-        Assert.Equal(!forbidden, saved.SessionHealthMonitorEnabled);
+        Assert.Equal(!forbidden, saved.SessionHealthProbesEnabled);
         Assert.Equal(18, saved.TerminalFontSize);
     }
 
     [Fact]
     public async Task AnImportHoldingOnlyAVetoedProbeChoiceHasNothingToChange()
     {
-        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthMonitorEnabled = false } };
+        FakeConfigManager config = new() { Settings = new AppSettings { SessionHealthProbesEnabled = false } };
         FakeDialogService dialog = new() { ConfirmResult = true };
 
         await ImportProbeSettingsAsync(
@@ -207,7 +207,7 @@ public sealed partial class SettingsViewModelTests
             dialog,
             await CreateLocalizerAsync(),
             forbidden: true,
-            new() { [nameof(AppSettings.SessionHealthMonitorEnabled)] = true });
+            new() { [nameof(AppSettings.SessionHealthProbesEnabled)] = true });
 
         Assert.Empty(dialog.ConfirmCalls);
         Assert.Single(dialog.InfoCalls);

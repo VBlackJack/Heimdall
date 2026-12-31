@@ -16,6 +16,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Recipes;
 
@@ -46,7 +47,7 @@ internal sealed record SettingsTransferChange(string Key, JsonNode? Before, Json
 /// under the user's own profile is machine-specific and is left out unless the user asks for it.
 /// The same allow-list filters an import, so a hand-edited file cannot slip a PIN hash in.</para>
 /// </remarks>
-internal static class SettingsTransfer
+internal static partial class SettingsTransfer
 {
     /// <summary>The value of <see cref="FormatProperty"/> in a settings file.</summary>
     internal const string FormatName = "heimdall-settings";
@@ -135,9 +136,17 @@ internal static class SettingsTransfer
                 continue;
             }
 
-            exported[key] = key == nameof(AppSettings.CmdLibGitSyncUrl)
+            JsonNode? carried = key == nameof(AppSettings.CmdLibGitSyncUrl)
                 ? WithoutCredentials(value)
                 : value?.DeepClone();
+
+            // An address left behind is omitted, not nulled, so an import keeps the one it has.
+            if (carried is null && value is not null)
+            {
+                continue;
+            }
+
+            exported[key] = carried;
         }
 
         if (settings.RecipesPackMigrated)
@@ -227,22 +236,68 @@ internal static class SettingsTransfer
     }
 
     /// <summary>
-    /// The repository address with any "user:token@" taken out. The access token itself is held back
-    /// from the file; a token typed into the address travelled with it in clear.
+    /// The repository address as a settings file may carry it, or null to leave it out:
+    /// no "@": as typed, except a "://" address that is not an absolute URI, which is left out;
+    /// more than one "@": left out, whatever the form;
+    /// one "@": a "://" address whose user part .NET reads loses its credentials (SSH keeps the
+    /// user name and loses the password only), user@host:path travels as typed, and anything
+    /// else is left out.
     /// </summary>
     internal static JsonNode? WithoutCredentials(JsonNode? value)
     {
-        if (value is not JsonValue scalar
-            || scalar.GetValueKind() != JsonValueKind.String
-            || !Uri.TryCreate(scalar.GetValue<string>(), UriKind.Absolute, out Uri? uri)
-            || string.IsNullOrEmpty(uri.UserInfo))
+        if (value is not JsonValue scalar || scalar.GetValueKind() != JsonValueKind.String)
         {
             return value?.DeepClone();
+        }
+
+        string address = scalar.GetValue<string>();
+        bool hasScheme = address.Contains(Uri.SchemeDelimiter, StringComparison.Ordinal);
+        bool parsed = Uri.TryCreate(address, UriKind.Absolute, out Uri? uri);
+        if (hasScheme && !parsed)
+        {
+            return null;
+        }
+
+        int atSigns = address.AsSpan().Count('@');
+        if (atSigns == 0)
+        {
+            return value.DeepClone();
+        }
+
+        if (atSigns > 1)
+        {
+            return null;
+        }
+
+        if (!hasScheme)
+        {
+            return ScpAddress().IsMatch(address) ? value.DeepClone() : null;
+        }
+
+        if (string.IsNullOrEmpty(uri!.UserInfo))
+        {
+            return null;
+        }
+
+        if (uri.Scheme == Uri.UriSchemeSsh)
+        {
+            if (!uri.UserInfo.Contains(':', StringComparison.Ordinal))
+            {
+                return value.DeepClone();
+            }
+
+            // AbsoluteUri keeps the escapes of the user name and the path.
+            UriBuilder withoutPassword = new(uri) { Password = string.Empty };
+            return JsonValue.Create(withoutPassword.Uri.AbsoluteUri);
         }
 
         UriBuilder builder = new(uri) { UserName = string.Empty, Password = string.Empty };
         return JsonValue.Create(builder.Uri.ToString());
     }
+
+    /// <summary>The scp form, user@host:path.</summary>
+    [GeneratedRegex(@"\A[^:/\s@]+@[^:/\s]+:", RegexOptions.CultureInvariant)]
+    private static partial Regex ScpAddress();
 
     /// <summary>
     /// The list of switched-off packs a settings file would set, with the Recipes pack kept in it when

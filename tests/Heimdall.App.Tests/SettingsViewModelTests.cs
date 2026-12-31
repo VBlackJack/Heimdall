@@ -1137,13 +1137,13 @@ public sealed partial class SettingsViewModelTests : IDisposable
 
         viewModel.LoadFromSettings(new AppSettings
         {
-            SessionHealthMonitorEnabled = false,
+            SessionHealthProbesEnabled = true,
             SessionHealthCheckIntervalSeconds = 120,
             SessionHealthProbeTimeoutMs = 4000,
             SessionHealthMaxConcurrent = 20
         });
 
-        Assert.False(viewModel.SessionHealthMonitorEnabled);
+        Assert.True(viewModel.SessionHealthProbesEnabled);
         Assert.Equal(120, viewModel.SessionHealthCheckIntervalSeconds);
         Assert.Equal(4000, viewModel.SessionHealthProbeTimeoutMs);
         Assert.Equal(20, viewModel.SessionHealthMaxConcurrent);
@@ -1171,7 +1171,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
     {
         var config = new FakeConfigManager();
         var viewModel = CreateViewModel(config);
-        viewModel.SessionHealthMonitorEnabled = false;
+        viewModel.SessionHealthProbesEnabled = true;
         viewModel.SessionHealthCheckIntervalSeconds = 90;
         viewModel.SessionHealthProbeTimeoutMs = 3500;
         viewModel.SessionHealthMaxConcurrent = 25;
@@ -1179,7 +1179,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
         await viewModel.SaveCommand.ExecuteAsync(null);
 
         var saved = Assert.IsType<AppSettings>(config.SavedSettings);
-        Assert.False(saved.SessionHealthMonitorEnabled);
+        Assert.True(saved.SessionHealthProbesEnabled);
         Assert.Equal(90, saved.SessionHealthCheckIntervalSeconds);
         Assert.Equal(3500, saved.SessionHealthProbeTimeoutMs);
         Assert.Equal(25, saved.SessionHealthMaxConcurrent);
@@ -2443,6 +2443,145 @@ public sealed partial class SettingsViewModelTests : IDisposable
         Assert.Equal("new-secret", CredentialProtector.Unprotect(storedCiphertext));
     }
 
+    // A legacy blob that DPAPI refuses, as after a lost or unavailable current-user key: Unprotect
+    // answers null without throwing.
+    private static string UnreadableLegacyBlob() => Convert.ToBase64String(new byte[64]);
+
+    [Fact]
+    public async Task LoadFromSettings_WithAnUnreadableStoredUnlockSecret_SaveKeepsTheCiphertext()
+    {
+        string unreadable = UnreadableLegacyBlob();
+        FakeConfigManager config = new();
+        config.Settings.CredentialProviderUnlockSecretEncrypted = unreadable;
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Equal(unreadable, config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
+    [Fact]
+    public async Task OnWorkspaceLockStateChanged_UnlockThatCannotReadTheSecret_SaveKeepsTheCiphertext()
+    {
+        CredentialProtector.Initialize(HmacIntegrity.GenerateRawKey());
+        string sealedCiphertext = CredentialProtector.Protect("provider-secret");
+        FakeConfigManager config = new();
+        config.Settings.CredentialProviderUnlockSecretEncrypted = sealedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+        Assert.Equal("provider-secret", viewModel.CredentialProviderUnlockSecret);
+
+        // Another integrity key: the stored blob no longer verifies.
+        CredentialProtector.Initialize(HmacIntegrity.GenerateRawKey());
+        viewModel.OnWorkspaceLockStateChanged(locked: true);
+        viewModel.OnWorkspaceLockStateChanged(locked: false);
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Equal(sealedCiphertext, config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
+    [Fact]
+    public async Task LoadFromSettings_WithAnUndecryptableVaultBlob_DoesNotThrow_AndSaveKeepsTheCiphertext()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string tamperedCiphertext = TamperWithSealedBlob(CredentialProtector.Protect("provider-secret"));
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = tamperedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+
+        Exception? thrown = Record.Exception(() => viewModel.LoadFromSettings(config.Settings));
+
+        Assert.Null(thrown);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+        Assert.Equal(string.Empty, viewModel.CredentialProviderUnlockSecret);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Equal(tamperedCiphertext, config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
+    [Fact]
+    public async Task UserEditOfAnUnreadableUnlockSecret_IsSavedInPlaceOfTheOldCiphertext()
+    {
+        string unreadable = UnreadableLegacyBlob();
+        FakeConfigManager config = new();
+        config.Settings.CredentialProviderUnlockSecretEncrypted = unreadable;
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+
+        viewModel.CredentialProviderUnlockSecret = "new-secret";
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        string? stored = config.Settings.CredentialProviderUnlockSecretEncrypted;
+        Assert.NotEqual(unreadable, stored);
+        Assert.Equal("new-secret", CredentialProtector.Unprotect(stored));
+    }
+
+    // The box is empty while the value is withheld, so typing and then clearing it is how the user
+    // removes a stored secret that cannot be read.
+    [Fact]
+    public async Task TypingThenClearingAnUnreadableUnlockSecret_RemovesIt()
+    {
+        FakeConfigManager config = new();
+        config.Settings.CredentialProviderUnlockSecretEncrypted = UnreadableLegacyBlob();
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+
+        viewModel.CredentialProviderUnlockSecret = "x";
+        viewModel.CredentialProviderUnlockSecret = "";
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Null(config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
+    // Turning the vault off with the unreadable entries removed clears the secret on disk. The
+    // panel still holds the old blob, which nothing can open once the key is gone.
+    [Fact]
+    public async Task SaveAfterAnUnreadableUnlockSecretWasRemovedOnDisk_DoesNotWriteItBack()
+    {
+        using VaultDekHolder dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        string tamperedCiphertext = TamperWithSealedBlob(CredentialProtector.Protect("provider-secret"));
+        FakeConfigManager config = new();
+        config.Settings.VaultEnabled = true;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = tamperedCiphertext;
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        await viewModel.WhenSavedSettingsLoadedAsync();
+
+        // What the disable with removal leaves on disk.
+        config.Settings.VaultEnabled = false;
+        config.Settings.CredentialProviderUnlockSecretEncrypted = null;
+        CredentialProtector.ClearVaultKey();
+        CredentialProtector.SetVaultEnabled(false);
+
+        viewModel.EnableLogging = !viewModel.EnableLogging;
+        bool saved = await viewModel.TrySaveAsync();
+
+        Assert.True(saved);
+        Assert.Null(config.Settings.CredentialProviderUnlockSecretEncrypted);
+    }
+
     private static string TamperWithSealedBlob(string sealedBlob)
     {
         byte[] raw = Convert.FromBase64String(sealedBlob);
@@ -3637,7 +3776,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
                 || PersistedUnderAnotherName.Contains(StripTextSuffix(property.Name))
                 || property.Name is nameof(SettingsViewModel.IsCommandProvider)
                     or nameof(SettingsViewModel.IsWindowsCredentialManagerProvider)
-                    // The box that edits SessionHealthMonitorEnabled through the policy veto.
+                    // The box that edits SessionHealthProbesEnabled through the policy veto.
                     or nameof(SettingsViewModel.SessionHealthMonitorSwitch))
             {
                 continue;

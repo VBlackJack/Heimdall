@@ -114,6 +114,12 @@ public sealed class SshConnectionParams
     public Action<ISshAgentKey>? OnBeforeAgentSign { get; init; }
 
     /// <summary>
+    /// Optional notification invoked once an SSH agent has returned a signature. It does not run
+    /// when the signature is refused, fails or is cancelled.
+    /// </summary>
+    public Action<ISshAgentKey>? OnAgentSigned { get; init; }
+
+    /// <summary>
     /// Optional confirmation gate invoked before an SSH agent signs an authentication challenge.
     /// Returning <see langword="false"/> declines that key: the key file and the password are tried
     /// before the agent keys, and a declined key moves on to the next agent key and to any method of

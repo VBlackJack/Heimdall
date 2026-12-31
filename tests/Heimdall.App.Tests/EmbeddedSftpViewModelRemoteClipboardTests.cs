@@ -845,6 +845,38 @@ public sealed class EmbeddedSftpViewModelRemoteClipboardTests
         Assert.False(targetPane.IsErrorStatus);
     }
 
+    /// <remarks>A file the account may read but not delete, as SSH.NET reports it: not a folder failure.</remarks>
+    [Fact]
+    public async Task PasteClipboardAsync_CutFilesThatMayNotBeDeleted_AreAllPastedAndWarn()
+    {
+        RemoteClipboardService clipboard = new();
+        EmbeddedSftpViewModel targetPane = CreateReceivingPane(clipboard);
+        FakeRemoteBrowser sourceBrowser = new()
+        {
+            DeleteException = new Renci.SshNet.Common.SftpPermissionDeniedException("denied"),
+        };
+        FakeRemoteBrowser targetBrowser = new();
+        targetBrowser.Listings["/dst"] = [];
+        SetBrowser(targetPane, targetBrowser);
+        SetEndpointKey(targetPane, "host=b;port=22;user=bob");
+        clipboard.Set(new SftpClipboardContent(
+            [
+                CreateEntry("a.log", "/src/a.log", isDirectory: false),
+                CreateEntry("b.log", "/src/b.log", isDirectory: false),
+            ],
+            "/src",
+            SftpClipboardMode.Cut,
+            "host=a;port=22;user=alice",
+            sourceBrowser));
+
+        await targetPane.PasteClipboardAsync();
+
+        Assert.Equal(["/dst/a.log", "/dst/b.log"], targetBrowser.PublishCalls.Select(call => call.RemotePath));
+        Assert.Equal(["/src/a.log", "/src/b.log"], sourceBrowser.DeleteCalls);
+        Assert.Equal("SftpCutSourceNotDeleted", targetPane.StatusText);
+        Assert.False(targetPane.IsErrorStatus);
+    }
+
     [Fact]
     public async Task PasteClipboardAsync_CutSourceDeleteOverTheTimeLimit_AsksToCheckTheFolder()
     {

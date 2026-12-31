@@ -103,6 +103,12 @@ public partial class SessionPaneModel : ObservableObject, ISplitContent
     private string _status = "";
 
     /// <summary>
+    /// True for a tool pane opened with a session host: it keeps aiming at that host, so a request
+    /// that names none must not come back to it. Transient, never persisted.
+    /// </summary>
+    public bool OpenedForSessionHost { get; set; }
+
+    /// <summary>
     /// How the title of a tool pane is worded again after a language change. Null for every pane
     /// that is not a tool: a server name or a name the user typed must never be reworded. Transient,
     /// never persisted.

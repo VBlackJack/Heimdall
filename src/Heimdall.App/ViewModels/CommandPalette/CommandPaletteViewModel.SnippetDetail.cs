@@ -371,7 +371,7 @@ public sealed partial class CommandPaletteViewModel
     [RelayCommand]
     private async Task SendSnippetAsync()
     {
-        if (string.IsNullOrEmpty(SnippetGeneratedCommand) || !IsSnippetCommandValid) return;
+        if (_main.IsWorkspaceLocked || string.IsNullOrEmpty(SnippetGeneratedCommand) || !IsSnippetCommandValid) return;
 
         var active = _main.Connection.ActiveSession;
         if (active is not null)
@@ -388,6 +388,9 @@ public sealed partial class CommandPaletteViewModel
                 return;
             }
         }
+
+        // The idle lock can fire while the confirmation is open.
+        if (_main.IsWorkspaceLocked) return;
 
         if (active is not null
             && _embeddedSessionManager.TrySendCommandToSession(active, SnippetGeneratedCommand))
@@ -449,7 +452,7 @@ public sealed partial class CommandPaletteViewModel
     [RelayCommand]
     private async Task SendSnippetExampleAsync(CommandExample? example)
     {
-        if (example is null || string.IsNullOrEmpty(example.Command)) return;
+        if (_main.IsWorkspaceLocked || example is null || string.IsNullOrEmpty(example.Command)) return;
 
         var active = _main.Connection.ActiveSession;
         if (active is not null)
@@ -462,6 +465,8 @@ public sealed partial class CommandPaletteViewModel
                 return;
             }
         }
+
+        if (_main.IsWorkspaceLocked) return;
 
         if (active is not null
             && _embeddedSessionManager.TrySendCommandToSession(active, example.Command))

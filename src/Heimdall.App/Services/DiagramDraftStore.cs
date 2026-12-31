@@ -32,16 +32,28 @@ namespace Heimdall.App.Services;
 /// is still there on open means the previous run did not finish.</para>
 /// <para>A draft is keyed by the document's path, hashed, so two diagrams open
 /// in two panes never overwrite one another's draft and no file name has to be
-/// derived from a path. The unsaved document has its own key.</para>
+/// derived from a path.</para>
+/// <para>An unsaved document has no path, so each store, one per editor, claims a numbered
+/// unsaved slot until it is disposed: two editors open at once never share a draft, and the
+/// draft a previous run left in any slot is offered by the next editor that looks.</para>
 /// </remarks>
-internal sealed class DiagramDraftStore
+internal sealed class DiagramDraftStore : IDisposable
 {
     private const string DraftDirectoryName = "diagram-drafts";
     private const string DraftExtension = ".drawio";
     private const string UnsavedKey = "unsaved";
     private const string TempExtension = ".tmp";
 
+    private const char UnsavedSlotSeparator = '-';
+
+    // The unsaved drafts claimed by the stores alive in this process, by file path.
+    private static readonly HashSet<string> ClaimedUnsaved = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Lock ClaimGate = new();
+
     private readonly string _directory;
+    private string? _unsavedPath;
+    private bool _discardOnDispose;
+    private string? _discardOnDisposePath;
 
     /// <summary>Creates a store under the application's own data directory.</summary>
     public DiagramDraftStore()
@@ -59,7 +71,83 @@ internal sealed class DiagramDraftStore
     /// <summary>The file a document's draft is written to.</summary>
     public string DraftPathFor(string? documentPath)
     {
-        return Path.Combine(_directory, KeyFor(documentPath) + DraftExtension);
+        return string.IsNullOrWhiteSpace(documentPath)
+            ? _unsavedPath ?? PathOfKey(UnsavedKey)
+            : PathOfKey(KeyFor(documentPath));
+    }
+
+    /// <summary>
+    /// Claims an unsaved slot that holds no draft, for an editor handed a new document: no
+    /// earlier draft is then offered in its place, nor overwritten by it.
+    /// </summary>
+    public void ReserveEmptyUnsavedDraft() => ClaimUnsavedDraft(preferExisting: false);
+
+    /// <summary>
+    /// Has <see cref="Dispose"/> remove the draft of <paramref name="documentPath"/>: the user
+    /// chose to discard that work while closing its editor.
+    /// </summary>
+    public void DiscardWhenClosed(string? documentPath)
+    {
+        _discardOnDispose = true;
+        _discardOnDisposePath = documentPath;
+    }
+
+    /// <summary>Withdraws <see cref="DiscardWhenClosed"/>: the editor was not closed after all.</summary>
+    public void KeepWhenClosed() => _discardOnDispose = false;
+
+    /// <summary>
+    /// Releases the unsaved slot; the draft in it, if any, stays on disk unless
+    /// <see cref="DiscardWhenClosed"/> asked for its removal.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_discardOnDispose)
+        {
+            _discardOnDispose = false;
+            Discard(_discardOnDisposePath);
+        }
+
+        lock (ClaimGate)
+        {
+            if (_unsavedPath is not null)
+            {
+                ClaimedUnsaved.Remove(_unsavedPath);
+                _unsavedPath = null;
+            }
+        }
+    }
+
+    private string PathOfKey(string key) => Path.Combine(_directory, key + DraftExtension);
+
+    private string ClaimUnsavedDraft(bool preferExisting)
+    {
+        lock (ClaimGate)
+        {
+            if (_unsavedPath is not null)
+            {
+                return _unsavedPath;
+            }
+
+            string? claimed = preferExisting && Directory.Exists(_directory)
+                ? Directory.EnumerateFiles(_directory, UnsavedKey + "*" + DraftExtension)
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault(path => !ClaimedUnsaved.Contains(path))
+                : null;
+
+            string candidate = PathOfKey(UnsavedKey);
+            for (int slot = 2; claimed is null; slot++)
+            {
+                if (!ClaimedUnsaved.Contains(candidate) && !File.Exists(candidate))
+                {
+                    claimed = candidate;
+                }
+
+                candidate = PathOfKey($"{UnsavedKey}{UnsavedSlotSeparator}{slot}");
+            }
+
+            ClaimedUnsaved.Add(claimed);
+            return _unsavedPath = claimed;
+        }
     }
 
     /// <summary>
@@ -73,7 +161,10 @@ internal sealed class DiagramDraftStore
         try
         {
             Directory.CreateDirectory(_directory);
-            WriteUtf8Atomic(DraftPathFor(documentPath), xml);
+            string path = string.IsNullOrWhiteSpace(documentPath)
+                ? ClaimUnsavedDraft(preferExisting: false)
+                : DraftPathFor(documentPath);
+            WriteUtf8Atomic(path, xml);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -162,7 +253,9 @@ internal sealed class DiagramDraftStore
     {
         try
         {
-            var path = DraftPathFor(documentPath);
+            var path = string.IsNullOrWhiteSpace(documentPath)
+                ? ClaimUnsavedDraft(preferExisting: true)
+                : DraftPathFor(documentPath);
             return File.Exists(path) ? File.ReadAllText(path) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -175,6 +268,13 @@ internal sealed class DiagramDraftStore
     /// <summary>Removes the draft, which a successful save makes pointless.</summary>
     public void Discard(string? documentPath)
     {
+        // A store that never claimed an unsaved slot has no unsaved draft: the one on disk
+        // belongs to another editor, or to a previous run.
+        if (string.IsNullOrWhiteSpace(documentPath) && _unsavedPath is null)
+        {
+            return;
+        }
+
         try
         {
             var path = DraftPathFor(documentPath);
@@ -194,13 +294,8 @@ internal sealed class DiagramDraftStore
     /// escaped: a path can be longer than a file name may be, and two paths
     /// differing only in case must not collide on a case-insensitive volume.
     /// </summary>
-    private static string KeyFor(string? documentPath)
+    private static string KeyFor(string documentPath)
     {
-        if (string.IsNullOrWhiteSpace(documentPath))
-        {
-            return UnsavedKey;
-        }
-
         var normalized = Path.GetFullPath(documentPath).ToUpperInvariant();
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(normalized));
         return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();

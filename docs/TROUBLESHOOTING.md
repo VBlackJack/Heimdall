@@ -514,14 +514,14 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptom**: Citrix connection fails immediately with an error indicating `storebrowse.exe` cannot be located.
 
-**Root Cause**: Citrix Workspace App is either not installed or installed in a non-standard location. The default detection path is `%ProgramFiles(x86)%\Citrix\ICA Client\SelfServicePlugin\storebrowse.exe`.
+**Root Cause**: Citrix Workspace App is either not installed or installed in a non-standard location. Heimdall looks for `storebrowse.exe` in `%ProgramFiles(x86)%\Citrix\ICA Client\AuthManager` and `%ProgramFiles(x86)%\Citrix\ICA Client` (and the same folders under `%ProgramFiles%`), then for `SelfService.exe`, then searches `PATH`.
 
 **Solution**:
 1. Verify Citrix Workspace App is installed (download from Citrix)
-2. If installed in a custom location, set the `CitrixStoreBrowsePath` in Settings > Paths to the full path of `storebrowse.exe`
+2. If `storebrowse.exe` is installed elsewhere, add its folder to `PATH`; no setting overrides its location. The `SelfService.exe path (optional)` setting under `Settings > Advanced > Tools & integrations` serves only the launch from the local Citrix cache
 3. Ensure the Citrix Workspace App version is current - older versions may lack the `storebrowse.exe` CLI
 
-**Files**: `ConnectionService.Citrix.cs`
+**Files**: `Services/Handlers/CitrixHandler.cs`
 
 ---
 
@@ -566,15 +566,15 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptom**: Quick Connect (Ctrl+K) opens the overlay and parses the connection string, but the SSH connection fails with authentication errors or "no suitable method found".
 
-**Root Cause**: Ad-hoc connections via Quick Connect create a transient `ServerProfileDto` without saved credentials. If the target server requires key-based authentication and no default key is configured, the connection has no viable auth method.
+**Root Cause**: Ad-hoc connections via Quick Connect create a transient `ServerProfileDto` without saved credentials and without a key file. If the server accepts neither an agent key nor a password typed on request, the connection has no viable auth method.
 
 **Solution**:
-1. Ensure Pageant is running with the appropriate keys loaded (Quick Connect uses Pageant as the default auth method for SSH)
-2. Alternatively, specify credentials in the connection string or configure a default SSH key in Settings > Authentication
-3. For password-based auth, the Quick Connect parser supports `user:password@host` format (credentials are not persisted)
-4. Check that `AuthPreflightChecker` has valid auth sources before the connection attempt
+1. Ensure Pageant or the Windows OpenSSH Agent is running with the appropriate keys loaded
+2. Type the destination as `user@host` or `user@host:port`. Quick Connect takes no password, and a user name that holds `:` is refused
+3. For password-based auth, type the password when Heimdall asks for it: when the server requests it, or on the Plink retry
+4. For a server that needs a specific key file, save a session profile and set the key on it
 
-**Files**: `ConnectionService.Ssh.cs`, `QuickConnectOverlay.xaml.cs`
+**Files**: `Services/Handlers/SshHandler.cs`, `ViewModels/CommandPalette/CommandPaletteViewModel.Search.cs`
 
 ---
 
@@ -584,13 +584,12 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptom**: Resizing the application window causes the embedded RDP session to briefly disconnect and reconnect, producing a visible flicker or momentary black screen.
 
-**Root Cause**: The `UpdateResolution()` call triggers an RDP reconnect when the resolution delta exceeds the threshold. If the debounce timer is too short or the delta threshold is too low, rapid window resizing causes repeated reconnects.
+**Root Cause**: With dynamic resolution on, Heimdall sends the new size to the session once the window has stopped changing for 1 second, and only when the width or the height moved by at least 50 px. When the server cannot apply the change in place, the session reconnects.
 
 **Solution**:
-1. Increase the resize debounce interval (default: 500ms). A value of 800-1000ms reduces reconnects during active resizing
-2. Increase the minimum resolution delta threshold - small changes (under 50px in either dimension) should be skipped entirely
-3. Ensure `_allowResolutionUpdates` is still gated by the post-connect stabilization delay (`RdpResizeEnableDelayMs`, default 10000 ms)
-4. If the issue persists, check that `OnResizeTimerTick` compares against the LAST APPLIED resolution, not the last requested one
+1. There is nothing to tune: the 1 second wait and the 50 px threshold are fixed
+2. A session that uses the global RDP defaults (the default for a profile) follows `Dynamic resolution` in the RDP settings. For one session only, clear `Use global RDP defaults` in its dialog first, then clear `Allow dynamic resolution updates`
+3. Right after a connection, resizes are held back for `RdpResizeEnableDelayMs` (default 10000 ms) while the session settles
 
 **Files**: `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`
 
@@ -601,12 +600,12 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptom**: VNC tab shows "noVNC Library Unavailable" error instead of the remote desktop.
 
-**Root Cause**: The noVNC JavaScript library is loaded from CDN (`cdn.jsdelivr.net`). In offline or network-restricted environments, the import fails.
+**Root Cause**: The noVNC JavaScript library ships with Heimdall (`Assets/vnc/`, imported by `Assets/vnc.html`), so no internet access is needed. The error means these files could not be loaded, for example after an incomplete copy or a file removed by another program.
 
 **Solution**:
-1. Ensure the machine has internet connectivity
-2. For air-gapped environments, download noVNC from `https://github.com/novnc/noVNC/releases` and place files in `Assets/vnc/`. Update `vnc.html` to import from the local path instead of CDN
-3. The app shows a clear error message with instructions when the CDN is unreachable
+1. Check that `Assets\vnc\core\rfb.js` exists in the Heimdall installation folder
+2. If files are missing, reinstall Heimdall or extract the zip again
+3. The error panel shows the reason reported by the import
 
 **Files**: `Assets/vnc.html`, `Views/EmbeddedVncView.xaml.cs`
 
@@ -635,7 +634,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution**:
 1. Install VcXsrv from `https://sourceforge.net/projects/vcxsrv/` or Xming
 2. Heimdall auto-detects and auto-starts the X server when X11 forwarding is enabled
-3. If auto-start fails, set the X server path manually in Settings > X11 Server Path
+3. If auto-start fails, set the X server path manually in `Settings > SSH & SFTP > SFTP & X11 > X11 server path`
 4. Verify the `DISPLAY` environment variable is set (Heimdall sets `localhost:0.0` automatically)
 5. When no X server is available at connect time, the session's status text says so and the session is launched without forwarding; fix the server, then reconnect
 
@@ -653,7 +652,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution**:
 1. Verify the target port is correct (default: 23)
 2. Test with a standard Telnet client to confirm the server works
-3. Some legacy devices may require specific terminal type negotiation not yet implemented
+3. When a server asks for the terminal type, Heimdall answers `xterm-256color`; there is no setting to report another type
 
 **Files**: `Terminal/TelnetSession.cs`
 
@@ -1144,7 +1143,7 @@ Do **not** use `IServiceProvider.QueryService` for this case. On `MsTscAx.MsTscA
 
 **Symptom**: Save settings cannot be clicked, Ctrl+S does nothing, or pressing Save shows a red banner instead of "Settings saved".
 
-**Root cause**: Save is enabled only while edits are pending. A card marked "Saved immediately, not by Save" (Application PIN, Master password, trusted host keys, trusted RDP certificates) has already written its change, and the Git sync access token is written as soon as it is entered, so neither leaves anything for Save. A refusal means a value failed its check: a number that is not a whole number or is out of its range, or a resolution preset line that is not `WIDTHxHEIGHT` within 200 to 7680 by 200 to 4320.
+**Root cause**: Save is enabled only while edits are pending. A card marked "Saved immediately, not by Save" (Session tree, Application PIN, Master password, trusted host keys, trusted RDP certificates, trusted web and FTPS certificates) has already written its change, and the Git sync access token is written as soon as it is entered, so neither leaves anything for Save. A refusal means a value failed its check: a number that is not a whole number or is out of its range, or a resolution preset line that is not `WIDTHxHEIGHT` within 200 to 7680 by 200 to 4320.
 
 **Solution**:
 

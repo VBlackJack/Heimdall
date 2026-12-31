@@ -61,6 +61,29 @@ public sealed class Base64CodecTests
     }
 
     [Fact]
+    public void UrlSafe_EveryLength_IsOneLineAndRoundTrips()
+    {
+        for (int length = 0; length <= 300; length++)
+        {
+            var data = Enumerable.Range(0, length).Select(i => (byte)i).ToArray();
+
+            var encoded = Base64Codec.Encode(data, true);
+
+            Assert.DoesNotContain('\r', encoded);
+            Assert.DoesNotContain('\n', encoded);
+            Assert.Equal(data, Base64Codec.Decode(encoded, true));
+        }
+    }
+
+    [Fact]
+    public void Decode_UrlSafeWrappedByAnotherTool_IgnoresTheLineBreaks()
+    {
+        var actual = Base64Codec.Decode("Zm9v\r\nYg", true);
+
+        Assert.Equal("foob", Encoding.UTF8.GetString(actual));
+    }
+
+    [Fact]
     public void Decode_Rfc4648Vector_Foobar_ReturnsBytes()
     {
         var actual = Base64Codec.Decode("Zm9vYmFy", false);

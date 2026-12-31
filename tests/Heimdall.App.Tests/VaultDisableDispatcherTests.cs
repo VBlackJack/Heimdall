@@ -71,7 +71,7 @@ public sealed class VaultDisableDispatcherTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AsyncSave_WhileTheSubscriberWaitsForTheUiThread_DoesNotDeadlock()
+    public async Task AsyncUpdate_WhileTheSubscriberWaitsForTheUiThread_DoesNotDeadlock()
     {
         // The worst subscriber: it waits for the UI thread, as Dispatcher.Invoke does.
         _config.SettingsChanged += _ => _ui.Send(() => { });
@@ -81,7 +81,7 @@ public sealed class VaultDisableDispatcherTests : IAsyncLifetime
         IDisposable writer = await Task.Run(() => VaultSealGate.Shared.EnterAsync().AsTask());
         Task disable = Task.Run(() => _service.DisableAsync(StrongPassword.ToCharArray()));
         await Task.Delay(300);
-        _ui.Post(() => save = storage.SaveAsync(new PasswordGeneratorStore()));
+        _ui.Post(() => save = storage.UpdateAsync(store => store.RememberSettings = true));
         await Task.Delay(100);
         writer.Dispose();
 
@@ -106,6 +106,29 @@ public sealed class VaultDisableDispatcherTests : IAsyncLifetime
         _ui.Post(() =>
         {
             storage.Save(new PasswordGeneratorStore());
+            saved.SetResult();
+        });
+        await Task.Delay(100);
+        writer.Dispose();
+
+        Assert.Same(disable, await Task.WhenAny(disable, Task.Delay(Limit)));
+        await disable;
+        Assert.Same(saved.Task, await Task.WhenAny(saved.Task, Task.Delay(Limit)));
+    }
+
+    [Fact]
+    public async Task SyncUpdate_BlockingTheUiThread_DoesNotDeadlockAgainstAPostingSubscriber()
+    {
+        _config.SettingsChanged += _ => _ui.Post(() => { });
+        var storage = new PasswordPresetStorage(_root);
+        var saved = new TaskCompletionSource();
+
+        IDisposable writer = await Task.Run(() => VaultSealGate.Shared.EnterAsync().AsTask());
+        Task disable = Task.Run(() => _service.DisableAsync(StrongPassword.ToCharArray()));
+        await Task.Delay(300);
+        _ui.Post(() =>
+        {
+            storage.Update(store => store.RememberSettings = true);
             saved.SetResult();
         });
         await Task.Delay(100);

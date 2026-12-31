@@ -27,6 +27,14 @@ using Renci.SshNet;
 
 namespace Heimdall.App.Services;
 
+/// <summary>
+/// Inner cause of a gateway refusal that has no exception of its own: it carries the failure code.
+/// </summary>
+internal sealed class GatewayFailureCodeException(SshFailureCode code) : Exception
+{
+    public SshFailureCode Code { get; } = code;
+}
+
 /// <summary>Opens the complete configured gateway route for a network tool.</summary>
 internal static class ToolGatewayConnector
 {
@@ -36,9 +44,11 @@ internal static class ToolGatewayConnector
     /// <summary>
     /// Connects without blocking the tool UI. The returned client owns the complete
     /// parent route; disposing it releases the forwarding ports, sessions and keys.
-    /// Every hop must already have a trusted host key.
+    /// Every hop must already have a trusted host key. Pass <paramref name="backgroundPrompts"/>
+    /// when nobody asked for this connection: it then records a question instead of asking it.
     /// </summary>
-    public static async Task<SshClient> ConnectAsync(SshGatewayDto gateway, CancellationToken ct)
+    public static async Task<SshClient> ConnectAsync(
+        SshGatewayDto gateway, CancellationToken ct, BackgroundPromptRecorder? backgroundPrompts = null)
     {
         ArgumentNullException.ThrowIfNull(gateway);
         ct.ThrowIfCancellationRequested();
@@ -59,9 +69,10 @@ internal static class ToolGatewayConnector
             List<SshGatewayDto> gateways = GatewayChainResolver.ResolveChainDtos(gateway.Id, settings.SshGateways);
             List<SshConnectionParams> chain = GatewayChainResolver.ToConnectionParams(
                 gateways, CredentialProtector.Unprotect, settings.SshAgentPreference, settings.SshCryptoPolicy);
-            Action<ISshAgentKey> beforeAgentSign = SshAgentSignConfirmHelper.BuildBeforeSignNotification(
-                localizer,
-                reportStatus: null);
+            Action<ISshAgentKey> beforeAgentSign = BuildBeforeAgentSign(
+                SshAgentSignConfirmHelper.BuildBeforeSignNotification(localizer, reportStatus: null),
+                backgroundPrompts);
+            Action<ISshAgentKey>? agentSigned = BuildAgentSigned(backgroundPrompts);
             chain = chain.Select(hop => new SshConnectionParams
             {
                 Host = hop.Host,
@@ -79,12 +90,8 @@ internal static class ToolGatewayConnector
                 SshAgentPreference = hop.SshAgentPreference,
                 AgentKeyFingerprint = hop.AgentKeyFingerprint,
                 OnBeforeAgentSign = beforeAgentSign,
-                ConfirmAgentSign = SshAgentSignConfirmHelper.BuildConfirmCallback(
-                    settings,
-                    hop.HostKeyVerificationHost,
-                    hop.HostKeyVerificationPort,
-                    localizer,
-                    ct),
+                OnAgentSigned = agentSigned,
+                ConfirmAgentSign = BuildAgentConfirm(settings, hop, localizer, backgroundPrompts, ct),
                 AgentForwarding = hop.AgentForwarding,
                 Compression = hop.Compression,
                 CryptoPolicy = hop.CryptoPolicy,
@@ -111,6 +118,32 @@ internal static class ToolGatewayConnector
                 .ConfigureAwait(false);
         }, ct).ConfigureAwait(false);
     }
+
+    internal static Func<ISshAgentKey, bool>? BuildAgentConfirm(
+        AppSettings settings, SshConnectionParams hop, LocalizationManager? localizer,
+        BackgroundPromptRecorder? backgroundPrompts, CancellationToken ct)
+        => backgroundPrompts is null
+            ? SshAgentSignConfirmHelper.BuildConfirmCallback(
+                settings, hop.HostKeyVerificationHost, hop.HostKeyVerificationPort, localizer, ct)
+            : BackgroundPrompts.AgentConfirm(settings, backgroundPrompts);
+
+    /// <summary>
+    /// The notification before an agent signature; a background connection also records that one
+    /// was asked for, so a time limit that cuts it is not mistaken for a silent gateway.
+    /// </summary>
+    internal static Action<ISshAgentKey> BuildBeforeAgentSign(
+        Action<ISshAgentKey> notify, BackgroundPromptRecorder? backgroundPrompts)
+        => backgroundPrompts is null
+            ? notify
+            : key =>
+            {
+                backgroundPrompts.AgentSignaturePending = true;
+                notify(key);
+            };
+
+    /// <summary>Clears that record once the signature has come back.</summary>
+    internal static Action<ISshAgentKey>? BuildAgentSigned(BackgroundPromptRecorder? backgroundPrompts)
+        => backgroundPrompts is null ? null : _ => backgroundPrompts.AgentSignaturePending = false;
 
     internal sealed record ParentRoute(string Host, int Port, IDisposable Lifetime);
     internal delegate Task<ParentRoute> OpenParentRoute(
@@ -140,10 +173,10 @@ internal static class ToolGatewayConnector
             string fingerprint = (trust.FindSpellingConflict(hop.Host, hop.Port, null, null) is null
                     ? trust.GetEffectiveEntry(hop.Host, hop.Port)?.Fingerprint
                     : null)
-                ?? throw new InvalidOperationException(NotTrustedMessage(localizer, hop.Host, hop.Port));
+                ?? throw Refusal(NotTrustedMessage(localizer, hop.Host, hop.Port), SshFailureCode.HostKeyUnavailable);
             if (trust.IsRevoked(hop.Host, hop.Port, fingerprint))
             {
-                throw new InvalidOperationException(localizer[SshLocalizationKeys.ErrorSshHostKeyRevoked]);
+                throw Refusal(localizer[SshLocalizationKeys.ErrorSshHostKeyRevoked], SshFailureCode.HostKeyRevoked);
             }
 
             fingerprints[(hop.Host, hop.Port)] = fingerprint;
@@ -184,6 +217,7 @@ internal static class ToolGatewayConnector
                     SshAgentPreference = target.SshAgentPreference,
                     AgentKeyFingerprint = target.AgentKeyFingerprint,
                     OnBeforeAgentSign = target.OnBeforeAgentSign,
+                    OnAgentSigned = target.OnAgentSigned,
                     ConfirmAgentSign = target.ConfirmAgentSign,
                     UseLegacyPasswordAsKeyPassphrase = target.UseLegacyPasswordAsKeyPassphrase,
                     LegacyCredentialName = target.LegacyCredentialName,
@@ -282,6 +316,15 @@ internal static class ToolGatewayConnector
             : SshFailureMessageBuilder.HostKeyMismatch(localizer, pinnedKey, rejection.PresentedFingerprint);
     }
 
+    /// <summary>The refusal of a parent hop, with the classification a retry decision needs.</summary>
+    internal static InvalidOperationException ParentFailure(TunnelResult result, LocalizationManager localizer)
+        => Refusal(
+            result.ErrorMessage ?? localizer[SshLocalizationKeys.ErrorTunnelFailed],
+            result.FailureCode ?? SshFailureCode.Unknown);
+
+    private static InvalidOperationException Refusal(string message, SshFailureCode code)
+        => new(message, new GatewayFailureCodeException(code));
+
     private static async Task<ParentRoute> OpenParentsAsync(
         IReadOnlyList<SshConnectionParams> parents, SshConnectionParams target,
         IHostKeyVerifier verifier, int keepAliveSeconds, CancellationToken ct, LocalizationManager localizer,
@@ -297,7 +340,7 @@ internal static class ToolGatewayConnector
             result = TunnelFailureMessageResolver.Localize(result, localizer);
             if (!result.Success || result.Tunnel is null)
             {
-                throw new InvalidOperationException(result.ErrorMessage ?? localizer[SshLocalizationKeys.ErrorTunnelFailed]);
+                throw ParentFailure(result, localizer);
             }
             return new ParentRoute(result.Tunnel.LocalBindHost, result.Tunnel.LocalPort, manager);
         }

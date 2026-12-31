@@ -15,6 +15,8 @@
  */
 
 using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Heimdall.Core.Certificates;
@@ -68,6 +70,30 @@ public sealed class FtpsCertificateStore
         }
 
         return $"{normalizedHost}:{port}";
+    }
+
+    /// <summary>Splits a store key back into the host and port this store takes.</summary>
+    public static bool TryParseKey(string? key, out string host, out int port)
+    {
+        host = string.Empty;
+        port = 0;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return false;
+        }
+
+        int separator = key.LastIndexOf(':');
+        if (separator <= 0
+            || !int.TryParse(key.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out port)
+            || port is < IPEndPoint.MinPort + 1 or > IPEndPoint.MaxPort)
+        {
+            port = 0;
+            return false;
+        }
+
+        // MakeKey brackets an IPv6 literal itself, so the brackets come off here.
+        host = key[..separator].Trim('[', ']');
+        return host.Length > 0;
     }
 
     public void LoadEntriesFromConfig(IEnumerable<KeyValuePair<string, FtpsCertificateEntry>> entries)
@@ -138,8 +164,12 @@ public sealed class FtpsCertificateStore
         }
 
         var updated = existing with { LastSeen = DateTimeOffset.UtcNow };
-        _trustedCertificates[key] = updated;
-        CertificateTrusted?.Invoke(key, updated);
+
+        // Not an assignment: a pin forgotten since the read above must not be added back.
+        if (_trustedCertificates.TryUpdate(key, updated, existing))
+        {
+            CertificateTrusted?.Invoke(key, updated);
+        }
     }
 
     public bool Remove(string host, int port)

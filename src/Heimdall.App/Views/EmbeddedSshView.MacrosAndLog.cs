@@ -144,6 +144,12 @@ public partial class EmbeddedSshView
             L,
             "CastRecordMaskPromptMessage").ConfigureAwait(true);
 
+        if (result.Outcome is CastExportOutcome.Refused or CastExportOutcome.Failed)
+        {
+            ReportCastExportFailure(recorder, result);
+            return;
+        }
+
         switch (result.Outcome)
         {
             case CastExportOutcome.Saved:
@@ -157,18 +163,25 @@ public partial class EmbeddedSshView
             case CastExportOutcome.Cancelled:
                 ReportCastExportCancelled();
                 break;
-            default:
-                UpdateStatus(
-                    CurrentPaneStatus ?? SessionStatusTokens.Connected,
-                    displayTextOverride: result.Outcome == CastExportOutcome.Refused
-                        ? string.Format(
-                            System.Globalization.CultureInfo.CurrentCulture,
-                            L("CastRecordSaveFailed"),
-                            result.Message)
-                        : result.Message,
-                    forceErrorBrush: true);
-                break;
         }
+    }
+
+    // A failed or refused export keeps the recording: the local that held it is the only other
+    // reference, and the session cannot be recorded again.
+    private void ReportCastExportFailure(AsciinemaCastRecorder recorder, CastExportResult result)
+    {
+        LastCastRecordingStore.Shared.Keep(recorder, _sessionLogDisplayName);
+
+        string? failure = result.Outcome == CastExportOutcome.Refused
+            ? string.Format(
+                System.Globalization.CultureInfo.CurrentCulture,
+                L("CastRecordSaveFailed"),
+                result.Message)
+            : result.Message;
+        UpdateStatus(
+            CurrentPaneStatus ?? SessionStatusTokens.Connected,
+            displayTextOverride: failure + " " + L("CastRecordKeptAfterFailure"),
+            forceErrorBrush: true);
     }
 
     private void ReportCastExportCancelled()
@@ -368,8 +381,9 @@ public partial class EmbeddedSshView
                 return;
             }
 
+            // Only the header text changes: the session is as alive as before the macro.
             UpdateStatus(
-                "MacroExpectTimeout",
+                CurrentPaneStatus ?? SessionStatusTokens.Connected,
                 displayTextOverride: _localizer?.Format(SshLocalizationKeys.StatusMacroExpectTimedOut, result.TimeoutMs)
                     ?? SshLocalizationKeys.StatusMacroExpectTimedOut,
                 forceErrorBrush: true);

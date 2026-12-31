@@ -181,16 +181,24 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
     /// verdict.
     /// </summary>
     /// <remarks>
-    /// The one decision, shared. The dot's colour, the tooltip on it and the spoken row name all
-    /// follow it, so none of the three can end up describing something the other two are not. What
-    /// they render differs on purpose - a tooltip has room for the longer explanation and a spoken
-    /// name does not - but the branch they take is the same one.
+    /// Drives the fill of the dot only. The tooltip and the spoken row name follow
+    /// <see cref="StatusDescribesConnectionState"/>, which adds the case where there is no verdict to
+    /// report. Do not merge the two: the dot of a session that is not connected must stay a ring,
+    /// while its tooltip and spoken name must not read as an unknown verdict.
     /// </remarks>
     public bool StatusShowsConnectionState =>
         ConnectionStateSets.StateOverridesHealth(ConnectionState);
 
     /// <summary>
-    /// Tooltip for the sidebar status dot, describing whatever the dot is coloured for.
+    /// Whether the tooltip and the spoken name say the session state: when the dot is coloured for
+    /// it, and when there is no verdict at all to report, the usual case with the probes off.
+    /// </summary>
+    private bool StatusDescribesConnectionState =>
+        StatusShowsConnectionState || HealthState == HealthState.Initial;
+
+    /// <summary>
+    /// Tooltip for the sidebar status dot, describing whatever the dot is coloured for, or the
+    /// session state when there is no verdict.
     /// </summary>
     /// <remarks>
     /// It used to describe reachability unconditionally, while the dot beside it was already
@@ -199,7 +207,7 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
     /// corrected to follow the dot, agreed with neither.
     /// </remarks>
     public string StatusTooltipText =>
-        StatusShowsConnectionState ? ConnectionStateTooltip : HealthTooltipText;
+        StatusDescribesConnectionState ? ConnectionStateTooltip : HealthTooltipText;
 
     /// <summary>
     /// When the profile was last opened, in UTC, from the connection history; null when it
@@ -385,7 +393,8 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
 
     /// <summary>
     /// Spoken description of the row. Its status half follows the SAME priority as the sidebar
-    /// dot - connection state first, health only where the dot itself falls back to health.
+    /// dot - connection state first, health only where the dot itself falls back to health and
+    /// there is a verdict to report.
     /// </summary>
     /// <remarks>
     /// It used to key off <see cref="IsActiveSession"/>, which is a strictly narrower set: an
@@ -433,7 +442,7 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
                 key,
                 DisplayName,
                 ProtocolDisplayName,
-                StatusShowsConnectionState
+                StatusDescribesConnectionState
                     ? ConnectionStateDisplayName
                     : HealthTooltipText,
                 SharedSourceName);

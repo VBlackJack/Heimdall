@@ -204,6 +204,47 @@ public sealed class SeedHashResolverTests : IDisposable
         threads.Should().NotContain(callingThread, "the file work is not allowed to hold the launch's UI thread");
     }
 
+    // Each read blocks until a second one is in flight, so a sequential reader never gets past
+    // the first file. The expected value is the one the sequential hash gave for these two seeds.
+    [Fact]
+    public async Task TheContentRead_HasSeveralFilesInFlight_AndKeepsTheHashValue()
+    {
+        await using TwinShellSyncFixture fixture = await TwinShellSyncFixture.CreateAsync();
+        var refresher = new SystemSeedRefresher(fixture.DbContext);
+        using var inFlight = new CountdownEvent(2);
+        var resolver = new SeedHashResolver(
+            refresher,
+            path =>
+            {
+                inFlight.Signal();
+                if (!inFlight.Wait(TimeSpan.FromSeconds(30)))
+                {
+                    throw new TimeoutException("no second read started while the first one was held");
+                }
+
+                return File.ReadAllBytes(path);
+            },
+            SeedFileStamp.FromFileSystem);
+
+        SeedHashResolution resolution = await resolver.ResolveAsync(_files);
+
+        resolution.Hash.Should().Be("51198a0ab79a79f162e331909b858a2fce1c9e11285e84beb1b6990029894971");
+    }
+
+    [Fact]
+    public async Task AFileThatCannotBeRead_SurfacesTheReadersException()
+    {
+        await using TwinShellSyncFixture fixture = await TwinShellSyncFixture.CreateAsync();
+        var resolver = new SeedHashResolver(
+            new SystemSeedRefresher(fixture.DbContext),
+            _ => throw new IOException("locked"),
+            SeedFileStamp.FromFileSystem);
+
+        Func<Task> resolve = () => resolver.ResolveAsync(_files);
+
+        await resolve.Should().ThrowExactlyAsync<IOException>();
+    }
+
     [Fact]
     public void TheFingerprint_FollowsNamesSizesAndTimes_NotTheOrderGiven()
     {

@@ -35,6 +35,9 @@ namespace Heimdall.App.Services.SharedSessions;
 /// client still downloading), or a watcher the system dropped (a network disconnection, an
 /// overflowing buffer), which only reports an error once. Once the watch is back the source is
 /// read again, since what changed in the meantime was not seen.</para>
+/// <para>Checking a folder and opening its watcher wait out the network timeout on a share that
+/// cannot be reached, so neither is done under the gate, and the debounce is not guarded by it:
+/// the interface thread applies it, and closing the application disposes the watcher.</para>
 /// </remarks>
 public sealed class SharedSessionSourceWatcher : IDisposable
 {
@@ -50,7 +53,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
     private readonly bool _watchFileSystem;
     private readonly object _gate = new();
     private readonly Dictionary<string, Watch> _watches = new(StringComparer.Ordinal);
-    private TimeSpan _debounce;
+    private long _debounceTicks;
     private bool _disposed;
 
     /// <param name="onSourceChanged">Called with the source identifier once its file is quiet.</param>
@@ -98,6 +101,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
     {
         ArgumentNullException.ThrowIfNull(sources);
 
+        List<(string SourceId, Watch Watch)> toOpen = [];
         lock (_gate)
         {
             if (_disposed)
@@ -105,7 +109,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
                 return;
             }
 
-            _debounce = debounce;
+            SetDebounce(debounce);
             foreach (string sourceId in _watches.Keys.ToList())
             {
                 if (!sources.TryGetValue(sourceId, out string? path)
@@ -121,37 +125,29 @@ public sealed class SharedSessionSourceWatcher : IDisposable
                 if (!_watches.ContainsKey(sourceId) && TryCreate(sourceId, path) is { } watch)
                 {
                     _watches[sourceId] = watch;
+                    if (_watchFileSystem)
+                    {
+                        watch.Opening = true;
+                        toOpen.Add((sourceId, watch));
+                    }
                 }
             }
+        }
+
+        foreach ((string sourceId, Watch watch) in toOpen)
+        {
+            StartWatching(sourceId, watch, retry: false);
         }
     }
 
     /// <summary>How long a file must stay quiet before it is reported.</summary>
-    internal TimeSpan Debounce
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _debounce;
-            }
-        }
-    }
+    internal TimeSpan Debounce => TimeSpan.FromTicks(Interlocked.Read(ref _debounceTicks));
 
     /// <summary>
     /// Changes how long a file must stay quiet before it is reported, for the changes that come
     /// next; the watches themselves are left as they are.
     /// </summary>
-    public void SetDebounce(TimeSpan debounce)
-    {
-        lock (_gate)
-        {
-            if (!_disposed)
-            {
-                _debounce = debounce;
-            }
-        }
-    }
+    public void SetDebounce(TimeSpan debounce) => Interlocked.Exchange(ref _debounceTicks, debounce.Ticks);
 
     /// <summary>
     /// Re-arms the timer of <paramref name="sourceId"/>: the source is reported once nothing else
@@ -163,7 +159,7 @@ public sealed class SharedSessionSourceWatcher : IDisposable
         {
             if (!_disposed && _watches.TryGetValue(sourceId, out Watch? watch))
             {
-                watch.Timer.Change(_debounce, Timeout.InfiniteTimeSpan);
+                watch.Timer.Change(Debounce, Timeout.InfiniteTimeSpan);
             }
         }
     }
@@ -218,33 +214,63 @@ public sealed class SharedSessionSourceWatcher : IDisposable
             null,
             Timeout.InfiniteTimeSpan,
             Timeout.InfiniteTimeSpan);
-        var watch = new Watch(path, directory, fileName, timer, rewatchTimer);
-        if (_watchFileSystem && !TryStartFileWatcher(sourceId, watch))
-        {
-            watch.RewatchTimer.Change(RewatchInterval, RewatchInterval);
-        }
-
-        return watch;
+        return new Watch(path, directory, fileName, timer, rewatchTimer);
     }
 
-    /// <summary>Opens the file system watcher of <paramref name="watch"/>; false when it cannot be opened now.</summary>
+    /// <summary>
+    /// Opens a watcher for <paramref name="watch"/> outside <see cref="_gate"/> and attaches it if
+    /// the watch is still the current one; arms the retry when the first attempt fails.
+    /// </summary>
+    /// <param name="sourceId">The source watched.</param>
+    /// <param name="watch">Its watch, marked <see cref="Watch.Opening"/> under the gate.</param>
+    /// <param name="retry">Whether this is a periodic retry, whose timer is already armed.</param>
+    /// <returns>True when the watcher is attached.</returns>
+    private bool StartWatching(string sourceId, Watch watch, bool retry)
+    {
+        FileSystemWatcher? opened = TryOpenFileWatcher(sourceId, watch, retry);
+        lock (_gate)
+        {
+            watch.Opening = false;
+            bool current = !_disposed
+                && _watches.TryGetValue(sourceId, out Watch? now)
+                && ReferenceEquals(now, watch);
+
+            // An error reported before the watcher was attached: it raises nothing more.
+            if (current && opened is not null && !ReferenceEquals(watch.FailedBeforeAttach, opened))
+            {
+                watch.FileWatcher = opened;
+                watch.RewatchTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                return true;
+            }
+
+            if (current && !retry)
+            {
+                watch.RewatchTimer.Change(RewatchInterval, RewatchInterval);
+            }
+        }
+
+        opened?.Dispose();
+        return false;
+    }
+
+    /// <summary>Opens a file system watcher for <paramref name="watch"/>; null when it cannot be opened now.</summary>
     /// <param name="sourceId">The source watched.</param>
     /// <param name="watch">Its watch.</param>
     /// <param name="retry">Whether this is a periodic retry, which does not log a folder still missing.</param>
-    /// <remarks>Called under <see cref="_gate"/>.</remarks>
-    private bool TryStartFileWatcher(string sourceId, Watch watch, bool retry = false)
+    /// <remarks>Never called under <see cref="_gate"/>: it can wait out a network timeout.</remarks>
+    private FileSystemWatcher? TryOpenFileWatcher(string sourceId, Watch watch, bool retry)
     {
         if (!Directory.Exists(watch.Directory))
         {
             if (retry)
             {
-                return false;
+                return null;
             }
 
             FileLogger.Info(
                 $"Shared sessions: the folder of {LogIdentity.Source(sourceId)} does not exist yet; "
                 + $"tried again every {RewatchInterval.TotalSeconds:0} s.");
-            return false;
+            return null;
         }
 
         FileSystemWatcher? fileWatcher = null;
@@ -266,11 +292,10 @@ public sealed class SharedSessionSourceWatcher : IDisposable
         {
             fileWatcher?.Dispose();
             FileLogger.Warn($"Shared sessions: {LogIdentity.Source(sourceId)} could not be watched", ex);
-            return false;
+            return null;
         }
 
-        watch.FileWatcher = fileWatcher;
-        return true;
+        return fileWatcher;
     }
 
     /// <summary>
@@ -288,10 +313,14 @@ public sealed class SharedSessionSourceWatcher : IDisposable
             + $"tried again every {RewatchInterval.TotalSeconds:0} s.");
         lock (_gate)
         {
-            if (_disposed
-                || !_watches.TryGetValue(sourceId, out Watch? watch)
-                || (failed is not null && !ReferenceEquals(watch.FileWatcher, failed)))
+            if (_disposed || !_watches.TryGetValue(sourceId, out Watch? watch))
             {
+                return;
+            }
+
+            if (failed is not null && !ReferenceEquals(watch.FileWatcher, failed))
+            {
+                watch.FailedBeforeAttach = failed;
                 return;
             }
 
@@ -307,20 +336,27 @@ public sealed class SharedSessionSourceWatcher : IDisposable
     /// </summary>
     private void Rewatch(string sourceId)
     {
+        Watch? watch;
         lock (_gate)
         {
+            // One attempt at a time: on an unreachable share it can outlast the retry interval.
             if (_disposed
-                || !_watches.TryGetValue(sourceId, out Watch? watch)
+                || !_watches.TryGetValue(sourceId, out watch)
                 || watch.FileWatcher is not null
-                || !TryStartFileWatcher(sourceId, watch, retry: true))
+                || watch.Opening)
             {
                 return;
             }
 
-            watch.RewatchTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            FileLogger.Info($"Shared sessions: {LogIdentity.Source(sourceId)} is watched again; it is read again.");
+            watch.Opening = true;
         }
 
+        if (!StartWatching(sourceId, watch, retry: true))
+        {
+            return;
+        }
+
+        FileLogger.Info($"Shared sessions: {LogIdentity.Source(sourceId)} is watched again; it is read again.");
         NotifyChanged(sourceId);
     }
 
@@ -365,6 +401,12 @@ public sealed class SharedSessionSourceWatcher : IDisposable
 
         /// <summary>The live watcher; null while the folder cannot be watched. Changed under the gate.</summary>
         public FileSystemWatcher? FileWatcher { get; set; }
+
+        /// <summary>Whether a watcher is being opened for this watch. Changed under the gate.</summary>
+        public bool Opening { get; set; }
+
+        /// <summary>A watcher that reported an error before it was attached. Changed under the gate.</summary>
+        public FileSystemWatcher? FailedBeforeAttach { get; set; }
 
         public void Dispose()
         {

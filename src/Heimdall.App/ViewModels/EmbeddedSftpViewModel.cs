@@ -1319,6 +1319,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             return DescribeTransferError(stopped.StoppingFailure, logUnrecognised);
         }
 
+        if (ex is SudoDestinationExistsException { RemotePath: { } takenPath })
+        {
+            return LF("SftpErrorMkdirExists", ExecutionTrustDescriber.Visible(takenPath));
+        }
+
         if (ex is LocalDestinationExistsException or RemoteDestinationExistsException)
         {
             return L10n("SftpErrorDestinationChanged");
@@ -1746,8 +1751,11 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
                     token),
                 ct),
             ct);
+        // A folder only root can list is listed as root, on the job's own question and answer.
+        IRemoteBrowser inventoryBrowser = _browser;
+        Dictionary<string, IReadOnlyList<SftpFileInfo>> listedParents = new(StringComparer.Ordinal);
         RemoteUploadConflictInventory inventory = await BuildRemoteUploadConflictInventoryAsync(
-            _browser,
+            (path, listCt) => ListUploadParentAsync(inventoryBrowser, path, listedParents, sudoScope, listCt),
             ops,
             ct);
         List<RemoteUploadOp> plannedOps = new(ops.Count);
@@ -1838,7 +1846,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 try
                 {
-                    await _browser.CreateDirectoryAsync(resolved.EffectiveTargetPath, ct);
+                    // A folder the listing already shows is a merge: it never asks for root.
+                    await CreateDirectoryWithSudoFallbackAsync(
+                        _browser,
+                        resolved.EffectiveTargetPath,
+                        sudoScope,
+                        inventory.DirectoryExists(resolved.EffectiveTargetPath),
+                        ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -1947,14 +1961,56 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Lists one planned parent for the upload inventory, with the root fallback of the download walk.
+    /// </summary>
+    /// <remarks>
+    /// Every parent is listed plainly first: a server may find a folder under a name its parent's
+    /// listing spells differently (Unicode form). Only the root fallback is skipped, over SFTP,
+    /// for a folder the listed parent does not hold, ignoring case: under a private folder the
+    /// server answers "permission denied" for a path that does not exist, and the root listing of
+    /// it fails.
+    /// </remarks>
+    private async Task<IReadOnlyList<SftpFileInfo>> ListUploadParentAsync(
+        IRemoteBrowser browser,
+        string path,
+        Dictionary<string, IReadOnlyList<SftpFileInfo>> listedParents,
+        SftpSudoConsentScope scope,
+        CancellationToken ct)
+    {
+        string parent = GetParentPath(path);
+        string name = path[(path.LastIndexOf('/') + 1)..];
+        bool absent = _sshParams is not null
+            && !string.Equals(parent, path, StringComparison.Ordinal)
+            && listedParents.TryGetValue(parent, out IReadOnlyList<SftpFileInfo>? siblings)
+            && !siblings.Any(entry => string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase));
+
+        IReadOnlyList<SftpFileInfo> entries =
+            (await ListDirectoryUnlessAbsentAsync(browser, path, ct, scope, absent).ConfigureAwait(false)).Entries;
+        listedParents[path] = entries;
+        return entries;
+    }
+
+    /// <summary>
     /// Lists each distinct planned parent once and materializes all remote conflict probes in memory.
     /// </summary>
-    internal static async Task<RemoteUploadConflictInventory> BuildRemoteUploadConflictInventoryAsync(
+    internal static Task<RemoteUploadConflictInventory> BuildRemoteUploadConflictInventoryAsync(
         IRemoteBrowser browser,
         IReadOnlyList<RemoteUploadOp> ops,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(browser);
+
+        return BuildRemoteUploadConflictInventoryAsync(
+            (path, listCt) => browser.ListDirectoryAsync(path, listCt),
+            ops,
+            ct);
+    }
+
+    private static async Task<RemoteUploadConflictInventory> BuildRemoteUploadConflictInventoryAsync(
+        Func<string, CancellationToken, Task<IReadOnlyList<SftpFileInfo>>> listDirectory,
+        IReadOnlyList<RemoteUploadOp> ops,
+        CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(ops);
 
         IEnumerable<string> parentDirectories = ops
@@ -1968,8 +2024,7 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             try
             {
-                IReadOnlyList<SftpFileInfo> entries = await browser
-                    .ListDirectoryAsync(parentDirectory, ct)
+                IReadOnlyList<SftpFileInfo> entries = await listDirectory(parentDirectory, ct)
                     .ConfigureAwait(false);
                 listings.Add((parentDirectory, entries));
             }
@@ -1977,7 +2032,9 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             {
                 // A missing planned parent has no existing children and therefore no conflicts.
             }
-            catch (Exception ex) when (ex is not (OperationCanceledException or RemoteNameRefusedException))
+            catch (Exception ex) when (ex is not (OperationCanceledException or RemoteNameRefusedException
+                or SftpSudoNotRunException or SudoBatchStoppedException or SudoAuthenticationException
+                or RemoteLoginShellUnsupportedException))
             {
                 // Anything else says nothing about what the destination holds. It used to be
                 // read as "no conflicts", and every file went out as a replacement. A refused name
@@ -2967,38 +3024,12 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         string remotePath = CombineRemotePath(CurrentPath, folderName);
         try
         {
-            try
-            {
-                await _browser.CreateDirectoryAsync(remotePath, LifecycleTokenOrNone());
-            }
-            catch (Exception ex) when (_sshParams is not null && IsPermissionDenied(ex))
-            {
-                await RequireSudoAsync(
-                    SftpRootActKind.NewFolder,
-                    remotePath,
-                    new SftpSudoConsentScope(SftpRootActKind.NewFolder),
-                    ex,
-                    LifecycleTokenOrNone());
-                Core.Logging.FileLogger.Info("EmbeddedSFTP mkdir permission denied, falling back to sudo");
-                await _privilegedActs.RunMkdirAsync(
-                    remotePath,
-                    async () =>
-                    {
-                        string mkdirBody = PrivilegedFileCommands.BuildHeldMkdirBody(remotePath);
-                        CancellationToken mkdirToken = LifecycleTokenOrNone();
-                        try
-                        {
-                            await (_sudoMkdirCommandExecutor is null
-                                ? RunSudoCommandAsync(mkdirBody, mkdirToken)
-                                : _sudoMkdirCommandExecutor(mkdirBody, mkdirToken)).ConfigureAwait(false);
-                        }
-                        catch (SudoEntryRefusedException refusal) when (refusal.RemotePath.Length == 0)
-                        {
-                            // The generic runner does not know the path; the message names it.
-                            throw new SudoEntryRefusedException(refusal.Reason, refusal.RemoteDiagnostic, remotePath);
-                        }
-                    });
-            }
+            await CreateDirectoryWithSudoFallbackAsync(
+                _browser,
+                remotePath,
+                new SftpSudoConsentScope(SftpRootActKind.NewFolder),
+                knownToExist: false,
+                LifecycleTokenOrNone());
 
             RequestSelectAfterRefresh(remotePath);
             await ReportSuccessAfterRefreshAsync("SftpSuccessMkdir").ConfigureAwait(false);
@@ -3013,6 +3044,57 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
         {
             await RunOnUiAsync(() =>
                 SetTransferError(ex));
+        }
+    }
+
+    /// <summary>
+    /// Creates a remote folder, as root when the account is refused and root is allowed. A folder
+    /// known to exist is never retried as root: the refusal goes back to the caller.
+    /// </summary>
+    private async Task CreateDirectoryWithSudoFallbackAsync(
+        IRemoteBrowser browser,
+        string remotePath,
+        SftpSudoConsentScope scope,
+        bool knownToExist,
+        CancellationToken ct)
+    {
+        try
+        {
+            await browser.CreateDirectoryAsync(remotePath, ct);
+        }
+        catch (Exception ex) when (!knownToExist && _sshParams is not null && IsPermissionDenied(ex))
+        {
+            await RequireSudoAsync(scope.QuestionAct, remotePath, scope, ex, ct);
+            Core.Logging.FileLogger.Info("EmbeddedSFTP mkdir permission denied, falling back to sudo");
+            try
+            {
+                await _privilegedActs.RunMkdirAsync(
+                    remotePath,
+                    async () =>
+                    {
+                        string mkdirBody = PrivilegedFileCommands.BuildHeldMkdirBody(remotePath);
+                        try
+                        {
+                            await (_sudoMkdirCommandExecutor is null
+                                ? RunSudoCommandAsync(mkdirBody, ct)
+                                : _sudoMkdirCommandExecutor(mkdirBody, ct)).ConfigureAwait(false);
+                        }
+                        catch (SudoEntryRefusedException refusal) when (refusal.RemotePath.Length == 0)
+                        {
+                            // The generic runner does not know the path; the message names it.
+                            throw new SudoEntryRefusedException(refusal.Reason, refusal.RemoteDiagnostic, remotePath);
+                        }
+                        catch (SudoDestinationExistsException)
+                        {
+                            throw new SudoDestinationExistsException(remotePath);
+                        }
+                    });
+            }
+            catch (Exception sudoException) when (sudoException is not OperationCanceledException)
+            {
+                scope.Guard.Record(sudoException);
+                throw;
+            }
         }
     }
 
@@ -3298,10 +3380,13 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             ? LF("SftpConfirmDelete", ExecutionTrustDescriber.Visible(entries[0].Name))
             : LF("SftpConfirmDeleteMultiple", entries.Count.ToString(CultureInfo.InvariantCulture));
 
+        // Labeled so that Enter cancels: Delete then Enter used to erase the whole selection.
         bool confirmed = await _dialogService.ShowConfirmAsync(
             L10n("SftpConfirmDeleteTitle"),
             message,
-            "warning");
+            "warning",
+            L10n("BtnDelete"),
+            L10n("BtnCancel"));
 
         if (!confirmed)
         {
@@ -4461,7 +4546,11 @@ internal sealed record SudoRenameCommandResult(
 internal sealed class SudoRenameCollisionException : InvalidOperationException;
 
 /// <summary>Raised when a privileged script stopped because an entry already holds the name it was to create.</summary>
-internal sealed class SudoDestinationExistsException : InvalidOperationException;
+internal sealed class SudoDestinationExistsException(string? remotePath = null) : InvalidOperationException
+{
+    /// <summary>The path already taken, where the script that stopped knows it.</summary>
+    public string? RemotePath { get; } = remotePath;
+}
 
 internal static class SudoRenameCommands
 {

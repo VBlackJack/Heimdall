@@ -191,6 +191,18 @@ public sealed partial class HttpHeaderAnalyzerViewModel : ObservableObject, IDis
             ShowError = true;
             ErrorText = L("ToolHttpHeadersErrorTimeout");
         }
+        catch (Exception) when (_userCancelled)
+        {
+            // The remote command outlives Cancel and reports its own failure: the user left.
+            StatusText = string.Empty;
+        }
+        catch (HttpHeaderFetchException ex)
+        {
+            _lastErrorKey = ex.MessageKey;
+            _lastErrorArgs = ex.MessageArgs;
+            ShowError = true;
+            ErrorText = string.Format(L(ex.MessageKey), ex.MessageArgs);
+        }
         catch (Exception ex)
         {
             _lastErrorKey = "ToolHttpHeadersErrorConnection";

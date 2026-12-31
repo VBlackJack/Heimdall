@@ -722,6 +722,14 @@ public sealed partial class CommandLibraryViewModel
 
             var presentation = CommandLibrarySyncResultMapper.Map(result, LocalizeKey);
             var body = presentation.Body + DescribeKeptLocalActions(result);
+
+            // A partial or failed sync says which entries did not sync.
+            if (presentation.Kind != SyncDialogKind.Info && result.Warnings.Count > 0)
+            {
+                body += Environment.NewLine + Environment.NewLine
+                    + string.Join(Environment.NewLine, result.Warnings);
+            }
+
             switch (presentation.Kind)
             {
                 case SyncDialogKind.Warning:

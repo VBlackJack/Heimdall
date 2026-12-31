@@ -514,14 +514,14 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : la connexion Citrix échoue immédiatement avec une erreur indiquant que `storebrowse.exe` est introuvable.
 
-**Cause racine** : Citrix Workspace App n'est pas installé, ou l'est dans un emplacement non standard. Le chemin de détection par défaut est `%ProgramFiles(x86)%\Citrix\ICA Client\SelfServicePlugin\storebrowse.exe`.
+**Cause racine** : Citrix Workspace App n'est pas installé, ou l'est dans un emplacement non standard. Heimdall cherche `storebrowse.exe` dans `%ProgramFiles(x86)%\Citrix\ICA Client\AuthManager` et `%ProgramFiles(x86)%\Citrix\ICA Client` (et les mêmes dossiers sous `%ProgramFiles%`), puis `SelfService.exe`, puis parcourt le `PATH`.
 
 **Solution** :
 1. Vérifier que Citrix Workspace App est installé (téléchargement chez Citrix)
-2. En cas d'installation dans un emplacement personnalisé, renseigner `CitrixStoreBrowsePath` dans Settings > Paths avec le chemin complet de `storebrowse.exe`
+2. Si `storebrowse.exe` est installé ailleurs, ajouter son dossier au `PATH` ; aucun réglage ne remplace son emplacement. Le réglage `Chemin de SelfService.exe (optionnel)` sous `Paramètres > Avancé > Outils et intégrations` ne sert qu'au lancement depuis le cache Citrix local
 3. Vérifier que la version de Citrix Workspace App est à jour - les versions anciennes peuvent ne pas fournir la CLI `storebrowse.exe`
 
-**Fichiers** : `ConnectionService.Citrix.cs`
+**Fichiers** : `Services/Handlers/CitrixHandler.cs`
 
 ---
 
@@ -566,15 +566,15 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : la connexion rapide (Ctrl+K) ouvre la superposition et analyse correctement la chaîne de connexion, mais la connexion SSH échoue avec des erreurs d'authentification ou "no suitable method found".
 
-**Cause racine** : les connexions ad hoc par connexion rapide créent un `ServerProfileDto` transitoire sans identifiants enregistrés. Si le serveur cible exige une authentification par clé et qu'aucune clé par défaut n'est configurée, la connexion n'a aucune méthode d'authentification viable.
+**Cause racine** : les connexions ad hoc par connexion rapide créent un `ServerProfileDto` transitoire sans identifiants enregistrés ni fichier de clé. Si le serveur n'accepte ni une clé d'agent ni un mot de passe saisi à la demande, la connexion n'a aucune méthode d'authentification viable.
 
 **Solution** :
-1. Vérifier que Pageant tourne avec les clés appropriées chargées (la connexion rapide utilise Pageant comme méthode d'authentification SSH par défaut)
-2. Sinon, préciser les identifiants dans la chaîne de connexion ou configurer une clé SSH par défaut dans Settings > Authentication
-3. Pour l'authentification par mot de passe, l'analyseur de la connexion rapide accepte le format `user:password@host` (les identifiants ne sont pas persistés)
-4. Vérifier qu'`AuthPreflightChecker` dispose de sources d'authentification valides avant la tentative de connexion
+1. Vérifier que Pageant ou l'agent OpenSSH de Windows tourne avec les clés appropriées chargées
+2. Saisir la destination sous la forme `user@host` ou `user@host:port`. La connexion rapide ne prend pas de mot de passe, et un nom d'utilisateur contenant `:` est refusé
+3. Pour l'authentification par mot de passe, saisir le mot de passe quand Heimdall le demande : à la requête du serveur, ou lors de la nouvelle tentative via Plink
+4. Pour un serveur qui exige un fichier de clé précis, enregistrer un profil de session et y renseigner la clé
 
-**Fichiers** : `ConnectionService.Ssh.cs`, `QuickConnectOverlay.xaml.cs`
+**Fichiers** : `Services/Handlers/SshHandler.cs`, `ViewModels/CommandPalette/CommandPaletteViewModel.Search.cs`
 
 ---
 
@@ -584,13 +584,12 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : redimensionner la fenêtre de l'application provoque une brève déconnexion/reconnexion de la session RDP embarquée, avec un scintillement visible ou un écran noir momentané.
 
-**Cause racine** : l'appel à `UpdateResolution()` déclenche une reconnexion RDP lorsque le delta de résolution dépasse le seuil. Si le délai d'anti-rebond est trop court ou le seuil de delta trop bas, un redimensionnement rapide de la fenêtre entraîne des reconnexions répétées.
+**Cause racine** : quand la résolution dynamique est active, Heimdall envoie la nouvelle taille à la session une fois que la fenêtre a cessé de changer pendant 1 seconde, et seulement si la largeur ou la hauteur a varié d'au moins 50 px. Quand le serveur ne peut pas appliquer le changement à chaud, la session se reconnecte.
 
 **Solution** :
-1. Augmenter l'intervalle d'anti-rebond du redimensionnement (par défaut : 500 ms). Une valeur de 800 à 1000 ms réduit les reconnexions pendant un redimensionnement actif
-2. Augmenter le seuil minimal de delta de résolution - les petites variations (moins de 50 px dans l'une ou l'autre dimension) doivent être totalement ignorées
-3. Vérifier que `_allowResolutionUpdates` reste soumis au délai de stabilisation après connexion (`RdpResizeEnableDelayMs`, 10000 ms par défaut)
-4. Si le problème persiste, vérifier qu'`OnResizeTimerTick` compare bien avec la DERNIÈRE RÉSOLUTION APPLIQUÉE, et non avec la dernière demandée
+1. Il n'y a rien à régler : l'attente de 1 seconde et le seuil de 50 px sont fixes
+2. Une session qui utilise les valeurs RDP globales (le cas par défaut d'un profil) suit `Résolution dynamique` dans les paramètres RDP. Pour une seule session, décocher d'abord `Utiliser les valeurs par défaut globales` dans sa boîte de dialogue, puis `Autoriser la résolution dynamique`
+3. Juste après une connexion, les redimensionnements sont retenus pendant `RdpResizeEnableDelayMs` (10000 ms par défaut), le temps que la session se stabilise
 
 **Fichiers** : `EmbeddedRdpView.xaml.cs` - `OnResizeTimerTick()`, `UpdateResolution()`
 
@@ -601,12 +600,12 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : l'onglet VNC affiche l'erreur "noVNC Library Unavailable" au lieu du bureau distant.
 
-**Cause racine** : la bibliothèque JavaScript noVNC est chargée depuis un CDN (`cdn.jsdelivr.net`). Dans un environnement hors ligne ou à réseau restreint, l'import échoue.
+**Cause racine** : la bibliothèque JavaScript noVNC est livrée avec Heimdall (`Assets/vnc/`, importée par `Assets/vnc.html`), aucun accès à Internet n'est donc nécessaire. L'erreur signifie que ces fichiers n'ont pas pu être chargés, par exemple après une copie incomplète ou un fichier retiré par un autre programme.
 
 **Solution** :
-1. Vérifier que la machine dispose d'une connectivité Internet
-2. Pour les environnements isolés, télécharger noVNC depuis `https://github.com/novnc/noVNC/releases` et placer les fichiers dans `Assets/vnc/`. Modifier `vnc.html` pour importer depuis le chemin local au lieu du CDN
-3. L'application affiche un message d'erreur explicite avec des instructions lorsque le CDN est injoignable
+1. Vérifier que `Assets\vnc\core\rfb.js` existe dans le dossier d'installation de Heimdall
+2. Si des fichiers manquent, réinstaller Heimdall ou extraire de nouveau le zip
+3. Le panneau d'erreur affiche la raison remontée par l'import
 
 **Fichiers** : `Assets/vnc.html`, `Views/EmbeddedVncView.xaml.cs`
 
@@ -635,7 +634,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution** :
 1. Installer VcXsrv depuis `https://sourceforge.net/projects/vcxsrv/` ou Xming
 2. Heimdall détecte et démarre automatiquement le serveur X lorsque la redirection X11 est activée
-3. Si le démarrage automatique échoue, définir manuellement le chemin du serveur X dans Settings > X11 Server Path
+3. Si le démarrage automatique échoue, définir manuellement le chemin du serveur X dans `Paramètres > SSH & SFTP > SFTP et X11 > Chemin du serveur X11`
 4. Vérifier que la variable d'environnement `DISPLAY` est définie (Heimdall positionne `localhost:0.0` automatiquement)
 5. Quand aucun serveur X n'est disponible au moment de la connexion, le texte d'état de la session le dit et la session est lancée sans redirection ; corriger le serveur, puis se reconnecter
 
@@ -653,7 +652,7 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 **Solution** :
 1. Vérifier que le port cible est correct (par défaut : 23)
 2. Tester avec un client Telnet standard pour confirmer que le serveur fonctionne
-3. Certains équipements anciens peuvent exiger une négociation de type de terminal spécifique, non encore implémentée
+3. Quand un serveur demande le type de terminal, Heimdall répond `xterm-256color` ; aucun réglage ne permet d'annoncer un autre type
 
 **Fichiers** : `Terminal/TelnetSession.cs`
 
@@ -1144,7 +1143,7 @@ N'utilisez **pas** `IServiceProvider.QueryService` dans ce cas. Sur `MsTscAx.MsT
 
 **Symptôme** : Enregistrer ne se clique pas, Ctrl+S ne fait rien, ou appuyer sur Enregistrer affiche un bandeau rouge au lieu de "Paramètres enregistrés".
 
-**Cause racine** : Enregistrer n'est actif que tant que des modifications attendent. Une carte marquée "Enregistré aussitôt, sans passer par Enregistrer" (PIN d'application, Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance) a déjà écrit sa modification, et le jeton d'accès de la synchronisation Git est écrit dès sa saisie : ni l'une ni l'autre ne laisse rien à enregistrer. Un refus signifie qu'une valeur n'a pas passé sa vérification : un nombre qui n'est pas entier ou qui sort de sa plage, ou une ligne de préréglage de résolution qui n'est pas `LARGEURxHAUTEUR` dans les bornes 200 à 7680 sur 200 à 4320.
+**Cause racine** : Enregistrer n'est actif que tant que des modifications attendent. Une carte marquée "Enregistré aussitôt, sans passer par Enregistrer" (Arborescence des sessions, PIN d'application, Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance, certificats web et FTPS de confiance) a déjà écrit sa modification, et le jeton d'accès de la synchronisation Git est écrit dès sa saisie : ni l'une ni l'autre ne laisse rien à enregistrer. Un refus signifie qu'une valeur n'a pas passé sa vérification : un nombre qui n'est pas entier ou qui sort de sa plage, ou une ligne de préréglage de résolution qui n'est pas `LARGEURxHAUTEUR` dans les bornes 200 à 7680 sur 200 à 4320.
 
 **Solution** :
 

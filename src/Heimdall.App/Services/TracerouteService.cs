@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using Heimdall.Core.Configuration;
@@ -52,6 +53,8 @@ public interface ITracerouteService
 /// </summary>
 public sealed class TracerouteService : ITracerouteService
 {
+    private const int TunnelSecondsPerHop = 5;
+
     private SshGatewayDto? _gateway;
 
     public void SetGateway(SshGatewayDto? gateway)
@@ -138,43 +141,27 @@ public sealed class TracerouteService : ITracerouteService
 
             onProgress?.Report((0, inputs.MaxHops));
 
-            var result = await Task.Run(() =>
-            {
-                using var sshCommand = client.CreateCommand(command);
-                sshCommand.CommandTimeout = TimeSpan.FromSeconds(inputs.MaxHops * 5);
-                sshCommand.Execute();
-                return sshCommand.Result?.Trim();
-            }, ct).ConfigureAwait(false);
+            using var sshCommand = client.CreateCommand(command);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(inputs.MaxHops * TunnelSecondsPerHop));
 
-            if (string.IsNullOrWhiteSpace(result))
+            var execution = sshCommand.ExecuteAsync(limit.Token);
+            _ = execution.ContinueWith(
+                static task => _ = task.Exception,
+                TaskContinuationOptions.OnlyOnFaulted);
+
+            try
             {
-                return false;
+                var printed = await ReadHopsAsync(
+                    sshCommand.OutputStream, inputs.MaxHops, onHop, onProgress, onHostname, limit.Token)
+                    .ConfigureAwait(false);
+                await execution.ConfigureAwait(false);
+                return printed;
             }
-
-            var lines = result.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            var hopNumber = 0;
-
-            foreach (var rawLine in lines)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                ct.ThrowIfCancellationRequested();
-
-                var parsed = TracerouteEngine.ParseTracerouteLine(rawLine.Trim(), ref hopNumber);
-                if (parsed is null)
-                {
-                    continue;
-                }
-
-                onHop?.Report(parsed);
-                onProgress?.Report((hopNumber, inputs.MaxHops));
-
-                if (parsed.Address != "*")
-                {
-                    var hopIndex = hopNumber - 1;
-                    _ = ResolveHostnameAsync(hopIndex, parsed.Address, onHostname, ct);
-                }
+                throw new TimeoutException();
             }
-
-            return true;
         }
         finally
         {
@@ -195,6 +182,50 @@ public sealed class TracerouteService : ITracerouteService
                 client.Dispose();
             }
         }
+    }
+
+    /// <summary>
+    /// Reports each hop as the command prints it, so a stopped or timed out trace keeps what it
+    /// already received. Cancellation ends the wait at once, even while a line is being awaited.
+    /// </summary>
+    /// <returns>False when nothing but blank lines was printed.</returns>
+    internal static async Task<bool> ReadHopsAsync(
+        Stream output,
+        int maxHops,
+        IProgress<TraceHopResult>? onHop,
+        IProgress<(int Current, int Total)>? onProgress,
+        IProgress<HopHostnameUpdate>? onHostname,
+        CancellationToken ct)
+    {
+        // Not disposed here: a cancelled read may still be blocked in it until the command is disposed.
+        var reader = new StreamReader(output);
+        var printed = false;
+        var hopNumber = 0;
+
+        while (await Task.Run(reader.ReadLine, ct).WaitAsync(ct).ConfigureAwait(false) is { } rawLine)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            var line = rawLine.Trim();
+            printed |= line.Length > 0;
+
+            var parsed = TracerouteEngine.ParseTracerouteLine(line, ref hopNumber);
+            if (parsed is null)
+            {
+                continue;
+            }
+
+            onHop?.Report(parsed);
+            onProgress?.Report((hopNumber, maxHops));
+
+            if (parsed.Address != "*")
+            {
+                var hopIndex = hopNumber - 1;
+                _ = ResolveHostnameAsync(hopIndex, parsed.Address, onHostname, ct);
+            }
+        }
+
+        return printed;
     }
 
     private static async Task<HopProbeResult> SendProbeAsync(IPAddress targetIp, int ttl, byte[] buffer)

@@ -118,6 +118,12 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, long> _lastHealthGenerationByServerId =
         new(StringComparer.Ordinal);
+
+    /// <summary>Guards the two fields below; never held while a change is applied or posted.</summary>
+    private readonly object _pendingHealthGate = new();
+    private readonly Dictionary<string, HealthStateChange> _pendingHealthChanges =
+        new(StringComparer.Ordinal);
+    private bool _healthBatchQueued;
     private List<ProjectTarget> _projectTargets = [];
     private readonly Dictionary<string, Dictionary<string, SessionStateRevision>> _sessionStatesByInventoryId =
         new(StringComparer.Ordinal);
@@ -329,12 +335,59 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// because <see cref="SessionHealthMonitor.StatusChanged"/> fires from a
     /// background scheduler thread.
     /// </summary>
+    /// <remarks>
+    /// At most one batch waits on the UI thread, holding the latest change of each server. The
+    /// monitor keeps cycling whatever the UI thread does, so one operation per change grew
+    /// without bound for as long as the UI thread was busy.
+    /// </remarks>
     private void OnServerHealthChanged(HealthStateChange change)
     {
-        _ = _uiDispatcher.InvokeAsync(() =>
+        lock (_pendingHealthGate)
+        {
+            if (!_pendingHealthChanges.TryGetValue(change.ServerId, out HealthStateChange pending)
+                || change.Generation >= pending.Generation)
+            {
+                _pendingHealthChanges[change.ServerId] = change;
+            }
+
+            if (_healthBatchQueued)
+            {
+                return;
+            }
+
+            _healthBatchQueued = true;
+        }
+
+        try
+        {
+            _ = _uiDispatcher.InvokeAsync(ApplyPendingHealthChanges);
+        }
+        catch
+        {
+            // Nothing will drain the batch, so the next change has to queue one again.
+            lock (_pendingHealthGate)
+            {
+                _healthBatchQueued = false;
+            }
+
+            throw;
+        }
+    }
+
+    private void ApplyPendingHealthChanges()
+    {
+        HealthStateChange[] changes;
+        lock (_pendingHealthGate)
+        {
+            changes = [.. _pendingHealthChanges.Values];
+            _pendingHealthChanges.Clear();
+            _healthBatchQueued = false;
+        }
+
+        foreach (HealthStateChange change in changes)
         {
             ApplyServerHealthChange(change);
-        });
+        }
     }
 
     internal int HealthServerIndexCount => _healthServerById.Count;
@@ -890,7 +943,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             .Select(dto => ServerItemViewModel.FromDto(
                 dto,
                 ResolveProject(projectMap, dto.ProjectId),
-                _connectionSm.GetState(dto.Id).ToString(),
+                RowStateFor(dto.Id).ToString(),
                 gateways,
                 _localizer))
             .ToList();
@@ -1353,12 +1406,22 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// agent confirmation or a host key decision is refused and noted here, and the attempt is
     /// reported as stopped on that question. Null keeps every dialog.
     /// </param>
+    /// <param name="replacesClosedTab">
+    /// Set by a reconnect, which has already closed the tab it replaces: it connects even while
+    /// another connection of the same profile is under way.
+    /// </param>
+    /// <param name="allowCredentialPrompt">
+    /// Set by the reconnect the user clicked, which may ask for a password like any connection
+    /// asked for. A vault failure stays on the status line either way.
+    /// </param>
     internal async Task<bool> RestoreServerAsync(
         string originalServerId,
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
         ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
-        BackgroundPromptRecorder? backgroundPrompts = null)
+        BackgroundPromptRecorder? backgroundPrompts = null,
+        bool replacesClosedTab = false,
+        bool allowCredentialPrompt = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(originalServerId);
 
@@ -1379,9 +1442,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             server,
             cancellationToken,
             rdpModeOverride,
-            allowCredentialPrompt: false,
+            allowCredentialPrompt,
             failureReport,
-            backgroundPrompts);
+            backgroundPrompts,
+            replacesClosedTab,
+            quietVaultReport: true);
     }
 
     /// <summary>
@@ -1456,14 +1521,33 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             failureReport: ConnectFailureReport.FailedTabOnly);
 
     /// <summary>
-    /// Starts a connection for a scheduled task without going through
-    /// <see cref="ConnectCommand"/>, whose cancelable relay command cancels any
-    /// connection already in progress.
+    /// Starts a connection without going through <see cref="ConnectCommand"/>, whose
+    /// cancelable relay command cancels any connection already in progress: for every
+    /// caller that does not check <c>CanExecute</c> first (scheduled tasks, the palette,
+    /// Duplicate and Reopen closed tab).
     /// </summary>
-    internal Task<bool> ConnectScheduledAsync(ServerItemViewModel server)
+    internal Task<bool> ConnectAlongsideAsync(ServerItemViewModel server)
     {
         ArgumentNullException.ThrowIfNull(server);
         return ConnectCoreAsync(server, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// <see cref="ConnectAlongsideAsync"/> for a connection the user asked for and that no caller
+    /// awaits: what fails before the pipeline starts (an inventory or settings file that cannot be
+    /// read) is shown, as <see cref="ConnectCommand"/> shows it.
+    /// </summary>
+    internal async Task<bool> ConnectAlongsideAndReportAsync(ServerItemViewModel server)
+    {
+        try
+        {
+            return await ConnectAlongsideAsync(server);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Error($"ConnectAlongside failed: {SshDialogFailureText.LogDetail(ex)}");
+            return ShowConnectionError(_localizer["ErrorConnectionTitle"], _localizer["ErrorConnectionFailed"]);
+        }
     }
 
     /// <param name="allowCredentialPrompt">
@@ -1472,16 +1556,27 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// its own, where a modal would arrive unbidden - and, on a restore of several
     /// sessions, arrive several times.
     /// </param>
+    /// <param name="replacesClosedTab">
+    /// Whether this is a reconnect, which the double-click guard must not drop: its tab is
+    /// already closed.
+    /// </param>
+    /// <param name="quietVaultReport">
+    /// Whether a vault failure is said on the status line only, whatever else may be asked.
+    /// </param>
     private async Task<bool> ConnectCoreAsync(
         ServerItemViewModel server,
         CancellationToken cancellationToken,
         RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile,
         bool allowCredentialPrompt = true,
         ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
-        BackgroundPromptRecorder? backgroundPrompts = null)
+        BackgroundPromptRecorder? backgroundPrompts = null,
+        bool replacesClosedTab = false,
+        bool quietVaultReport = false)
     {
-        // Prevent duplicate connections from rapid double-clicks
-        if (!_connectingServerIds.Add(server.Id))
+        // Prevent duplicate connections from rapid double-clicks. A reconnect goes on without
+        // the guard when another connection of the profile holds it: each has its own session.
+        bool holdsGuard = _connectingServerIds.Add(server.Id);
+        if (!holdsGuard && !replacesClosedTab)
         {
             return false;
         }
@@ -1547,16 +1642,15 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             // Resolve credentials from external provider if configured and server
             // has no stored password. The retrieved password is DPAPI-encrypted into
             // the DTO so all downstream code (ConnectionService, EmbeddedRdpView) works
-            // without modification. A connection that may not ask the user anything - a restore
-            // reconnecting on its own - may not show the vault's failure either: one modal per
-            // restored session arrived unbidden. It goes on without the password, as before.
+            // without modification. A restore or a reconnect may not show the vault's failure as a
+            // dialog: one modal per restored session arrived unbidden. It goes on without the password, as before.
             // What it says still reaches the status line, so the cause is on screen.
             string? quietVaultFailure = null;
             _ = await TryResolveExternalCredentialsAsync(
                 serverDto,
                 settings,
                 cancellationToken,
-                skipOnFailure: !allowCredentialPrompt || failureReport != ConnectFailureReport.Dialog,
+                skipOnFailure: quietVaultReport || failureReport != ConnectFailureReport.Dialog,
                 reportQuietly: message =>
                 {
                     quietVaultFailure = message;
@@ -1694,7 +1788,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
         finally
         {
-            _connectingServerIds.Remove(server.Id);
+            if (holdsGuard)
+            {
+                _connectingServerIds.Remove(server.Id);
+            }
         }
     }
 
@@ -1718,15 +1815,28 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// Keeps or drops the shared passwords a connection used, from how it ended. One reading for
     /// the single connect and the batch, so the two cannot drift apart.
     /// </summary>
-    internal static Task SettleSharedCredentialsAsync(
+    internal static async Task SettleSharedCredentialsAsync(
         SharedCredentialApplier.SharedCredentialPlan plan,
-        BulkConnectOutcome outcome) =>
-        plan.SettleAsync(
-            outcome.Status == BulkConnectOutcomeStatus.Success,
-            outcome.Authenticated,
-            outcome.Failure?.Code,
-            outcome.Failure?.Stage == SessionFailureStage.SshGateway,
-            outcome.FallbackFrom);
+        BulkConnectOutcome outcome)
+    {
+        bool succeeded = outcome.Status == BulkConnectOutcomeStatus.Success;
+        try
+        {
+            await plan.SettleAsync(
+                succeeded,
+                outcome.Authenticated,
+                outcome.Failure?.Code,
+                outcome.Failure?.Stage == SessionFailureStage.SshGateway,
+                outcome.FallbackFrom);
+        }
+        catch (Exception ex) when (succeeded && ex is not OperationCanceledException)
+        {
+            // The session is open: what fails here (a vault locked meanwhile, a store that
+            // cannot be written) is not a failure of the connection, nor of the rest of a batch.
+            Core.Logging.FileLogger.Warn(
+                $"Shared session bookkeeping after a connection failed: {ex.GetType().Name}");
+        }
+    }
 
     internal async Task<bool> EnforceCredentialGuardAsync(
         ServerProfileDto server,
@@ -2585,8 +2695,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 _localizer["AddToolDialogHost"],
                 serverDto.RemoteServer ?? "");
 
+            // Null is a cancel; an empty answer confirmed with OK still clears the host.
+            if (newHost is null) return;
+
             string updatedName = newName.Trim();
-            string updatedHost = newHost?.Trim() ?? "";
+            string updatedHost = newHost.Trim();
             bool updated = await _configManager.MutateServersAsync(inventory =>
             {
                 ServerProfileDto? persisted = inventory.FirstOrDefault(
@@ -3117,7 +3230,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         }
 
         var host = server.RemoteServer;
-        var port = server.RemotePort;
+        var port = server.EffectivePort;
 
         // Do not guess a port: a server without one cannot be probed deterministically.
         if (port <= 0)
@@ -3144,8 +3257,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// </summary>
     internal static string BuildAddress(ServerItemViewModel server)
     {
-        return server.RemotePort > 0
-            ? $"{server.RemoteServer}:{server.RemotePort}"
+        return server.EffectivePort > 0
+            ? $"{server.RemoteServer}:{server.EffectivePort}"
             : server.RemoteServer;
     }
 
@@ -3160,8 +3273,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             ? server.RemoteServer
             : $"{server.Username}@{server.RemoteServer}";
 
-        var portSuffix = server.RemotePort > 0 && server.RemotePort != DefaultSshPort
-            ? $" -p {server.RemotePort}"
+        var portSuffix = server.EffectivePort > 0 && server.EffectivePort != DefaultSshPort
+            ? $" -p {server.EffectivePort}"
             : string.Empty;
 
         return $"ssh {target}{portSuffix}";
@@ -3745,6 +3858,30 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 _recentConnections.Record(server.RemoteServer, server.ConnectionType);
             }
         });
+    }
+
+    /// <summary>
+    /// The state a rebuilt row of this profile shows. Live sessions are tracked under their own
+    /// ids, so asking the state machine for the profile id answers "disconnected" for them.
+    /// </summary>
+    private ConnectionState RowStateFor(string inventoryId)
+    {
+        if (!_sessionStatesByInventoryId.TryGetValue(
+                inventoryId,
+                out Dictionary<string, SessionStateRevision>? sessionStates))
+        {
+            return _connectionSm.GetState(inventoryId);
+        }
+
+        foreach (SessionStateRevision sessionState in sessionStates.Values)
+        {
+            if (ConnectionStateSets.IsConnected(sessionState.State))
+            {
+                return sessionState.State;
+            }
+        }
+
+        return sessionStates.Values.First().State;
     }
 
     private StateAggregationResult UpdateProfileSessionState(

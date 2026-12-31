@@ -344,6 +344,7 @@ public sealed partial class EmbeddedSftpViewModel
 
         bool cut = clipboard.Mode == SftpClipboardMode.Cut;
         bool cutSourceNotDeleted = false;
+        bool cutSourceKeptChanged = false;
         bool cutSourceFolderNotRemoved = false;
         var processedCutSources = new HashSet<string>(StringComparer.Ordinal);
         var skippedUnsupportedPaths = new HashSet<string>(StringComparer.Ordinal);
@@ -384,6 +385,11 @@ public sealed partial class EmbeddedSftpViewModel
                 SftpFileInfo plannedRoot = entry with { Name = targetName };
 
                 TransferStatusText = TransferringEntryStatus(entry.Name, index + 1, totalEntries);
+                if (cut && !entry.IsDirectory)
+                {
+                    plannedRoot = await RestampCutFileAsync(sourceBrowser, plannedRoot, ct).ConfigureAwait(false);
+                }
+
                 RemoteTransferPlan plan = await TransferCrossEndpointRootAsync(
                     sourceBrowser,
                     publisher,
@@ -408,6 +414,14 @@ public sealed partial class EmbeddedSftpViewModel
                 // the root would destroy them. The gate is per root, never on the running total.
                 if (cut && plan.SkippedUnsupportedPaths.Count == 0 && plan.RefusedRemoteNameCount == 0)
                 {
+                    // Removing a folder is one request per entry and can last: say what is going on.
+                    if (entry.IsDirectory)
+                    {
+                        TransferStatusText = LF(
+                            "SftpStatusRemovingCutSource",
+                            ExecutionTrustDescriber.Visible(entry.Name));
+                    }
+
                     switch (await DeleteCrossEndpointSourceAsync(sourceBrowser, entry, plan, ct)
                         .ConfigureAwait(false))
                     {
@@ -416,6 +430,9 @@ public sealed partial class EmbeddedSftpViewModel
                             break;
                         case CutSourceRemoval.FolderNotRemoved:
                             cutSourceFolderNotRemoved = true;
+                            break;
+                        case CutSourceRemoval.KeptChanged:
+                            cutSourceKeptChanged = true;
                             break;
                         default:
                             cutSourceNotDeleted = true;
@@ -466,6 +483,11 @@ public sealed partial class EmbeddedSftpViewModel
                     refusedInKeptRoots));
             }
 
+            if (cutSourceKeptChanged)
+            {
+                completionWarnings.Add(L10n("SftpCutSourceKeptChanged"));
+            }
+
             if (cutSourceNotDeleted)
             {
                 completionWarnings.Add(L10n("SftpCutSourceNotDeleted"));
@@ -504,6 +526,19 @@ public sealed partial class EmbeddedSftpViewModel
                     UpdateStatus(cancelled);
                 }
             }).ConfigureAwait(false);
+        }
+        catch (CutSourceRemovalInterruptedException ex)
+        {
+            string? causeType = ex.InnerException?.GetType().Name;
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP cross-endpoint cut was interrupted while removing the source ({causeType}).");
+            await ReconcileCutClipboardAsync(clipboard, cut, processedCutSources).ConfigureAwait(false);
+            await RefreshAfterPasteAsync().ConfigureAwait(false);
+            await RunOnUiAsync(() => ShowOperationWarning(
+                    WithRefusedNames(
+                        LF("SftpCutSourceRemovalInterrupted", ExecutionTrustDescriber.Visible(ex.FolderName)),
+                        refusedTotal)))
+                .ConfigureAwait(false);
         }
         catch (SourceSessionUnavailableException)
         {
@@ -728,6 +763,39 @@ public sealed partial class EmbeddedSftpViewModel
         return new HashSet<string>(entries.Select(entry => entry.Name), StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// The size and time of a cut file as they are just before its copy, so that a write made since
+    /// the pane listed it does not read as a change made during the copy. A browser that removes by
+    /// path alone compares nothing, and keeps the listed values.
+    /// </summary>
+    private static async Task<SftpFileInfo> RestampCutFileAsync(
+        IRemoteBrowser sourceBrowser,
+        SftpFileInfo file,
+        CancellationToken ct)
+    {
+        if ((sourceBrowser as IRemoteCopiedTreeDeleteCapability)?.CopiedTreeDeleter?.ComparesWithCopy != true)
+        {
+            return file;
+        }
+
+        try
+        {
+            RemoteFileStamp? stamp = await sourceBrowser.GetFileStampAsync(file.FullPath, ct)
+                .ConfigureAwait(false);
+            return stamp is { } current
+                ? file with
+                {
+                    Size = current.Size,
+                    LastModified = DateTimeOffset.FromUnixTimeSeconds(current.MtimeUnixSeconds).UtcDateTime,
+                }
+                : file;
+        }
+        catch (Exception ex) when (IsSourceUnavailableException(ex))
+        {
+            throw new SourceSessionUnavailableException(ex);
+        }
+    }
+
     private static async Task<RemoteListing> ListCrossEndpointSourceDirectoryAsync(
         IRemoteBrowser sourceBrowser,
         string path,
@@ -758,6 +826,9 @@ public sealed partial class EmbeddedSftpViewModel
 
         /// <summary>The folder stayed, though some of what it held may be gone.</summary>
         FolderNotRemoved,
+
+        /// <summary>A file was kept because it holds what its copy does not.</summary>
+        KeptChanged,
     }
 
     /// <summary>
@@ -780,9 +851,9 @@ public sealed partial class EmbeddedSftpViewModel
             }
             else
             {
-                await copiedTreeDeleter.DeleteCopiedTreeAsync(
-                        CopiedSourcePaths(plan, RemoteTransferOpKind.TransferFile),
-                        CopiedSourcePaths(plan, RemoteTransferOpKind.MakeDirectory),
+                await copiedTreeDeleter.DeleteUnchangedCopiedTreeAsync(
+                        plan.SourceFiles,
+                        CopiedSourceDirectories(plan),
                         ct)
                     .ConfigureAwait(false);
             }
@@ -806,7 +877,24 @@ public sealed partial class EmbeddedSftpViewModel
         {
             Core.Logging.FileLogger.Warn(
                 $"EmbeddedSFTP cross-endpoint cut left {ex.RefusedCount} source entries in place.");
-            return root.IsDirectory ? CutSourceRemoval.FolderNotRemoved : CutSourceRemoval.NotDeleted;
+            if (root.IsDirectory)
+            {
+                return CutSourceRemoval.FolderNotRemoved;
+            }
+
+            return ex.ChangedCount > 0 ? CutSourceRemoval.KeptChanged : CutSourceRemoval.NotDeleted;
+        }
+        catch (Renci.SshNet.Common.SftpPermissionDeniedException ex)
+        {
+            // The copy is done: a source that may be read but not removed must not end the paste.
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSFTP cross-endpoint cut left the source in place ({ex.GetType().Name}).");
+            return CutSourceRemoval.NotDeleted;
+        }
+        catch (Exception ex) when (root.IsDirectory)
+        {
+            // A cancel, a lost session or a time-out half way: the copy is whole, the source is not.
+            throw new CutSourceRemovalInterruptedException(root.Name, ex);
         }
         catch (Exception ex) when (IsSourceUnavailableException(ex))
         {
@@ -814,8 +902,11 @@ public sealed partial class EmbeddedSftpViewModel
         }
     }
 
-    private static List<string> CopiedSourcePaths(RemoteTransferPlan plan, RemoteTransferOpKind kind)
-        => plan.Ops.Where(op => op.Kind == kind).Select(op => op.SourceRemotePath).ToList();
+    private static List<string> CopiedSourceDirectories(RemoteTransferPlan plan)
+        => plan.Ops
+            .Where(op => op.Kind == RemoteTransferOpKind.MakeDirectory)
+            .Select(op => op.SourceRemotePath)
+            .ToList();
 
     private bool CanPasteClipboard(SftpClipboardContent clipboard)
     {
@@ -857,6 +948,17 @@ public sealed partial class EmbeddedSftpViewModel
             : base("Source session no longer available.", innerException)
         {
         }
+    }
+
+    private sealed class CutSourceRemovalInterruptedException : Exception
+    {
+        public CutSourceRemovalInterruptedException(string folderName, Exception innerException)
+            : base("Removal of a cut source was interrupted.", innerException)
+        {
+            FolderName = folderName;
+        }
+
+        public string FolderName { get; }
     }
 
     private static string CreateCrossEndpointTempPath()

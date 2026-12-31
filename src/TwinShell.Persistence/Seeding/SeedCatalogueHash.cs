@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -29,6 +30,12 @@ namespace TwinShell.Persistence.Seeding;
 public static class SeedCatalogueHash
 {
     /// <summary>
+    /// How many seed files are read at once. An installer rewrites them all, and a scanner that
+    /// inspects each new file on open makes a one-by-one read of the set take seconds.
+    /// </summary>
+    private const int MaxParallelReads = 8;
+
+    /// <summary>
     /// Returns the lower-case hexadecimal SHA-256 of <paramref name="filePaths"/>.
     /// </summary>
     /// <param name="filePaths">The seed files; their order does not matter.</param>
@@ -37,22 +44,45 @@ public static class SeedCatalogueHash
 
     /// <summary>
     /// Returns the hash of <paramref name="filePaths"/> reading each file through
-    /// <paramref name="readAllBytes"/>, which is how a test counts the reads.
+    /// <paramref name="readAllBytes"/>, which is how a test counts the reads. It is called from
+    /// several threads at once.
     /// </summary>
     public static string Compute(IEnumerable<string> filePaths, Func<string, byte[]> readAllBytes)
     {
         ArgumentNullException.ThrowIfNull(filePaths);
         ArgumentNullException.ThrowIfNull(readAllBytes);
 
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        string[] ordered = filePaths.OrderBy(Path.GetFileName, StringComparer.Ordinal).ToArray();
+        byte[][] bodies = ReadAll(ordered, readAllBytes);
 
-        foreach (string path in filePaths.OrderBy(Path.GetFileName, StringComparer.Ordinal))
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (int index = 0; index < ordered.Length; index++)
         {
-            AppendBlock(hash, Encoding.UTF8.GetBytes(Path.GetFileName(path)));
-            AppendBlock(hash, readAllBytes(path));
+            AppendBlock(hash, Encoding.UTF8.GetBytes(Path.GetFileName(ordered[index])));
+            AppendBlock(hash, bodies[index]);
         }
 
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    private static byte[][] ReadAll(string[] paths, Func<string, byte[]> readAllBytes)
+    {
+        byte[][] bodies = new byte[paths.Length][];
+        try
+        {
+            Parallel.For(
+                0,
+                paths.Length,
+                new ParallelOptions { MaxDegreeOfParallelism = MaxParallelReads },
+                index => bodies[index] = readAllBytes(paths[index]));
+        }
+        catch (AggregateException ex)
+        {
+            // Callers catch the reader's own exception types, as a one-by-one read threw them.
+            ExceptionDispatchInfo.Throw(ex.InnerExceptions[0]);
+        }
+
+        return bodies;
     }
 
     private static void AppendBlock(IncrementalHash hash, byte[] block)

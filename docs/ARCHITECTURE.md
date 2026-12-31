@@ -262,7 +262,7 @@ Remote `authorized_keys` management (`SshAuthorizedKeysService`, `SshFleetAuthor
 **Problem**: Citrix published applications and desktops require StoreFront authentication and ICA file generation before launching a session.
 
 **Solution**: `CitrixHandler.cs` uses the `storebrowse.exe` CLI from Citrix Workspace App:
-1. Auto-detects `storebrowse.exe` in `%ProgramFiles(x86)%\Citrix\ICA Client\SelfServicePlugin\`
+1. Auto-detects `storebrowse.exe` in `Citrix\ICA Client\AuthManager`, then in `Citrix\ICA Client` (under both Program Files folders); failing that, it takes an installed `SelfService.exe`, then searches `PATH`
 2. Authenticates against StoreFront to enumerate published resources
 3. Generates ICA file for the selected resource
 4. `EmbeddedCitrixView` hosts the session in a tab, following the same lifecycle as RDP sessions
@@ -379,7 +379,7 @@ ISplitContent (marker interface)
 - `MergeExistingSession` - live reparent with CanClose() check on all source tree leaves (not just primary shim); user feedback when blocked by busy tool
 - `ClosePane` - type-aware cleanup: disconnect/dispose host → set `HostControl=null` → remove pane from tree
 - `CloseAllPanes` - centralized tab teardown: CanClose() gate, cancellation, history, tunnel release, state reset, disposal (called by `ConnectionViewModel.CloseSessionInternal`)
-- `ReconnectPaneAsync` - deferred old state machine cleanup (released only after new connection succeeds); no longer creates self-referential LayoutMemory entries
+- `ReconnectPaneAsync` - the old tunnel reference and state are released before the new connection starts, because both use the same server id; no longer creates self-referential LayoutMemory entries
 - `SwapSplitPanesAsync` - async two-phase swap: detach host controls → await visual tree → swap model → await again → restore (prevents WebView2/ActiveX reparenting race)
 - `ToggleSplitOrientation` - in-place tree mutation
 - `ConnectByProtocolAsync` - unified 8-protocol dispatch with CancellationToken passthrough to all `ConnectionService.Connect*Async` handlers
@@ -411,7 +411,7 @@ ISplitContent (marker interface)
 - `CountLeaves >= 8` gate prevents unbounded tree growth
 - Anti-double-reconnect via `pane.HostControl is null` check (overlay hides button when connection starts)
 - `RemovePane` null subtree guard: promotes sibling instead of assigning null to container children
-- Deferred state machine cleanup in reconnect: old tunnel/state released only after new connection definitively succeeds or fails (prevents state loss on reconnect failure)
+- State machine cleanup in reconnect: the old tunnel reference and state are released before the new connection starts, because both use the same server id (a later release would reset the new state entry)
 - `OriginalServerId` set at pane creation (not post-connection) for proper cleanup if pane closed during async connection
 - `MergeExistingSession` checks all source tree leaves for HostControl presence (not just the primary shim), preventing false merge rejection on split tabs with a disconnected primary
 
@@ -443,7 +443,7 @@ ISplitContent (marker interface)
 
 **KeePassXC key-file authentication**: enterprise KeePassXC databases authenticate with a key file (`.keyx`/`.key`), used alone or together with a master password. A `{KeyFile}` placeholder and the `CredentialProviderKeyFile` setting (a plaintext file path, not a secret) feed the key file into the command via `-k "{KeyFile}"`. The two path placeholders `{Database}` and `{KeyFile}` use a **path-aware sanitizer** for non-shell targets that strips only the double quote and CR/LF, instead of the broader relaxed set. The rationale: the provider runs with `UseShellExecute=false`, so no shell interprets the arguments, and the double quote (illegal in Windows filenames) is the sole argument-boundary metacharacter; stripping only it preserves every legal path character. This also fixes latent corruption of `{Database}` paths containing characters such as `&` or `$`. Three KeePassXC presets ship: `"KeePassXC"` (master password, now with `-q`), `"KeePassXC (key file)"` (master password + key file), and `"KeePassXC (key file only)"` (`--no-password`, key file alone). In Settings, a **Key file** field with a Browse dialog (`*.keyx;*.key`) sits beside the database field, and the **Test** button warns up front when a `{KeyFile}` template is selected with no key file path, before launching the tool. EN/FR locale keys are added at parity. The presets are validated against the real `keepassxc-cli` 2.7.11.
 
-A complementary **Windows Hello gate** (`IWindowsHelloService` over `UserConsentVerifier`) can require a biometric/PIN verification before any stored credential is resolved, on both single and bulk connect. It is fail-closed (blocks when Hello is enabled but unavailable/not enrolled) and remembers a successful verification for a configurable in-memory grace window (`RequireWindowsHelloOnConnect`, `WindowsHelloGraceMinutes`) to avoid prompting on every connection.
+A complementary **Windows Hello gate** (`IWindowsHelloService` over `UserConsentVerifier`) can require a biometric/PIN verification before any stored credential is resolved, on single and bulk connect, on a split with a server and on the reconnect of a pane. It is fail-closed (blocks when Hello is enabled but unavailable/not enrolled) and remembers a successful verification for a configurable in-memory grace window (`RequireWindowsHelloOnConnect`, `WindowsHelloGraceMinutes`) to avoid prompting on every connection.
 
 ### 20. Scheduled Tasks Engine (TaskSchedulerService)
 
@@ -461,11 +461,11 @@ A complementary **Windows Hello gate** (`IWindowsHelloService` over `UserConsent
 
 **Problem**: §21 only sees CPU/RAM/disk **after** the user has connected. The user also wants an at-a-glance view of which servers in the inventory are reachable on the network **before** opening a session - green/red dots in the sidebar rather than discovering at click-time that a host is down.
 
-**Solution**: `Heimdall.Core.SessionHealth` defines the data model (`HealthStatus` enum, immutable `HealthState` record, `IHealthProbe` test seam, `TcpHealthProbe` default implementation) and `Heimdall.App.Services.SessionHealthMonitor` orchestrates it. A `System.Threading.Timer` fires every `SessionHealthCheckIntervalSeconds` (default 60), loads the latest inventory from `IConfigManager.LoadServersAsync` (so adds/removes via the server dialog are picked up automatically without a separate refresh hook), and dispatches throttled parallel TCP probes through a `SemaphoreSlim` (default 10 concurrent). The protocol → port resolver maps RDP→`RemotePort`, SSH/SFTP→`SshPort`, VNC→`VncPort`, FTP→`FtpPort`, Telnet→`TelnetPort`; Citrix and Local Shell are intentionally not probed. A web console goes to `IWebHealthProbe` instead (`HttpHealthProbe`): a GET of the root of the console its tab opens (never the configured path), headers only and no body drained, with no credentials, cookies, redirects or proxy and no certificate check; below 500 is up, 5xx is down with the code in the reason (`http-503`), a handshake the system refuses is up with the reason `tls-failed`, and one the peer cuts short is down. Gateway-fronted servers short-circuit to `Unknown` without consuming a probe slot (`UnprobedReason`): a profile that goes through an SSH gateway as `SshGatewayRoute` decides it, the rule the tunnel service, the preflight, the handlers and the embedded RDP view share (a protocol whose handler tunnels, `UseDirectConnection` off, and a gateway on the profile or inherited from its folder defaults), and an RDP profile behind an RD Gateway (`RdpGateway`) - direct probes would always fail because the gateway is the only reachable hop. State for servers removed from the inventory between cycles is evicted on the next cycle.
+**Solution**: `Heimdall.Core.SessionHealth` defines the data model (`HealthStatus` enum, immutable `HealthState` record, `IHealthProbe` test seam, `TcpHealthProbe` default implementation) and `Heimdall.App.Services.SessionHealthMonitor` orchestrates it. The monitor is off by default (`AppSettings.SessionHealthProbesEnabled`): no timer is armed and no inventory is read until the user ticks the box. When on, a `System.Threading.Timer` fires every `SessionHealthCheckIntervalSeconds` (default 60), loads the latest inventory from `IConfigManager.LoadServersAsync` (so adds/removes via the server dialog are picked up automatically without a separate refresh hook), and dispatches throttled parallel TCP probes through a `SemaphoreSlim` (default 10 concurrent). The protocol → port resolver maps RDP→`RemotePort`, SSH/SFTP→`SshPort`, VNC→`VncPort`, FTP→`FtpPort`, Telnet→`TelnetPort`; Citrix and Local Shell are intentionally not probed. A web console goes to `IWebHealthProbe` instead (`HttpHealthProbe`): a GET of the root of the console its tab opens (never the configured path), headers only and no body drained, with no credentials, cookies, redirects or proxy and no certificate check; below 500 is up, 5xx is down with the code in the reason (`http-503`), a handshake the system refuses is up with the reason `tls-failed`, and one the peer cuts short is down. Gateway-fronted servers short-circuit to `Unknown` without consuming a probe slot (`UnprobedReason`): a profile that goes through an SSH gateway as `SshGatewayRoute` decides it, the rule the tunnel service, the preflight, the handlers and the embedded RDP view share (a protocol whose handler tunnels, `UseDirectConnection` off, and a gateway on the profile or inherited from its folder defaults), and an RDP profile behind an RD Gateway (`RdpGateway`) - direct probes would always fail because the gateway is the only reachable hop. State for servers removed from the inventory between cycles is evicted on the next cycle.
 
-**Settings integration**: `IConfigManager.SettingsChanged` is subscribed in the constructor; toggling `SessionHealthMonitorEnabled` or changing the interval re-arms the Timer without restart; the probe timeout and the concurrency cap are read at each cycle. Disabling clears the in-memory state dictionary and publishes a reset (`HealthState.Initial`) for every server, so no row keeps a stale dot.
+**Settings integration**: `IConfigManager.SettingsChanged` is subscribed in the constructor; toggling `SessionHealthProbesEnabled` or changing the interval re-arms the Timer without restart; the probe timeout and the concurrency cap are read at each cycle. Disabling clears the in-memory state dictionary and publishes a reset (`HealthState.Initial`) for every server, so no row keeps a stale dot; a row without a verdict (`HealthState.Initial`) says its connection state in its tooltip and spoken name. The setting is stored as `sessionHealthProbesEnabled`: the former `sessionHealthMonitorEnabled`, saved as `true` by default even when nobody had chosen it, is no longer read, and stays in `ExtensionData` so an older version on the same file keeps its value.
 
-**Machine policy and log line**: `SessionHealthMonitorPolicy` (`Heimdall.Core.Security`) reads the DWORD `SessionHealthMonitor` under `HKLM\Software\Policies\Heimdall` once; `0` forbids the probes. The veto is applied inside the monitor, where the schedule is decided, and not where the application starts it: `SettingsChanged` restarts the monitor with the raw settings, so a check at the call site would be undone by the next interval change. The settings panel shows the box off and disabled through `SessionHealthMonitorSwitch`, while `SessionHealthMonitorEnabled` keeps the user's own choice and is what gets saved; under the veto, the per-setting reset, the full reset and the settings import leave it alone. The monitor writes one log line (on or off, set by the user or the organisation, interval, number of targets) when one of these values changes, and again after logging was switched off and back on: from `Start` or the settings change when the probes are off, from the cycle once the inventory is read when they are on. The count and the probes share one rule for what is left unprobed, and the line carries no host name. See [SECURITY.md](SECURITY.md#reachability-probes-machine-policy).
+**Machine policy and log line**: `SessionHealthMonitorPolicy` (`Heimdall.Core.Security`) reads the DWORD `SessionHealthMonitor` under `HKLM\Software\Policies\Heimdall` once; `0` forbids the probes. The veto is applied inside the monitor, where the schedule is decided, and not where the application starts it: `SettingsChanged` restarts the monitor with the raw settings, so a check at the call site would be undone by the next interval change. The settings panel shows the box off and disabled through `SessionHealthMonitorSwitch`, while `SessionHealthProbesEnabled` keeps the user's own choice and is what gets saved; under the veto, the per-setting reset, the full reset and the settings import leave it alone. The monitor writes one log line (on or off, set by the user or the organisation, interval, number of targets) when one of these values changes, and again after logging was switched off and back on: from `Start` or the settings change when the probes are off, from the cycle once the inventory is read when they are on. The count and the probes share one rule for what is left unprobed, and the line carries no host name. See [SECURITY.md](SECURITY.md#reachability-probes-machine-policy).
 
 **UI integration**: `ServerListViewModel` subscribes to `StatusChanged` and marshals every verdict back to the matching `ServerItemViewModel.HealthState` via `IUiDispatcher.InvokeAsync` (the Timer thread never touches WPF bindings). `ServerStatusToColorConverter` was extended from 2/3 to 3/4 binding values, accepting an optional `HealthState`; when the session is in a non-active connection state, the sidebar dot color reflects the health verdict. The conversion remains back-compatible: 2- and 3-value calls fall through to the legacy connection-type palette so any caller outside the sidebar keeps working unchanged.
 
@@ -589,7 +589,8 @@ next to `ServerProfileDto` and `ConfigManager`.
 The resolution chain is:
 
 1. `SessionCoordinator.OnSessionReady` starts the post-connect sequence for SSH
-   embedded tabs only.
+   embedded tabs, and `SplitService.SshPaneConnected` starts it for an SSH pane,
+   when it is opened by a split with a server and after its Reconnect.
 2. `PostConnectSequenceRunner` inspects each step.
 3. Literal step (`CommandLibraryId == null`) executes `Input` exactly as in
    batch 57.
@@ -791,7 +792,7 @@ The Settings panel uses a `TabControl` with 6 tabs, some of them split into segm
 | **Terminal** | Font family (editable list of the installed families), font size, color scheme |
 | **SSH & SFTP** | Connection / Session / SFTP & X11 / Host keys / Gateways: Plink path, default mode, anti-idle, TMOUT reset, SSH keep-alive interval, SFTP auto-open and companion pane width, X11, trusted host keys and known_hosts import at startup, gateways |
 | **RDP** | Display & Audio / Devices / Performance / Behavior / Certificates: default mode, resolution, color depth, audio, dynamic res, multi-monitor, device redirection, caching, reconnect/keep-alive tuning, validated resolution presets; Connection security (NLA, strict server authentication) with the trusted certificates |
-| **Security** | Application PIN, master password (auto-lock, Windows Hello re-prompt), external credential provider (command/database/browse/presets/test, command timeout), Credential Guard, Windows Hello on connect, File sharing (TFTP enablement + disclaimer, applied on Save after a confirmation) |
+| **Security** | Application PIN, master password (auto-lock, Windows Hello re-prompt), external credential provider (command/database/browse/presets/test, command timeout), Credential Guard, Windows Hello on connect, the Web certificates and FTPS certificates pages (trusted certificates), File sharing (TFTP enablement + disclaimer, applied on Save after a confirmation) |
 | **Advanced** | Diagnostics / Tools & integrations: logging, session transcripts (confirmed at Save), timeouts (tunnel/RDP/external tools), session health monitor, External editor (path + browse), third-party tool detection, command library sync, external tools list (edit/preview/test/validate) |
 
 The action buttons (Save settings / Undo changes / Reset defaults) and the settings search sit in the header above the tabs, visible whatever the tab. `SaveCommand` can execute only while `IsDirty`; dirty tracking is an allow-list derived from `AppSettings` (a panel property is a pending edit when the settings type carries a property of the same name, plus its `Text` twin), so state written at once (vault status, provider test result) never arms the unsaved-changes prompt. Enabling TFTP or session transcripts asks for a confirmation inside `SaveAsync`. The panel's writes into `AppSettings` go through one `WritePanelInto`, shared by Save and by the settings file export, whose allow-list (`SettingsTransfer`) is the set of `AppSettings` properties the panel edits, minus the credential provider unlock secret and the tools panel toggle. The panel no longer edits or writes `Projects`.
@@ -804,16 +805,18 @@ Per-profile settings that mirror a global `AppSettings` value resolve in a fixed
 
 WebView2 is required for embedded SSH terminals (xterm.js) and VNC sessions (noVNC). `WebView2Helper` centralizes runtime detection:
 
-1. **Bundled Fixed Version Runtime** in `runtimes/webview2/` (Self-Contained edition, ~436 MB)
+1. **Bundled Fixed Version Runtime** in `runtimes/webview2/` (Self-Contained edition)
 2. **System Evergreen Runtime** via Edge or standalone installer (Standard edition)
 3. **Unavailable** - shows localized error message, no crash
 
 Build editions:
 
-| Edition | Build flag | Size (zip / installer) | WebView2 |
-|---------|-----------|----------------------|----------|
-| **Standard** | `-Variant Standard` | ~177 MB / ~127 MB | Requires Edge (pre-installed on Windows 10/11) |
-| **Self-Contained** | `-Variant SelfContained` | ~397 MB / ~288 MB | Bundled Fixed Version Runtime for air-gapped/isolated environments |
+| Edition | Build flag | WebView2 |
+|---------|-----------|----------|
+| **Standard** | `-Variant Standard` | Requires Edge (pre-installed on Windows 10/11) |
+| **Self-Contained** | `-Variant SelfContained` | Bundled Fixed Version Runtime for air-gapped/isolated environments |
+
+Download sizes are listed in the [README](../README.md#download).
 
 A Release is published precompiled (ReadyToRun): the application's own assemblies and the third-party ones are otherwise compiled again at every start. `Microsoft.Windows.SDK.NET.dll` is left out in `Heimdall.App.csproj`, because it would add 29 MB for the Windows Hello calls alone.
 
@@ -939,8 +942,8 @@ The Notes tool (#34) provides a local-first Markdown editing experience inspired
 - **Selection**: `MilkdownEditorControl.IsAvailable` checks for `index.html` asset; `IsHostInitialized` verifies WebView2 host was created; WebView2 init deferred to `Loaded` event via `WaitUntilLoadedAsync()` dispatcher yield. Falls back to AvalonEdit if `!IsHostInitialized` after `InitializeAsync()`.
 
 **C# ↔ JS bridge** (`MilkdownEditorControl`):
-- JS → C#: `ready`, `change { markdown, dirty }`, `open-link { payload }`
-- C# → JS: `set-content`, `set-theme`, `set-readonly`, `focus`, `insert`, `set-menu-labels`
+- JS → C#: `ready`, `change { markdown, dirty }`, `open-link { payload }`, `image-rejected { reason, limitBytes }`
+- C# → JS: `set-content`, `set-theme`, `set-readonly`, `focus`, `insert`, `set-menu-labels`, `flush`
 - Content sync via `ContentChanged` event (debounced 200ms on JS side)
 - Theme: Dracula palette in dark mode via Crepe `--crepe-*` CSS tokens (removed legacy `@milkdown/theme-nord`). AvalonEdit highlighting uses matching Dracula colors
 
@@ -1004,7 +1007,7 @@ The Notes tool (#34) provides a local-first Markdown editing experience inspired
 
 **Filter**: `OnSidebarToolsFilterChanged` updates `IsVisible` per item (via `Searchable.Contains(filterLower)`) and `VisibleCount` / `IsExpanded` per category. Auto-expand when a filter is active, collapse when cleared. The Favorites category participates in the same filtering rules as every other category. An empty-state label appears when no category has a visible child.
 
-**Launch flow**: `OnSidebarToolsSelectedItemChanged` → `LaunchSidebarTool(item)` → resolves descriptor via `ToolRegistry.All.FirstOrDefault(Id)` → reuses the same `CreateInheritedToolContext` / `ResolveToolTabTitle` / `vm.OpenToolTabAsync` / `vm.TrackRecentTool` primitives as the full-page Tools tab. Before opening, the main Servers tab is activated so the session panel is visible. Right-click sets a `_suppressSidebarLaunch` guard before selection changes so the tool does not open while the favorites ContextMenu is targeted. The redundant sidebar `MouseDoubleClick` launcher was removed because single-click already opens the tool and could otherwise produce duplicate tabs for context/network tools.
+**Launch flow**: `OnSidebarToolsSelectedItemChanged` → `LaunchSidebarTool(item)` → resolves descriptor via `ToolRegistry.All.FirstOrDefault(Id)` → reuses the same `CreateInheritedToolContext` / `ResolveToolTabTitle` / `vm.OpenToolTabAsync` / `vm.TrackRecentTool` primitives as the full-page Tools tab. Before opening, the main Servers tab is activated so the session panel is visible. Right-click sets a `_suppressSidebarLaunch` guard before selection changes so the tool does not open while the favorites ContextMenu is targeted. The redundant sidebar `MouseDoubleClick` launcher was removed because single-click already opens the tool and could otherwise produce duplicate tabs for context/network tools. A selection made with the arrow keys only selects; Enter or a click opens the tool, and the selection is dropped after a launch so that the same tool can be opened again.
 
 **Favorites sync**: `MainViewModel.ToggleFavoriteToolAsync` remains the single writer for `FavoriteToolIds` and raises a `FavoritesChanged` event after persistence. `SidebarViewModel` subscribes to that signal and applies targeted add/remove mutation to the Favorites category, then invalidates the sidebar filter. This keeps the sidebar synchronized whether the toggle originated from the sidebar ContextMenu or the full-page Tools tab pin button. A favorited tool is represented by two independent `SidebarToolItemViewModel` instances: one in Favorites and one in its original category.
 

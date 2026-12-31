@@ -239,6 +239,14 @@ public static class MessageKeys
     public const string GitSyncResultConnected = "ToolCmdLibSyncResultConnected";
     public const string GitSyncResultConnectFailed = "ToolCmdLibSyncResultConnectFailed";
     public const string GitSyncResultConnectionTestFailed = "ToolCmdLibSyncResultConnectionTestFailed";
+    public const string GitSyncResultEntriesNotSynced = "ToolCmdLibSyncResultEntriesNotSynced";
+    public const string GitSyncResultPushRefused = "ToolCmdLibSyncResultPushRefused";
+    public const string GitSyncResultPushRefusedDetails = "ToolCmdLibSyncResultPushRefusedDetails";
+    public const string GitSyncResultPushUnconfirmedDetails = "ToolCmdLibSyncResultPushUnconfirmedDetails";
+    public const string GitSyncResultRepositoryMismatch = "ToolCmdLibSyncResultRepositoryMismatch";
+    public const string GitSyncResultRepositoryMismatchDetails = "ToolCmdLibSyncResultRepositoryMismatchDetails";
+    public const string GitSyncResultRepositoryMismatchAddressCut = "ToolCmdLibSyncResultRepositoryMismatchAddressCut";
+    public const string GitSyncResultClearHttpDetails = "ToolCmdLibSyncResultClearHttpDetails";
 
     // Clipboard messages
     public const string ClipboardCommandCopied = "Clipboard.CommandCopied";

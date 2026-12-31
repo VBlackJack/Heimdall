@@ -117,6 +117,11 @@ public sealed class JsonSyncService : SyncServiceBase
             EnsureDirectoryExists(Path.Combine(rootFolderPath, CategoriesFolderName));
 
             TombstoneSet tombstones = await ReadTombstonesAsync(rootFolderPath, result.Warnings);
+            if (!tombstones.FileReadable)
+            {
+                result.UnsyncedEntries.Add(TombstoneFileName);
+            }
+
             UserContent content = await ApplyTombstonesToExportAsync(await ReadUserContentAsync(), tombstones);
             IReadOnlyDictionary<Guid, DateTime> deleted = tombstones.Entries;
 
@@ -197,6 +202,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(category.PublicId);
                 result.Warnings.Add($"Failed to export category '{category.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(category.Name);
             }
         }
 
@@ -266,6 +272,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(template.PublicId);
                 result.Warnings.Add($"Failed to export template '{template.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(template.Name);
             }
         }
 
@@ -294,6 +301,10 @@ public sealed class JsonSyncService : SyncServiceBase
 
         int count = 0;
 
+        // What the files say before this export rewrites them, to keep a template reference
+        // this database could not take in.
+        Dictionary<Guid, SyncFileIdentity> previousFiles = ReadFileIdentities(actionsPath);
+
         foreach (var action in content.Actions)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -308,6 +319,13 @@ public sealed class JsonSyncService : SyncServiceBase
                 // Get template references by PublicId
                 Guid? windowsTemplatePublicId = action.WindowsCommandTemplate?.PublicId;
                 Guid? linuxTemplatePublicId = action.LinuxCommandTemplate?.PublicId;
+
+                if (previousFiles.TryGetValue(action.PublicId, out SyncFileIdentity previous)
+                    && previous.UpdatedAt == action.UpdatedAt)
+                {
+                    windowsTemplatePublicId = await KeepFileReferenceAsync(windowsTemplatePublicId, previous.WindowsTemplateId);
+                    linuxTemplatePublicId = await KeepFileReferenceAsync(linuxTemplatePublicId, previous.LinuxTemplateId);
+                }
 
                 var model = new ActionModel
                 {
@@ -364,6 +382,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(action.PublicId);
                 result.Warnings.Add($"Failed to export action '{action.Title}': {ex.Message}");
+                result.UnsyncedEntries.Add(action.Title);
             }
         }
 
@@ -440,6 +459,7 @@ public sealed class JsonSyncService : SyncServiceBase
             {
                 pass.FailedIds.Add(batch.PublicId);
                 result.Warnings.Add($"Failed to export batch '{batch.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(batch.Name);
             }
         }
 
@@ -453,6 +473,35 @@ public sealed class JsonSyncService : SyncServiceBase
             result);
 
         return count;
+    }
+
+    /// <summary>
+    /// The template reference to write over a file of the same last change: the file's one when
+    /// this database holds no link, or does not have the template the file names. Such an
+    /// action was not changed here, so the file holds what was lost on the way in.
+    /// </summary>
+    private async Task<Guid?> KeepFileReferenceAsync(Guid? local, Guid? inFile)
+    {
+        if (inFile is not { } named || local == named)
+        {
+            return local;
+        }
+
+        return local is null || await _templateRepository.GetByPublicIdAsync(named) is null ? named : local;
+    }
+
+    private static Dictionary<Guid, SyncFileIdentity> ReadFileIdentities(string folderPath)
+    {
+        Dictionary<Guid, SyncFileIdentity> identities = new();
+        foreach (string filePath in Directory.GetFiles(folderPath, "*.json", SearchOption.AllDirectories))
+        {
+            if (TryReadFileIdentity(filePath, out SyncFileIdentity identity))
+            {
+                identities[identity.Id] = identity;
+            }
+        }
+
+        return identities;
     }
 
     /// <summary>
@@ -640,6 +689,11 @@ public sealed class JsonSyncService : SyncServiceBase
     private async Task ApplyFolderTombstonesAsync(string rootFolderPath, SyncImportResult result, CancellationToken cancellationToken)
     {
         TombstoneSet tombstones = ReadFolderTombstones(rootFolderPath, result.Warnings);
+        if (!tombstones.FileReadable)
+        {
+            result.UnsyncedEntries.Add(TombstoneFileName);
+        }
+
         HashSet<string>? usedTemplateIds = null;
 
         foreach ((Guid publicId, DateTime deletedAt) in tombstones.Entries)
@@ -654,6 +708,7 @@ public sealed class JsonSyncService : SyncServiceBase
                     {
                         await _actionRepository.DeleteAsync(action.Id);
                         await KeepFolderDeleteTimeAsync(publicId, deletedAt, result);
+                        await KeepFolderTemplateTimesAsync(action, tombstones, result);
                     }
 
                     continue;
@@ -703,6 +758,26 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to apply the delete of '{publicId}': {ex.Message}");
+                result.UnsyncedEntries.Add(publicId.ToString());
+            }
+        }
+    }
+
+    /// <summary>
+    /// The templates removed with a deleted action are no longer found by their own tombstone,
+    /// so their folder delete time is kept here.
+    /// </summary>
+    private async Task KeepFolderTemplateTimesAsync(
+        Core.Models.Action deleted,
+        TombstoneSet tombstones,
+        SyncImportResult result)
+    {
+        foreach (CommandTemplate template in TemplatesOf([deleted]))
+        {
+            if (tombstones.Entries.TryGetValue(template.PublicId, out DateTime deletedAt)
+                && await _templateRepository.GetByPublicIdAsync(template.PublicId) is null)
+            {
+                await KeepFolderDeleteTimeAsync(template.PublicId, deletedAt, result);
             }
         }
     }
@@ -741,7 +816,14 @@ public sealed class JsonSyncService : SyncServiceBase
 
             // Import in order: categories, templates, actions, batches
             // (respecting dependencies)
-            ImportSession session = new(ScanActionFiles(Path.Combine(rootFolderPath, ActionsFolderName)));
+            // The deletes made here: the files of these entries are still in the folder until
+            // the export that follows removes them.
+            IReadOnlyDictionary<Guid, DateTime> deletedHere = _tombstoneRepository is null
+                ? new Dictionary<Guid, DateTime>()
+                : await _tombstoneRepository.GetAllAsync();
+            ImportSession session = new(
+                ScanActionFiles(Path.Combine(rootFolderPath, ActionsFolderName), deletedHere),
+                deletedHere);
             _importSession = session;
 
             await RunImportPipelineAsync(rootFolderPath, result, cancellationToken);
@@ -859,6 +941,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import template '{template.Name}': {ex.Message}");
+                result.UnsyncedEntries.Add(template.Name);
             }
         }
     }
@@ -881,6 +964,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -891,6 +975,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -899,6 +984,12 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid category file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
+                    continue;
+                }
+
+                if (_importSession?.IsDeletedHere(model.Id, model.ModifiedAt) == true)
+                {
                     continue;
                 }
 
@@ -978,6 +1069,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import category from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
     }
@@ -998,6 +1090,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1008,6 +1101,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1016,6 +1110,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid template file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1058,9 +1153,9 @@ public sealed class JsonSyncService : SyncServiceBase
 
                     session.PendingTemplateUpdates[model.Id] = existing;
                 }
-                else
+                else if (!session.IsDeletedHere(model.Id, null) || session.ActionFiles.UserTemplateIds.Contains(model.Id))
                 {
-                    // Create new
+                    // Create new, unless deleted here and no action left to import uses it
                     var template = new CommandTemplate
                     {
                         Id = Guid.NewGuid().ToString(),
@@ -1081,6 +1176,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import template from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
 
@@ -1105,6 +1201,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1115,6 +1212,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1123,6 +1221,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid action file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1131,6 +1230,14 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model.IsUserCreated == false)
                 {
                     shippedIgnored++;
+                    continue;
+                }
+
+                // On the date the file declares, not the clamped one. An action put back since the
+                // delete goes on to the newer-wins rule below, which keeps its templates too.
+                if (session.IsDeletedHere(model.Id, model.UpdatedAt)
+                    && await _actionRepository.GetByPublicIdAsync(model.Id) is null)
+                {
                     continue;
                 }
 
@@ -1174,6 +1281,9 @@ public sealed class JsonSyncService : SyncServiceBase
                 {
                     linuxTemplate = await _templateRepository.GetByPublicIdAsync(model.LinuxTemplateId.Value);
                 }
+
+                bool windowsUnresolved = model.WindowsTemplateId.HasValue && windowsTemplate is null;
+                bool linuxUnresolved = model.LinuxTemplateId.HasValue && linuxTemplate is null;
 
                 var existing = await _actionRepository.GetByPublicIdAsync(model.Id);
 
@@ -1219,6 +1329,19 @@ public sealed class JsonSyncService : SyncServiceBase
                         continue;
                     }
 
+                    // A file of the same last change that names no template was stripped by an
+                    // older build, which lost the link on import: it does not take this one away.
+                    bool sameTime = existing.UpdatedAt == remoteUpdatedAt;
+                    if (windowsUnresolved || (sameTime && !model.WindowsTemplateId.HasValue))
+                    {
+                        windowsTemplate = existing.WindowsCommandTemplate;
+                    }
+
+                    if (linuxUnresolved || (sameTime && !model.LinuxTemplateId.HasValue))
+                    {
+                        linuxTemplate = existing.LinuxCommandTemplate;
+                    }
+
                     // Update existing (remote is newer or same)
                     existing.Title = model.Title;
                     existing.Description = model.Description;
@@ -1226,6 +1349,9 @@ public sealed class JsonSyncService : SyncServiceBase
                     existing.Platform = platform;
                     existing.Level = level;
                     existing.Tags = model.Tags ?? new List<string>();
+                    // Only the ids are stored; the objects are what the repository writes beside.
+                    existing.WindowsCommandTemplateId = windowsTemplate?.Id;
+                    existing.LinuxCommandTemplateId = linuxTemplate?.Id;
                     existing.WindowsCommandTemplate = windowsTemplate;
                     existing.LinuxCommandTemplate = linuxTemplate;
                     existing.Examples = ParseExamples(model.Examples);
@@ -1253,6 +1379,8 @@ public sealed class JsonSyncService : SyncServiceBase
                         Platform = platform,
                         Level = level,
                         Tags = model.Tags ?? new List<string>(),
+                        WindowsCommandTemplateId = windowsTemplate?.Id,
+                        LinuxCommandTemplateId = linuxTemplate?.Id,
                         WindowsCommandTemplate = windowsTemplate,
                         LinuxCommandTemplate = linuxTemplate,
                         Examples = ParseExamples(model.Examples),
@@ -1268,6 +1396,14 @@ public sealed class JsonSyncService : SyncServiceBase
                     await _actionRepository.AddAsync(action);
                     result.ActionsCreated++;
                 }
+
+                // Only an action that was written without its template: one left alone on
+                // purpose, built-in or newer here, is not an entry that failed to arrive.
+                if (windowsUnresolved || linuxUnresolved)
+                {
+                    result.Warnings.Add($"Action '{model.Title}' names a command template that is not available here.");
+                    result.UnsyncedEntries.Add(model.Title);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -1276,6 +1412,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import action from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
 
@@ -1296,6 +1433,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!ValidateFileSize(filePath))
                 {
                     result.Warnings.Add($"File too large, skipped: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1306,6 +1444,7 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (!validationResult.IsValid)
                 {
                     result.Warnings.Add($"Schema validation failed for '{Path.GetFileName(filePath)}': {string.Join("; ", validationResult.Errors.Take(3))}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
@@ -1314,12 +1453,20 @@ public sealed class JsonSyncService : SyncServiceBase
                 if (model == null || model.Id == Guid.Empty)
                 {
                     result.Warnings.Add($"Invalid batch file: {filePath}");
+                    result.UnsyncedEntries.Add(Path.GetFileName(filePath));
                     continue;
                 }
 
                 if (model.IsUserCreated == false)
                 {
                     shippedIgnored++;
+                    continue;
+                }
+
+                // A runbook put back since the delete is compared below, and reported as kept.
+                if (_importSession?.IsDeletedHere(model.Id, model.UpdatedAt) == true
+                    && await _batchRepository.GetByPublicIdAsync(model.Id) is null)
+                {
                     continue;
                 }
 
@@ -1439,6 +1586,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to import batch from '{Path.GetFileName(filePath)}': {ex.Message}");
+                result.UnsyncedEntries.Add(Path.GetFileName(filePath));
             }
         }
 
@@ -1722,6 +1870,7 @@ public sealed class JsonSyncService : SyncServiceBase
             catch (Exception ex)
             {
                 result.Warnings.Add($"Failed to remove stale file '{fileName}': {ex.Message}");
+                result.UnsyncedEntries.Add(fileName);
             }
         }
 
@@ -1766,6 +1915,7 @@ public sealed class JsonSyncService : SyncServiceBase
 
             identity = new SyncFileIdentity(
                 publicId,
+                ReadDateProperty(root, "updatedAt"),
                 ReadBooleanProperty(root, "isUserCreated"),
                 ReadBooleanProperty(root, "isSystemCategory"),
                 ReadGuidProperty(root, "windowsTemplateId"),
@@ -1797,6 +1947,12 @@ public sealed class JsonSyncService : SyncServiceBase
                 ? parsed
                 : null;
 
+    private static DateTime? ReadDateProperty(JsonElement element, string name)
+        => FindProperty(element, name) is { ValueKind: JsonValueKind.String } value
+            && value.TryGetDateTime(out DateTime parsed)
+                ? parsed
+                : null;
+
     private static bool? ReadBooleanProperty(JsonElement element, string name)
         => FindProperty(element, name) switch
         {
@@ -1808,7 +1964,7 @@ public sealed class JsonSyncService : SyncServiceBase
     /// <summary>
     /// Reads which templates the action files of the folder use, shipped and user ones apart.
     /// </summary>
-    private static ActionFileScan ScanActionFiles(string actionsPath)
+    private static ActionFileScan ScanActionFiles(string actionsPath, IReadOnlyDictionary<Guid, DateTime> deletedHere)
     {
         ActionFileScan scan = new();
         if (!Directory.Exists(actionsPath))
@@ -1821,6 +1977,12 @@ public sealed class JsonSyncService : SyncServiceBase
             if (!TryReadFileIdentity(filePath, out SyncFileIdentity identity))
             {
                 scan.HasUnreadableFile = true;
+                continue;
+            }
+
+            // An action deleted here will not be imported, so it uses no template.
+            if (IsDeleted(deletedHere, identity.Id, identity.UpdatedAt))
+            {
                 continue;
             }
 
@@ -1838,6 +2000,23 @@ public sealed class JsonSyncService : SyncServiceBase
 
         return scan;
     }
+
+    /// <summary>
+    /// True when <paramref name="deleted"/> holds a delete no older than
+    /// <paramref name="changedAt"/>; an entry without a date counts as older.
+    /// </summary>
+    private static bool IsDeleted(IReadOnlyDictionary<Guid, DateTime> deleted, Guid publicId, DateTime? changedAt)
+        => deleted.TryGetValue(publicId, out DateTime deletedAt)
+            && deletedAt >= (changedAt is { } changed ? AsUtc(changed) : DateTime.MinValue);
+
+    /// <summary>
+    /// A date read from the database or from a file without a zone is already UTC and only
+    /// lacks the kind: converting it as local time would move it by the machine's offset.
+    /// </summary>
+    internal static DateTime AsUtc(DateTime value)
+        => value.Kind == DateTimeKind.Local
+            ? value.ToUniversalTime()
+            : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static void AddShippedFilesIgnoredWarning(SyncImportResult result, int count, string entityType)
     {
@@ -1996,6 +2175,7 @@ public sealed class JsonSyncService : SyncServiceBase
     /// <summary>What a sync file says about itself, read without the schema.</summary>
     private readonly record struct SyncFileIdentity(
         Guid Id,
+        DateTime? UpdatedAt,
         bool? IsUserCreated,
         bool? IsSystemCategory,
         Guid? WindowsTemplateId,
@@ -2004,10 +2184,17 @@ public sealed class JsonSyncService : SyncServiceBase
     /// <summary>The state of one import across its passes.</summary>
     private sealed class ImportSession
     {
-        public ImportSession(ActionFileScan actionFiles)
+        private readonly IReadOnlyDictionary<Guid, DateTime> _deletedHere;
+
+        public ImportSession(ActionFileScan actionFiles, IReadOnlyDictionary<Guid, DateTime> deletedHere)
         {
             ActionFiles = actionFiles;
+            _deletedHere = deletedHere;
         }
+
+        /// <summary>True when this database deleted the entry no earlier than its file changed.</summary>
+        public bool IsDeletedHere(Guid publicId, DateTime? fileChangedAt)
+            => IsDeleted(_deletedHere, publicId, fileChangedAt);
 
         public ActionFileScan ActionFiles { get; }
 

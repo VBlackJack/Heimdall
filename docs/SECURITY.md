@@ -75,16 +75,19 @@ including this one.
 ### Pageant shared-memory DACL
 
 `PageantClient.SendMessage` creates a named file mapping with **two layers of
-hardening** against same-session userland snooping:
+hardening**:
 
 1. **Self-only DACL** via `SecurityAttributesScope.CreateSelfOnly` - the
    mapping handle is created with an explicit `SECURITY_ATTRIBUTES` whose SDDL
-   is `D:P(A;;FA;;;<currentUserSid>)`, denying access even to other processes
-   running under the **same** Windows user.
+   is `D:P(A;;FA;;;<currentUserSid>)`. It keeps other accounts out. It does not
+   keep out other programs of the same Windows account: Windows checks the SID
+   of the caller, not the process, and Pageant itself reads the mapping through
+   that right.
 2. **Cryptographically random mapping name** - 
    `RandomNumberGenerator.GetHexString(16)` provides 64 bits of entropy in the
    mapping name, defeating opportunistic enumeration by a malicious process
-   that knows Heimdall's PID.
+   that knows Heimdall's PID. Against a program of the same account, having to
+   learn this name is the only obstacle.
 
 The IPC handshake additionally verifies that the Pageant window is owned by a
 process whose name is in the trusted whitelist
@@ -486,7 +489,9 @@ to a host whose key no longer matches the stored one. Accepting the new key or
 trusting it for one session takes an explicit click. The FTPS certificate
 prompt is a first-use prompt only: a changed FTPS certificate is refused
 without a prompt, and trusting a replacement means removing the stored
-certificate first. Replacing a key never carries the previous
+certificate first, under `Settings > Security > FTPS certificates`. A certificate
+trusted for one session is held in memory and is not listed there: restarting
+Heimdall drops it. Replacing a key never carries the previous
 public key blob over: the entry holds the new fingerprint with the caller's
 blob or none, so the known_hosts export can never write back a key the user
 just decided against. Accepting a changed key stores the new key under the
@@ -1063,8 +1068,15 @@ everything that resembles a pack's tools. Known limits:
 
 ### Reachability probes machine policy
 
-Heimdall colours the dot of each session by opening a connection to its server at a regular
-interval (see *Background probes* in
+Background reachability probes are off by default: the user turns them on in
+`Settings > Advanced > Diagnostics`, the choice then stays, and **Test reachability** in a session's
+right-click menu checks one session on demand. Installations that had them on before this default
+changed are switched off once. An administrator who wants them on for new users writes
+`"sessionHealthProbesEnabled": true` in `config/settings.default.json`; the former key,
+`sessionHealthMonitorEnabled`, has no effect.
+
+When they are on, Heimdall colours the dot of each session by opening a connection to its server at
+a regular interval (see *Background probes* in
 [SETTINGS-FAQ.md](SETTINGS-FAQ.md#background-probes)). On a jump host shared by several people,
 every running Heimdall probes its own list of sessions, all day and from one address. Sessions
 behind a gateway, and WinRM, Citrix and local shell sessions, are never probed. An organisation can
@@ -1088,7 +1100,7 @@ One line in the log says what applies, at startup and each time one of its value
 Background reachability probes: off; set by: organisation; interval: 60 s; targets: 0
 ```
 
-`set by` is `user` or `organisation`, and `targets` is how many sessions are probed at each
+`set by` is `user` (the default included) or `organisation`, and `targets` is how many sessions are probed at each
 interval. The line never names a host, a user or a session.
 
 To recognise a probe in a server's or a firewall's log: it opens a connection to the session's own
@@ -1516,8 +1528,9 @@ with a bounded wait off the calling thread; an agent that does not answer in
 time holds nothing that can be offered. A key found in no agent is refused with
 no fallback to the other keys. The choice limits agent keys only: it does not
 affect a stored password, a key file or keyboard-interactive sign-in. The value
-is local to the machine: the shared profile sanitizer drops it, every import
-clears it and the settings export strips it. With agent forwarding on, the
+is local to the machine: the shared profile sanitizer drops it, no import
+takes it from a file (a JSON Replace with the same destination keeps the one saved
+here) and the settings export strips it. With agent forwarding on, the
 remote host can still use every key of the agent, whatever key the session
 names. On the Plink path (agent forwarding with Pageant, retry after an embedded
 client failure) the key is handed to Plink as a one-line public key file, only
@@ -1741,7 +1754,8 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   unbounded quantifiers, backreferences `\1..\9`) and bound matching per segment
   (4 096 chars). OSC 133 `last-cmd-output:` WebView2 messages propagate truncation
   state into `MaskedCopyDialogViewModel` and are redacted to length-only in
-  diagnostic logs. A recording stopped by a disconnect or a tab close is kept by
+  diagnostic logs. A recording stopped by a disconnect or a tab close, or stopped
+  by hand when its export then fails or is refused by the masking step, is kept by
   `LastCastRecordingStore` for a later "Export the last recording" action: one
   slot, in managed memory only (up to 32 MiB), never written to disk. Secrets
   typed with echo therefore stay in memory, unmasked, until the recording is
@@ -1862,7 +1876,12 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   `ExecutionConfirmed` flag, or for a shared session the stored approval of
   its current commands) the attempt stops before it connects, the chain ends,
   and the tab says its post-connect commands need confirmation; **Reconnect**
-  asks the usual question. The steps run only on the built-in client, so an
+  asks the usual question. In a split pane, unapproved post-connect steps do
+  not stop the attempt: the pane reconnects, the steps are not run and the
+  status bar says so. A split pane here is a terminal that shares its tab with
+  another session, or that was swapped with its SFTP panel; a terminal with
+  only its own SFTP panel beside it behaves as a normal tab, where the attempt
+  stops as above. The steps run only on the built-in client, so an
   OpenSSH or external-client profile whose only unconfirmed commands are its
   post-connect steps still reconnects; those clients never run the steps.
   Known edge: when the
@@ -2043,6 +2062,17 @@ it off. When an `.rdp` file replaces an existing profile and changes its protoco
 host, port, RD Gateway or account, the passwords saved for that host are cleared,
 so that a file cannot redirect a stored password to another machine; the import
 summary says how many were cleared.
+
+A JSON export carries no secret. When a JSON import replaces a profile, each saved
+secret is kept only if what it was given for is unchanged: a password, the
+protocol, host, port, account and transport, plus the SSH gateway route (folder
+defaults applied, gateway identifiers reconciled), and the RD Gateway for the RDP
+one; a key passphrase, the key file; a proxy password, the proxy; a Citrix launch
+command, the StoreFront and the application. A saved gateway identifier that named
+no gateway on this computer counts as a changed route. Otherwise it is cleared, and
+the summary says how many were, Citrix launch commands apart from passwords. A file
+in the old raw format, which keeps a key passphrase in the password field, keeps
+that meaning.
 
 A remote forward (`RemoteForward`, `ssh -R`) asks the server to open a port that reaches back into this computer, so a profile from a file is gated like the commands above. While `ExecutionConfirmed` is false, Heimdall asks before any remote forward opens, whatever the SSH mode (built-in client, external PuTTY, Plink, native OpenSSH, gateway tunnel), even when the profile carries no command: the question names the server port and the local port it would reach, and when a startup command is pending as well, for a profile of this computer one question lists both, while a shared session is asked about the forward separately. The OpenSSH import keeps the forward and lists it in its preview. Declining connects without the forward and says so in the status bar; accepting records the approval on the stored profile. A shared session is asked at every connection and nothing is recorded. An automatic reconnect never asks: it stops on the forward question, the tab says so, and its Reconnect (an interactive one) asks. The key scan, key rotation and `authorized_keys` tools never open the forward of an unconfirmed profile, and an unconfirmed profile of any other protocol never opens one.
 
@@ -2232,13 +2262,17 @@ entry is kept either way, because a failed reload never turns an unconfirmed out
 and never authorises deleting the source.
 
 Once every node is published and nothing was left out, the source of the cut is
-removed. An SFTP source is deleted as a whole, including a file added to it
-during the copy. An FTP source loses only the files that were copied, then each
-copied folder that is empty: a hidden file the listing did not show, or a file
-added during the copy, stays with its folder, and the pane says that the source
-folder could not be removed. An SFTP folder whose removal ran over the
-ten-minute limit is reported the same way, because part of it may already be
-gone.
+removed. An SFTP or FTP source loses only the files that were copied, then each
+copied folder that is empty: a file added during the copy, or a hidden file an
+FTP listing did not show, stays with its folder, and the pane says that the
+source folder could not be removed. SFTP also keeps a file whose size or
+modification second changed before its turn to be removed: it asks the server
+for each file again just before the removal, so only a write between that answer
+and the removal request, or one that keeps both values, goes unseen. A single
+file kept this way is reported as changed. FTP does not compare. A folder
+removal cut short (cancel, lost session, time-out) stops the paste with its own
+warning, because part of the source may already be gone, and leaves the entry in
+the clipboard.
 
 Atomicity is per node, not transactional across a tree. A paste interrupted partway can leave a
 partial tree on the destination. This is deliberate: recursively cleaning up a directory the paste

@@ -86,6 +86,20 @@ public sealed class CartographyEngine
         }
     }
 
+    /// <summary>Destination port of the unsent datagram that selects the route to a target.</summary>
+    private const int RouteProbePort = 9;
+
+    /// <summary>Hardware address prefixes of the VRRP, HSRP and GLBP virtual routers.</summary>
+    private static readonly string[] VirtualRouterMacPrefixes =
+    [
+        "00-00-5e-00-01-", "00-00-5e-00-02-", "00-00-0c-07-ac-", "00-00-0c-9f-f",
+        "00-05-73-a0-", "00-07-b4-00-",
+    ];
+
+    /// <summary>Dotted DNS suffixes that routers hand out by default.</summary>
+    private static readonly HashSet<string> GenericDnsSuffixes =
+        new(StringComparer.OrdinalIgnoreCase) { "home.arpa", "fritz.box" };
+
     /// <summary>Ports that typically serve TLS-encrypted traffic.</summary>
     internal static readonly HashSet<int> TlsPorts = [443, 8443, 636, 993, 995, 465, 990, 3269, 9443];
 
@@ -145,6 +159,13 @@ public sealed class CartographyEngine
         // Pre-scan ARP table: seed alive hosts with IPs already known to the OS.
         // This catches hosts that respond to broadcast but block ICMP ping.
         var arpTable = GetArpTable();
+
+        // The same private address means another host on another network. Without an identity
+        // for this one, no stored host can be told apart, so none is reused.
+        var networkKey = ResolveDirectNetworkKey(ipList, arpTable);
+        if (networkKey is null)
+            knowledgeBase = null;
+
         var subnetIpSet = new HashSet<string>(ipList, StringComparer.OrdinalIgnoreCase);
         var arpSeedIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var ip in arpTable.Keys)
@@ -168,7 +189,7 @@ public sealed class CartographyEngine
             {
                 foreach (var ip in ipList)
                 {
-                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip);
+                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
                     if (cached is not null &&
                         KnowledgeBaseManager.IsAliveFresh(cached, knowledgeBase.TtlConfig) &&
                         cached.IsAlive?.Value == true)
@@ -191,7 +212,7 @@ public sealed class CartographyEngine
                 if (aliveSet.Add(ip))
                 {
                     aliveHosts.Add(ip);
-                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase!, ip)!;
+                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase!, ip, networkKey)!;
                     pingResults[ip] = (cached.PingLatencyMs?.Value ?? 0, 0);
                     CacheHitProgress?.Invoke(ip, "ping");
                 }
@@ -276,7 +297,7 @@ public sealed class CartographyEngine
                 // KB cache: if all probe data is fresh, reuse cached result
                 if (knowledgeBase is not null && ttlConfig is not null)
                 {
-                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip);
+                    var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
                     if (cached is not null &&
                         KnowledgeBaseManager.IsAliveFresh(cached, ttlConfig) &&
                         KnowledgeBaseManager.ArePortsFresh(cached, ttlConfig) &&
@@ -299,7 +320,7 @@ public sealed class CartographyEngine
                 // Backfill null fields from KB (OS/hostname may exist from prior scans)
                 if (knowledgeBase is not null)
                 {
-                    var prior = KnowledgeBaseManager.Lookup(knowledgeBase, ip);
+                    var prior = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
                     if (prior is not null)
                     {
                         if (result.OsFingerprint is null && prior.OsFingerprint is not null)
@@ -344,7 +365,7 @@ public sealed class CartographyEngine
             // Backfill null fields from KB (OS, hostname, etc. may exist from prior scans)
             if (knowledgeBase is not null)
             {
-                var cached = KnowledgeBaseManager.Lookup(knowledgeBase, h.IpAddress);
+                var cached = KnowledgeBaseManager.Lookup(knowledgeBase, h.IpAddress, networkKey);
                 if (cached is not null)
                 {
                     if (h.OsFingerprint is null && cached.OsFingerprint is not null)
@@ -374,7 +395,8 @@ public sealed class CartographyEngine
             null,
             DateTime.UtcNow - startTime,
             orderedHosts,
-            detectedVlans);
+            detectedVlans,
+            networkKey);
     }
 
     private async Task<Dictionary<string, (long LatencyMs, int Ttl)>> PingSweepAsync(
@@ -1200,6 +1222,81 @@ public sealed class CartographyEngine
         if (ssdp.Manufacturer is not null) parts.Add(ssdp.Manufacturer);
         if (ssdp.Server is not null) parts.Add(ssdp.Server);
         return parts.Count > 0 ? string.Join(" | ", parts) : string.Empty;
+    }
+
+    /// <summary>
+    /// Identifies the network a direct scan leaves by, from the default gateway and DNS suffix of
+    /// the interface routed to the first target. Null when nothing there tells networks apart.
+    /// </summary>
+    private static string? ResolveDirectNetworkKey(
+        List<string> targets, Dictionary<string, string> arpTable)
+    {
+        try
+        {
+            if (targets.Count == 0 || !IPAddress.TryParse(targets[0], out var target))
+                return null;
+
+            // Connecting a datagram socket only selects the route: nothing is sent.
+            using var socket = new Socket(target.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            socket.Connect(target, RouteProbePort);
+            var local = ((IPEndPoint)socket.LocalEndPoint!).Address;
+
+            foreach (var iface in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (iface.OperationalStatus != OperationalStatus.Up) continue;
+                if (iface.NetworkInterfaceType is NetworkInterfaceType.Loopback) continue;
+                var props = iface.GetIPProperties();
+                if (!props.UnicastAddresses.Any(unicast => unicast.Address.Equals(local))) continue;
+
+                string? mac = null;
+                string? gatewayIp = null;
+                foreach (var gateway in props.GatewayAddresses)
+                {
+                    gatewayIp = gateway.Address.ToString();
+                    if (arpTable.TryGetValue(gatewayIp, out mac)) break;
+                }
+
+                var prefixLength = props.UnicastAddresses
+                    .First(unicast => unicast.Address.Equals(local)).PrefixLength;
+                return BuildDirectNetworkKey(mac, props.DnsSuffix, gatewayIp, prefixLength);
+            }
+        }
+        catch (Exception ex) when (ex is SocketException or NetworkInformationException
+                                      or PlatformNotSupportedException)
+        {
+            Logging.FileLogger.Debug($"Network identity unavailable: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+
+        return null;
+    }
+
+    internal static string? BuildDirectNetworkKey(
+        string? gatewayMac, string? dnsSuffix, string? gatewayIp = null, int? prefixLength = null)
+    {
+        var subnet = string.IsNullOrWhiteSpace(gatewayIp) ? string.Empty : $"|{gatewayIp}/{prefixLength}";
+
+        if (!string.IsNullOrWhiteSpace(gatewayMac) && !IsVirtualRouterMac(gatewayMac))
+            return "direct:mac:" + gatewayMac.ToLowerInvariant() + subnet;
+
+        return IsGenericDnsSuffix(dnsSuffix)
+            ? null
+            : "direct:dns:" + dnsSuffix!.ToLowerInvariant() + subnet;
+    }
+
+    // VRRP, HSRP and GLBP derive the address from a group number that any site may reuse.
+    private static bool IsVirtualRouterMac(string mac)
+    {
+        var normalized = mac.Replace(':', '-').ToLowerInvariant();
+        return VirtualRouterMacPrefixes.Any(prefix => normalized.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    // A single label and the home-router defaults name countless unrelated networks.
+    private static bool IsGenericDnsSuffix(string? suffix)
+    {
+        var name = suffix?.Trim().TrimEnd('.');
+        return string.IsNullOrEmpty(name)
+            || !name.Contains('.')
+            || GenericDnsSuffixes.Contains(name);
     }
 
     /// <summary>

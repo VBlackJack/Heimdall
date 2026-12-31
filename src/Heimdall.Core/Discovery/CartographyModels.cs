@@ -43,7 +43,8 @@ public sealed record NetworkScanSnapshot(
     string? GatewayName,
     TimeSpan Duration,
     List<HostScanResult> Hosts,
-    List<VlanInfo>? DetectedVlans = null);
+    List<VlanInfo>? DetectedVlans = null,
+    string? NetworkKey = null);
 
 /// <summary>
 /// SNMP system information retrieved via SNMPv2c GET.

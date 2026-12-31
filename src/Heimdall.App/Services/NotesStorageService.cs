@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+using System.Buffers;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
 
@@ -158,8 +160,22 @@ public sealed class NoteTreeNode
 public sealed class NotesStorageService : INotesStorageService
 {
     private const string TemporaryRenameExtension = ".rename.tmp";
+    private const string FallbackConflictSuffix = "conflict";
     private const string EscapableBracket = "[";
     private const string EscapedBracket = "\\[";
+    private const string DataUrlScheme = "data:";
+    private const string Base64Marker = ";base64,";
+
+    /// <summary>How far after "data:" the base64 marker is looked for: a media type and its parameters.</summary>
+    private const int MaxDataUrlHeaderLength = 128;
+
+    private static readonly SearchValues<char> Base64Characters =
+        SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=");
+
+    /// <summary>A line made of Markdown images only, each with its optional quoted caption.</summary>
+    private static readonly Regex ImageOnlyLine = new(
+        """^(?:!\[(?:\\.|[^\]\\])*\]\((?:<[^>]*>|[^\s)]*)(?:\s+(?:"(?:\\.|[^"\\])*"|'[^']*'))?\s*\)\s*)+$""",
+        RegexOptions.NonBacktracking);
 
     private sealed record NoteLookupCandidate(
         string FilePath,
@@ -168,6 +184,7 @@ public sealed class NotesStorageService : INotesStorageService
         string RelativePathWithoutExtension);
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private const char ByteOrderMark = '\uFEFF';
 
     /// <summary>How long the synchronous save waits for a write already in progress.</summary>
     private static readonly TimeSpan SyncSaveLockWait = TimeSpan.FromSeconds(2);
@@ -216,6 +233,8 @@ public sealed class NotesStorageService : INotesStorageService
 
     public string NotesRootPath => _notesRootPath;
 
+    public event EventHandler<string>? NoteSaved;
+
     public void EnsureInitialized() => Directory.CreateDirectory(_notesRootPath);
 
     public Task<IReadOnlyList<NoteListItem>> ListNotesAsync(
@@ -235,7 +254,9 @@ public sealed class NotesStorageService : INotesStorageService
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                var content = File.ReadAllText(filePath, Utf8NoBom);
+                // A pasted image is stored in the note as a data: URL: megabytes of base64 that
+                // would match almost any short word and stand for the summary.
+                var content = RemoveDataUrlPayloads(File.ReadAllText(filePath, Utf8NoBom));
                 var title = ExtractTitle(filePath, content);
                 var relativePath = GetRelativePath(filePath);
 
@@ -437,27 +458,54 @@ public sealed class NotesStorageService : INotesStorageService
         return await File.ReadAllTextAsync(filePath, Utf8NoBom, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default)
+    public Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default)
+        => SaveNoteCoreAsync(filePath, content, guard: null, cancellationToken);
+
+    public Task<string> SaveNoteAsync(
+        string filePath,
+        string content,
+        NoteWriteGuard guard,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(guard);
+        return SaveNoteCoreAsync(filePath, content, guard, cancellationToken);
+    }
+
+    private async Task<string> SaveNoteCoreAsync(
+        string filePath,
+        string content,
+        NoteWriteGuard? guard,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ValidatePathWithinRoot(filePath);
 
+        var targetPath = filePath;
         await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var directory = Path.GetDirectoryName(filePath);
+            if (guard?.ExpectedContent is not null)
+            {
+                var onDisk = await ReadForGuardAsync(filePath, cancellationToken).ConfigureAwait(false);
+                targetPath = ResolveWriteTarget(filePath, onDisk, content ?? string.Empty, guard);
+            }
+
+            var directory = Path.GetDirectoryName(targetPath);
             if (!string.IsNullOrEmpty(directory))
             {
                 Directory.CreateDirectory(directory);
             }
 
-            await _fileWriter.WriteAsync(filePath, content ?? string.Empty, cancellationToken)
+            await _fileWriter.WriteAsync(targetPath, content ?? string.Empty, cancellationToken)
                 .ConfigureAwait(false);
         }
         finally
         {
             _writeLock.Release();
         }
+
+        NoteSaved?.Invoke(this, targetPath);
+        return targetPath;
     }
 
     /// <summary>
@@ -469,7 +517,17 @@ public sealed class NotesStorageService : INotesStorageService
     /// mark the note clean and close, and the last edits were lost without a word.
     /// </remarks>
     public bool SaveNote(string filePath, string content)
+        => SaveNoteCore(filePath, content, guard: null, out _);
+
+    public bool SaveNote(string filePath, string content, NoteWriteGuard guard, out string writtenPath)
     {
+        ArgumentNullException.ThrowIfNull(guard);
+        return SaveNoteCore(filePath, content, guard, out writtenPath);
+    }
+
+    private bool SaveNoteCore(string filePath, string content, NoteWriteGuard? guard, out string writtenPath)
+    {
+        writtenPath = filePath;
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ValidatePathWithinRoot(filePath);
 
@@ -481,19 +539,27 @@ public sealed class NotesStorageService : INotesStorageService
 
         try
         {
-            var directory = Path.GetDirectoryName(filePath);
+            if (guard?.ExpectedContent is not null)
+            {
+                var onDisk = ReadForGuard(filePath);
+                writtenPath = ResolveWriteTarget(filePath, onDisk, content ?? string.Empty, guard);
+            }
+
+            var directory = Path.GetDirectoryName(writtenPath);
             if (!string.IsNullOrEmpty(directory))
             {
                 Directory.CreateDirectory(directory);
             }
 
-            _fileWriter.Write(filePath, content ?? string.Empty);
-            return true;
+            _fileWriter.Write(writtenPath, content ?? string.Empty);
         }
         finally
         {
             _writeLock.Release();
         }
+
+        NoteSaved?.Invoke(this, writtenPath);
+        return true;
     }
 
     public async Task DeleteNoteAsync(string filePath, CancellationToken cancellationToken = default)
@@ -618,6 +684,157 @@ public sealed class NotesStorageService : INotesStorageService
             throw new UnauthorizedAccessException(
                 $"Path '{filePath}' is outside the notes directory.");
         }
+    }
+
+    /// <summary>
+    /// The text a guarded save compares with, or null when the file is gone. A file another
+    /// program holds for a moment is waited for as long as the publish step would.
+    /// </summary>
+    private static string? ReadForGuard(string filePath)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(filePath))
+                {
+                    return null;
+                }
+
+                using var reader = OpenForGuard(filePath);
+                return reader.ReadToEnd();
+            }
+            catch (Exception ex) when (NoteFileWriter.IsTransient(ex)
+                                       && attempt < NoteFileWriter.RetryDelays.Count)
+            {
+                Thread.Sleep(NoteFileWriter.RetryDelays[attempt]);
+            }
+        }
+    }
+
+    /// <inheritdoc cref="ReadForGuard"/>
+    private static async Task<string?> ReadForGuardAsync(string filePath, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(filePath))
+                {
+                    return null;
+                }
+
+                using var reader = OpenForGuard(filePath);
+                return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (NoteFileWriter.IsTransient(ex)
+                                       && attempt < NoteFileWriter.RetryDelays.Count)
+            {
+                await Task.Delay(NoteFileWriter.RetryDelays[attempt], cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>Shares everything, so a program that holds the note open does not block the read.</summary>
+    private static StreamReader OpenForGuard(string filePath) =>
+        new(new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
+            Utf8NoBom);
+
+    /// <summary>
+    /// The path a guarded save writes: the note itself when the file holds what the writer
+    /// expects, else a second note beside it.
+    /// </summary>
+    /// <param name="onDisk">The text of the file, or null when it is gone.</param>
+    /// <remarks>Callers hold the write lock: the check and the write must not be split.</remarks>
+    private string ResolveWriteTarget(string filePath, string? onDisk, string content, NoteWriteGuard guard)
+    {
+        if (onDisk is not null
+            && (IsSameText(onDisk, guard.ExpectedContent)
+                || IsSameText(onDisk, content)
+                || IsSameText(onDisk, guard.PendingContent)))
+        {
+            return filePath;
+        }
+
+        var suffix = NotesTemplateFactory.SlugifyValue(guard.ConflictLabel);
+        if (string.IsNullOrWhiteSpace(suffix))
+        {
+            suffix = FallbackConflictSuffix;
+        }
+
+        var directory = Path.GetDirectoryName(filePath) ?? _notesRootPath;
+        var baseName = Path.GetFileNameWithoutExtension(filePath);
+        var preferred = Path.Combine(directory, $"{baseName}-{suffix}.md");
+        return FindSecondNoteHolding(preferred, content, guard.PendingContent) ?? GetUniquePath(preferred);
+    }
+
+    /// <summary>
+    /// The second note that a write by the same writer already made, among the names
+    /// <see cref="GetUniquePath"/> gives, or null. A tab closed while its conflicting save is
+    /// still completing would otherwise write the same text to two of them.
+    /// </summary>
+    private static string? FindSecondNoteHolding(string preferred, string content, string? pendingContent)
+    {
+        var directory = Path.GetDirectoryName(preferred)!;
+        var name = Path.GetFileNameWithoutExtension(preferred);
+        var candidate = preferred;
+        for (var index = 2; File.Exists(candidate); index++)
+        {
+            var onDisk = ReadCandidate(candidate);
+            if (onDisk is not null && (IsSameText(onDisk, content) || IsSameText(onDisk, pendingContent)))
+            {
+                return candidate;
+            }
+
+            candidate = Path.Combine(directory, $"{name}-{index}{Path.GetExtension(preferred)}");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The text of an older second note, or null when it cannot be read. Such a note is passed
+    /// over and the save goes on to a free name: it must not fail for a file it would not write.
+    /// Read once, since the only thing lost by not waiting is reusing that note.
+    /// </summary>
+    private static string? ReadCandidate(string filePath)
+    {
+        try
+        {
+            using var reader = OpenForGuard(filePath);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (NoteFileWriter.IsTransient(ex))
+        {
+            FileLogger.Warn($"An older second note could not be read: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// True when the file holds <paramref name="text"/>, as it is or as it reads back once
+    /// written: a leading byte order mark is stripped and an unpaired surrogate replaced, so the
+    /// writer's own text would otherwise look like someone else's.
+    /// </summary>
+    private static bool IsSameText(string onDisk, string? text)
+    {
+        if (text is null)
+        {
+            return false;
+        }
+
+        if (string.Equals(onDisk, text, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var readBack = Utf8NoBom.GetString(Utf8NoBom.GetBytes(text));
+        if (readBack.StartsWith(ByteOrderMark))
+        {
+            readBack = readBack[1..];
+        }
+
+        return string.Equals(onDisk, readBack, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -758,6 +975,36 @@ public sealed class NotesStorageService : INotesStorageService
                 .Contains(search, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The text without the base64 payload of its data: URLs, for searching and summarizing.
+    /// The file is not touched.
+    /// </summary>
+    internal static string RemoveDataUrlPayloads(string content)
+    {
+        StringBuilder? kept = null;
+        var copied = 0;
+        var from = 0;
+        int start;
+        while ((start = content.IndexOf(DataUrlScheme, from, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            from = start + DataUrlScheme.Length;
+            var header = content.AsSpan(from, Math.Min(MaxDataUrlHeaderLength, content.Length - from));
+            var marker = header.IndexOf(Base64Marker, StringComparison.OrdinalIgnoreCase);
+            if (marker < 0 || header[..marker].ContainsAny(' ', '\r', '\n'))
+            {
+                continue;
+            }
+
+            var payload = from + marker + Base64Marker.Length;
+            var length = content.AsSpan(payload).IndexOfAnyExcept(Base64Characters);
+            from = length < 0 ? content.Length : payload + length;
+            (kept ??= new StringBuilder()).Append(content, copied, payload - copied);
+            copied = from;
+        }
+
+        return kept is null ? content : kept.Append(content, copied, content.Length - copied).ToString();
+    }
+
     private static string ExtractTitle(string filePath, string content)
     {
         foreach (var rawLine in content.Split('\n'))
@@ -825,7 +1072,8 @@ public sealed class NotesStorageService : INotesStorageService
             if (string.IsNullOrWhiteSpace(line)
                 || line.StartsWith("#", StringComparison.Ordinal)
                 || line.StartsWith(">", StringComparison.Ordinal)
-                || line.StartsWith("```", StringComparison.Ordinal))
+                || line.StartsWith("```", StringComparison.Ordinal)
+                || ImageOnlyLine.IsMatch(line))
             {
                 continue;
             }

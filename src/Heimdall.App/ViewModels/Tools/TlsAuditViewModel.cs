@@ -216,7 +216,18 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
 
             ProgressPercent = ++currentStep * 100.0 / totalSteps;
             TlsCertificateSummary? summary = null;
-            var certificate = await prober.RetrieveCertificateAsync(trimmedHost, parsedPort, ct);
+            X509Certificate2? certificate = null;
+            try
+            {
+                certificate = await prober.RetrieveCertificateAsync(trimmedHost, parsedPort, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && protocolResults.Any(p => p.Supported))
+            {
+                // A server limited to old protocols or suites has no handshake in common with
+                // Windows: that is a finding of the audit, not a reason to discard it.
+                Core.Logging.FileLogger.Debug($"TlsAudit certificate unavailable: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            }
+
             try
             {
                 if (certificate is not null)
@@ -228,6 +239,15 @@ public sealed partial class TlsAuditViewModel : ObservableObject, IDisposable
             }
 
             var findings = TlsAuditEngine.BuildFindings(protocolResults, cipherResults, Localize, ciphersTested);
+            if (summary is null)
+            {
+                findings.Add(new TlsAuditFinding
+                {
+                    Severity = TlsFindingSeverity.Warning,
+                    Message = L("ToolTlsAuditFindingNoCertificate")
+                });
+            }
+
             var grade = TlsAuditEngine.CalculateGrade(protocolResults, cipherResults, ciphersTested);
             var report = TlsAuditEngine.BuildReportText(
                 grade,

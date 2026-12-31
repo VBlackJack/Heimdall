@@ -366,16 +366,24 @@ public partial class LocalFileBrowserView : UserControl
 
     private void OnFileDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        OpenSelectedEntry();
+        // Only a row opens. The handler sits on the whole list, and a double-click on a column header,
+        // on its resize grip or on a scrollbar used to open whatever was still selected.
+        if (HitTestRow(e.GetPosition(FileListView)) is { } entry)
+        {
+            OpenEntry(entry);
+        }
     }
 
     private void OpenSelectedEntry()
     {
-        if (FileListView.SelectedItem is not LocalFileEntry entry)
+        if (FileListView.SelectedItem is LocalFileEntry entry)
         {
-            return;
+            OpenEntry(entry);
         }
+    }
 
+    private void OpenEntry(LocalFileEntry entry)
+    {
         if (_viewModel.HandleFileDoubleClick(entry))
         {
             return;

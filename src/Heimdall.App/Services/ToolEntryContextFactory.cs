@@ -29,6 +29,8 @@ namespace Heimdall.App.Services;
 /// session manager uses for a tool docked beside a terminal, so the facts a profile declares -
 /// its far-end operating system first of all - reach the tool the same way whichever path
 /// opened it. Two of three paths once built the context by hand and dropped the declaration.
+/// No port is passed: a tool entry saves none, and the profile's remote port is the RDP
+/// default, which would replace each tool's own default.
 /// </remarks>
 internal static class ToolEntryContextFactory
 {
@@ -39,7 +41,6 @@ internal static class ToolEntryContextFactory
 
         var context = new ToolContext(
             TargetHost: tool.RemoteServer,
-            TargetPort: tool.RemotePort > 0 ? tool.RemotePort : null,
             Argument: tool.RemoteServer);
         return EmbeddedSessionManager.WithSessionProfile(context, tool.SourceProfile)!;
     }
@@ -51,7 +52,6 @@ internal static class ToolEntryContextFactory
 
         var context = new ToolContext(
             TargetHost: profile.RemoteServer,
-            TargetPort: profile.RemotePort > 0 ? profile.RemotePort : null,
             Argument: profile.RemoteServer,
             DisplayName: profile.DisplayName,
             Username: profile.SshUsername ?? profile.RdpUsername,

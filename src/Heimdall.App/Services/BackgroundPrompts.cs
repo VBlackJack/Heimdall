@@ -29,6 +29,7 @@ internal sealed class BackgroundPromptRecorder
 {
     private volatile bool _signInNeeded;
     private volatile bool _agentConfirmNeeded;
+    private volatile bool _agentSignaturePending;
     private volatile bool _hostKeyUnknown;
     private volatile bool _hostKeyChanged;
     private volatile bool _remoteForwardNeeded;
@@ -89,6 +90,16 @@ internal sealed class BackgroundPromptRecorder
     {
         get => _postConnectStepsPending;
         set => _postConnectStepsPending = value;
+    }
+
+    /// <summary>
+    /// An agent signature was asked for and has not come back. It is deliberately not part of
+    /// <see cref="AnyNeeded"/>: a signature in progress asks nothing until the attempt is cut short.
+    /// </summary>
+    public bool AgentSignaturePending
+    {
+        get => _agentSignaturePending;
+        set => _agentSignaturePending = value;
     }
 
     public bool AnyNeeded =>

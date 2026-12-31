@@ -60,6 +60,25 @@ public sealed class FrenchLocaleWordingGuardTests
         Assert.Contains("men\u00e9e \u00e0 son terme", values["UpdateBannerOutcomeCancelled"], StringComparison.Ordinal);
     }
 
+    // Spellings that are no French word without their accent. A verb form that is correct
+    // bare, such as "verrouille" or "active", is left out on purpose.
+    private static readonly Regex NeverUnaccented = new(
+        @"\b(etapes?|entrees?|delais?|arreter|irreversible|deposer|bloquees?|integre|integrees?|heberger|hotes?|maitre|"
+        + @"deverrouill\w*|reinitialis\w*|reactiv\w*|desactiv\w*|necessite|etre|ete|changee)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    [Fact]
+    public void NoFrenchValueSpellsAnAccentedWordWithoutItsAccent()
+    {
+        List<string> offenders = FrenchValues()
+            .Where(pair => NeverUnaccented.IsMatch(pair.Value))
+            .Select(pair => pair.Key)
+            .OrderBy(key => key, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.True(offenders.Count == 0, "French values written without their accents: " + string.Join(", ", offenders));
+    }
+
     /// <summary>
     /// An accent escape that lost its backslash and its u ("conna00eet" for the i-circumflex
     /// of "connait") parses as valid JSON, so only the raw text can reveal it.

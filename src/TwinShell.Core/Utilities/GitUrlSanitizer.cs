@@ -31,6 +31,11 @@ public static class GitUrlSanitizer
         @"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/@\s]+@",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    // The ":password" of a user part, after "ssh://user" or a leading "user".
+    private static readonly Regex UserInfoPasswordRegex = new(
+        @"(?<=^(?:ssh://)?[^/@:\s]+):[^/@\s]*@",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
     public static string SanitizeForLogging(string? url)
     {
         if (string.IsNullOrWhiteSpace(url))
@@ -54,6 +59,34 @@ public static class GitUrlSanitizer
         }
 
         return LeadingUserInfoRegex.Replace(url, string.Empty, 1);
+    }
+
+    /// <summary>
+    /// The address as an operator can type it back: an SSH address keeps its user name and
+    /// loses a password only, any other URL loses its whole user part, which may be a token.
+    /// </summary>
+    /// <remarks>For a message on screen. A log takes <see cref="SanitizeForLogging"/>.</remarks>
+    public static string ForDisplay(string? url, out bool leftOutPart)
+    {
+        leftOutPart = false;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return NonePlaceholder;
+        }
+
+        string trimmed = url.Trim();
+        string shown;
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri) && uri.Scheme != Uri.UriSchemeSsh)
+        {
+            shown = SanitizeForLogging(trimmed);
+        }
+        else
+        {
+            shown = UserInfoPasswordRegex.Replace(trimmed, "@", 1);
+        }
+
+        leftOutPart = !string.Equals(shown, trimmed, StringComparison.Ordinal);
+        return shown;
     }
 
     public static string? RedactCredentials(string? text)

@@ -273,6 +273,7 @@ public partial class ServerDialog : Window
         if (ftpPwBox is not null) vm.FtpPassword = ftpPwBox.Password;
         if (winRmPwBox is not null) vm.WinRmPassword = winRmPwBox.Password;
 
+        vm.UnreadableNumbers = FindUnreadableNumbers(vm);
         vm.ValidateCommand.Execute(null);
 
         if (vm.ValidationError is null)
@@ -285,6 +286,52 @@ public partial class ServerDialog : Window
         else
         {
             FocusFirstInvalidField(vm);
+        }
+    }
+
+    /// <summary>
+    /// The number boxes that count for this profile and whose text could not be converted. Judged
+    /// by the view-model's rules, not by what is on screen: a box on another tab still counts.
+    /// </summary>
+    private HashSet<string> FindUnreadableNumbers(ServerDialogViewModel vm)
+        => NumberBoxes(vm)
+            .Where(entry => entry.Counts && HoldsUnreadableText(entry.Box))
+            .Select(entry => entry.Field)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private (System.Windows.Controls.TextBox Box, string Field, bool Counts)[] NumberBoxes(
+        ServerDialogViewModel vm)
+        =>
+        [
+            (DlgSrv_EndpointPortBox, nameof(vm.EndpointPort), vm.RequiresNetworkEndpoint),
+            (DlgSrv_LocalPortBox, nameof(vm.LocalPort), vm.CanEditTunnelPort),
+            (DlgSrv_SocksPortBox, nameof(vm.SocksProxyPort), vm.ShowsForwardCards),
+            (DlgSrv_RemoteBindPortBox, nameof(vm.RemoteBindPort), vm.ShowsForwardCards),
+            (DlgSrv_RemoteLocalPortBox, nameof(vm.RemoteLocalPort), vm.ShowsForwardCards),
+            (DlgSrv_RdpFixedWidthBox, nameof(vm.RdpFixedWidth), vm.ShowRdpFixedResolutionFields),
+            (DlgSrv_RdpFixedHeightBox, nameof(vm.RdpFixedHeight), vm.ShowRdpFixedResolutionFields),
+            (DlgSrv_RdpResizeDelayBox, nameof(vm.RdpResizeEnableDelayMs), vm.ShowRdpResizeEnableDelay),
+        ];
+
+    // A range error comes from the view-model and is reported by Validate; anything else is
+    // text that never reached it.
+    private static bool HoldsUnreadableText(System.Windows.Controls.TextBox box)
+        => System.Windows.Controls.Validation.GetErrors(box)
+            .Any(error => error.RuleInError is not System.Windows.Controls.NotifyDataErrorValidationRule);
+
+    private void OnAnyTextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (DataContext is not ServerDialogViewModel vm || vm.UnreadableNumbers.Count == 0)
+        {
+            return;
+        }
+
+        foreach ((System.Windows.Controls.TextBox box, string field, _) in NumberBoxes(vm))
+        {
+            if (ReferenceEquals(box, e.OriginalSource) && !HoldsUnreadableText(box))
+            {
+                vm.ForgetUnreadableNumber(field);
+            }
         }
     }
 
@@ -331,6 +378,18 @@ public partial class ServerDialog : Window
                 MainTabControl.SelectedItem = DlgSrv_TabNetwork;
                 target = DlgSrv_RdpGatewayBox;
                 break;
+            case nameof(ServerDialogViewModel.SocksProxyPort):
+                MainTabControl.SelectedItem = DlgSrv_TabNetwork;
+                target = DlgSrv_SocksPortBox;
+                break;
+            case nameof(ServerDialogViewModel.RemoteBindPort):
+                MainTabControl.SelectedItem = DlgSrv_TabNetwork;
+                target = DlgSrv_RemoteBindPortBox;
+                break;
+            case nameof(ServerDialogViewModel.RemoteLocalPort):
+                MainTabControl.SelectedItem = DlgSrv_TabNetwork;
+                target = DlgSrv_RemoteLocalPortBox;
+                break;
             case nameof(ServerDialogViewModel.RdpAudioMode):
                 MainTabControl.SelectedItem = DlgSrv_TabOptions;
                 target = DlgSrv_RdpAudioModeCombo;
@@ -367,6 +426,11 @@ public partial class ServerDialog : Window
                 MainTabControl.SelectedItem = DlgSrv_TabOptions;
                 target = DlgSrv_SshEnvVarsBox;
                 break;
+            case nameof(ServerDialogViewModel.PostConnectDelayError):
+                MainTabControl.SelectedItem = DlgSrv_TabOptions;
+                vm.SelectedPostConnectStep = vm.PostConnectSteps.FirstOrDefault(step => step.HasUnreadableDelay);
+                target = DlgSrv_PostConnectStepsList;
+                break;
         }
 
         vm.PropertyChanged += OnViewModelPropertyChanged;
@@ -378,6 +442,14 @@ public partial class ServerDialog : Window
                 new Action(() =>
                 {
                     SelectEnclosingTabItems(target);
+
+                    // The list is capped in height: the faulty row can be out of view.
+                    if (ReferenceEquals(target, DlgSrv_PostConnectStepsList)
+                        && vm.SelectedPostConnectStep is { } step)
+                    {
+                        DlgSrv_PostConnectStepsList.ScrollIntoView(step);
+                    }
+
                     target.Focus();
                 }));
         }
@@ -761,7 +833,6 @@ public partial class ServerDialog : Window
         DlgSrv_WorkingDirLabel.Text = _localizer["ServerDialogLabelWorkingDir"];
         System.Windows.Automation.AutomationProperties.SetLabeledBy(DlgSrv_WorkingDirBox, DlgSrv_WorkingDirLabel);
         DlgSrv_ElevationModeLabel.Text = _localizer["ServerDialogElevationMode"];
-        PopulateElevationModeCombo();
 
         // Citrix advanced options
         DlgSrv_CitrixTitle.Text = _localizer["ServerDialogCitrixAdvanced"];
@@ -846,56 +917,6 @@ public partial class ServerDialog : Window
         System.Windows.Automation.AutomationProperties.SetName(VncPasswordBox, _localizer["ServerDialogVncPassword"]);
         // Accessibility: automation names for basic auth browse button
         System.Windows.Automation.AutomationProperties.SetName(DlgSrv_BasicBrowseBtn, _localizer["ServerDialogBtnBrowse"]);
-    }
-
-    private void PopulateElevationModeCombo()
-    {
-        if (DataContext is not ServerDialogViewModel vm || _localizer is null) return;
-
-        DlgSrv_ElevationModeCmb.Items.Clear();
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeNone"],
-            Tag = Core.Models.ElevationMode.None
-        });
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeAuto"],
-            Tag = Core.Models.ElevationMode.Auto
-        });
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeGsudo"],
-            Tag = Core.Models.ElevationMode.Gsudo
-        });
-        DlgSrv_ElevationModeCmb.Items.Add(new System.Windows.Controls.ComboBoxItem
-        {
-            Content = _localizer["ElevationModeRunas"],
-            Tag = Core.Models.ElevationMode.Runas
-        });
-
-        // Select current value
-        for (int i = 0; i < DlgSrv_ElevationModeCmb.Items.Count; i++)
-        {
-            if (DlgSrv_ElevationModeCmb.Items[i] is System.Windows.Controls.ComboBoxItem item
-                && item.Tag is Core.Models.ElevationMode mode && mode == vm.ElevationMode)
-            {
-                DlgSrv_ElevationModeCmb.SelectedIndex = i;
-                break;
-            }
-        }
-
-        DlgSrv_ElevationModeCmb.SelectionChanged += (_, _) =>
-        {
-            if (DlgSrv_ElevationModeCmb.SelectedItem is System.Windows.Controls.ComboBoxItem selected
-                && selected.Tag is Core.Models.ElevationMode selectedMode)
-            {
-                vm.ElevationMode = selectedMode;
-            }
-        };
-
-        System.Windows.Automation.AutomationProperties.SetName(
-            DlgSrv_ElevationModeCmb, _localizer["ServerDialogElevationMode"]);
     }
 }
 

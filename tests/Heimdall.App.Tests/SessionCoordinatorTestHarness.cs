@@ -281,7 +281,9 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             ISessionWindowService? sessionWindows = null,
             Heimdall.App.Services.WorkspaceLockService? workspaceLock = null,
             IPostConnectStepResolver? postConnectStepResolver = null,
-            IToolAvailability? toolAvailability = null)
+            IToolAvailability? toolAvailability = null,
+            IWindowsHelloService? windowsHello = null,
+            IPostConnectSequenceRunner? postConnectRunner = null)
         {
             string rootPath = Path.Combine(
                 Path.GetTempPath(),
@@ -345,7 +347,8 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
                 new PuttySessionImporter(new FakePuttySessionRegistrySource(), configManager),
                 new Heimdall.App.Services.Import.KnownHostsImporter(configManager, hostKeyStore),
                 profileLookup: profileLookup,
-                sharedCredentials: sharedCredentialsFactory?.Invoke(rootPath, localizer));
+                sharedCredentials: sharedCredentialsFactory?.Invoke(rootPath, localizer),
+                windowsHelloService: windowsHello);
             // A real trusted-host-keys view model rather than null!: the shell's own load
             // sequence runs LoadFromSettings, which refreshes it, so the null stood between this
             // harness and every assertion about what loading the shell does.
@@ -386,7 +389,7 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
                 embeddedSessionManager,
                 new HeimdallThemeService(configManager),
                 sessionRestore ?? new RecordingSessionRestoreCoordinator(),
-                new FakePostConnectSequenceRunner(),
+                postConnectRunner ?? new FakePostConnectSequenceRunner(),
                 postConnectStepResolver ?? new FakePostConnectStepResolver(),
                 toolRegistry,
                 splitService,
@@ -533,10 +536,19 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
         }
 
         /// <summary>
+        /// When set, the next attempt behaves like the real handlers on a cancel: it does not end
+        /// inside the call that cancelled it, but later, with the exception the test gives here.
+        /// </summary>
+        public TaskCompletionSource<Exception>? LateCancellation { get; set; }
+
+        /// <summary>
         /// The profile instance the last connection attempt was handed, kept by reference so tests
         /// can observe what the coordinator actually built rather than a copy of it.
         /// </summary>
         public ServerProfileDto? LastServer { get; private set; }
+
+        /// <summary>How many connection attempts reached the handler.</summary>
+        public int ConnectCount { get; private set; }
 
         /// <summary>The settings instance the last connection attempt was handed, kept by reference.</summary>
         public AppSettings? LastSettings { get; private set; }
@@ -550,11 +562,29 @@ public sealed partial class SessionCoordinatorPreMountTests : IDisposable
             CancellationToken ct,
             RdpModeOverride rdpModeOverride = RdpModeOverride.UseProfile)
         {
+            ConnectCount++;
             LastServer = server;
             LastSettings = settings;
             LastRdpModeOverride = rdpModeOverride;
             Started.TrySetResult(ct);
-            return Result.Task.WaitAsync(ct);
+            return LateCancellation is { } late
+                ? EndLateOnCancelAsync(Result.Task.WaitAsync(ct), late.Task, ct)
+                : Result.Task.WaitAsync(ct);
+        }
+
+        private static async Task<ConnectionResult> EndLateOnCancelAsync(
+            Task<ConnectionResult> attempt,
+            Task<Exception> ending,
+            CancellationToken ct)
+        {
+            try
+            {
+                return await attempt;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw await ending;
+            }
         }
     }
 

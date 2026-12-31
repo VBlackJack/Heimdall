@@ -39,7 +39,7 @@ Appliquez cette checklist à chaque nouvel outil, ainsi qu'à l'occasion des ref
 - Le compteur de résultats du filtre est un `TextBlock` d'indication qui se replie à une hauteur nulle lorsqu'aucun filtre n'est actif ; la ligne de barre d'outils ne s'agrandit que lorsqu'il y a quelque chose à afficher.
 - Les actions de la barre latérale réduites à une icône conservent des infobulles localisées et un `AutomationProperties.Name`.
 - Les noms de session longs conservent l'identifiant de tête ; les infobulles exposent le `DisplayName` complet.
-- La pastille de statut de chaque ligne reflète soit l'état de la session active, soit, hors connexion, le verdict d'accessibilité réseau issu de `SessionHealthMonitor` (vert=Up, rouge=Down, orange=Probing, gris=Unknown).
+- La pastille de statut de chaque ligne reflète soit l'état de la session active, soit, hors connexion, le verdict d'accessibilité réseau issu de `SessionHealthMonitor` (vert=Up, rouge=Down, orange=Probing, gris=Unknown). Les sondes sont désactivées par défaut (`Paramètres > Avancé > Diagnostics` les active, et elles restent actives) : une ligne non connectée garde alors un anneau gris, et son infobulle et son nom vocalisé donnent l'état de la connexion. **Tester l'accessibilité**, dans le menu du clic droit, contrôle une session à la demande.
 
 ## Contraste et couleur
 

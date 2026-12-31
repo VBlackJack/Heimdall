@@ -295,6 +295,7 @@ public partial class ServerDialogViewModel
         // The notice lists the steps whatever the protocol, and adding, removing or loading one
         // reaches no other property, so it is refreshed here, before the guards.
         RaiseExecutionTrustNoticeChanged();
+        RecheckPostConnectDelayError();
 
         if (_isInitializing)
         {
@@ -317,6 +318,7 @@ public partial class ServerDialogViewModel
         // Editing a step does not pass through this view model's own change notification, and
         // resolving a linked title runs with tracking suspended: the notice is refreshed first.
         RaiseExecutionTrustNoticeChanged();
+        RecheckPostConnectDelayError();
 
         if (_isInitializing)
         {
@@ -324,6 +326,16 @@ public partial class ServerDialogViewModel
         }
 
         IsDirty = true;
+    }
+
+    // A refused Save leaves a message; it goes with its cause, not at the next Save.
+    private void RecheckPostConnectDelayError()
+    {
+        if (PostConnectDelayError is not null)
+        {
+            ValidatePostConnectDelays();
+            RefreshValidationSummary();
+        }
     }
 
     private void AttachPostConnectStep(PostConnectStepItemViewModel step)

@@ -105,6 +105,34 @@ public sealed class CommandLibraryViewModelSyncTests
         Assert.Equal("Sync complete.", fixture.DialogService.LastInfoMessage);
     }
 
+    [Fact]
+    public async Task SyncAsync_WithWarnings_ListsThemInTheSummary()
+    {
+        var result = GitOperationResult.Ok("Sync complete.");
+        result.Warnings = ["Entries not synced: 1."];
+        var fixture = await CreateFixtureAsync(result);
+
+        await fixture.ViewModel.SyncAsync();
+
+        Assert.Equal(
+            "Sync complete." + Environment.NewLine + Environment.NewLine + "Entries not synced: 1.",
+            fixture.DialogService.LastWarningMessage);
+    }
+
+    [Fact]
+    public async Task SyncAsync_FailedWithWarnings_ListsThemUnderTheReason()
+    {
+        GitOperationResult result = GitOperationResult.Fail("Push refused.", GitSyncErrorCode.PushRejected, "Reason from the server.");
+        result.Warnings = ["Entries not synced: 1."];
+        TestFixture fixture = await CreateFixtureAsync(result);
+
+        await fixture.ViewModel.SyncAsync();
+
+        Assert.Equal(
+            "Reason from the server." + Environment.NewLine + Environment.NewLine + "Entries not synced: 1.",
+            fixture.DialogService.LastErrorMessage);
+    }
+
     private static SyncConflict KeptLocal(string entityType, string name) => new()
     {
         EntityType = entityType,

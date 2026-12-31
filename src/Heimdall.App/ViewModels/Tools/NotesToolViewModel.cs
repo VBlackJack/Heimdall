@@ -60,6 +60,18 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     private volatile InFlightMutation? _mutationInFlight;
 
     private sealed record InFlightMutation(string Path, bool IsDelete);
+
+    /// <summary>What the file of the open note held when it was last read or written here.</summary>
+    private string? _diskContent;
+
+    /// <summary>The text of the asynchronous save in flight, which may already be on disk.</summary>
+    private string? _pendingWrite;
+
+    /// <summary>The second note the conflict notice names, or null when no notice shows.</summary>
+    private string? _conflictCopyPath;
+
+    /// <summary>The note the conflict notice says was changed elsewhere.</summary>
+    private string? _conflictOriginalPath;
     private IReadOnlyList<NoteListItem> _allNotes = Array.Empty<NoteListItem>();
     private CancellationTokenSource? _refreshCts;
     private ToolContext? _context;
@@ -87,10 +99,25 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _selectedNoteTitle = string.Empty;
     [ObservableProperty] private string _selectedNotePathDisplay = string.Empty;
     [ObservableProperty] private string _listFooterText = string.Empty;
+    [ObservableProperty] private string _conflictNotice = string.Empty;
+    [ObservableProperty] private string _imageNotice = string.Empty;
+
+
+    /// <summary>
+    /// Set by the view. A tab on screen follows what another tab saves; a tab off screen reads
+    /// the file when it comes back.
+    /// </summary>
+    internal bool IsOnScreen { get; set; }
 
     public ObservableCollection<string> AvailableTags { get; } = [];
     public ObservableCollection<NoteTagFilterChip> TagFilters { get; } = [];
     public ObservableCollection<NoteTreeNode> Notes { get; } = [];
+
+    /// <summary>
+    /// Raised with the path of the second note just before it becomes the open note: the editor
+    /// already holds its text and must not be reloaded.
+    /// </summary>
+    public event EventHandler<string>? ConflictCopyAdopted;
 
     public event EventHandler<string>? CopyConfluenceRequested;
     public event EventHandler<string>? ExportConfluenceRequested;
@@ -110,6 +137,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         SelectedNotePathDisplay = storage.NotesRootPath;
         ListFooterText = FormatNoteCount(0);
         StatusMessage = L("ToolNotesStatusReady");
+        _storage.NoteSaved += OnNoteSaved;
     }
 
     public string NotesRootPath => _storage.NotesRootPath;
@@ -130,9 +158,20 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         return Task.CompletedTask;
     }
 
-    public bool TrySaveSynchronously()
+    /// <summary>
+    /// Writes the open note without awaiting and without any dialog: the silent teardown paths,
+    /// a workspace lock among them, run it and must not be held by one.
+    /// </summary>
+    public bool TrySaveSynchronously() => TrySaveSynchronously(out _);
+
+    /// <param name="keptAsCopy">
+    /// True when the edits went to a second note, which an interactive caller says with
+    /// <see cref="WarnAboutConflictCopy"/>.
+    /// </param>
+    public bool TrySaveSynchronously(out bool keptAsCopy)
     {
         ThrowIfDisposed();
+        keptAsCopy = false;
 
         if (!IsDirty || CurrentNotePath is null)
         {
@@ -164,15 +203,27 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
 
             // A save that could not take the write lock wrote nothing: the note stays
             // dirty and the close is refused, rather than closing over the lost edits.
-            if (!_storage.SaveNote(path, content))
+            if (!_storage.SaveNote(path, content, BuildWriteGuard(), out string writtenPath))
             {
                 return false;
             }
 
+            bool unchanged = string.Equals(CurrentNotePath, path, StringComparison.Ordinal)
+                && Interlocked.Read(ref _documentRevision) == revision;
+
+            if (!string.Equals(writtenPath, path, StringComparison.Ordinal))
+            {
+                AdoptConflictCopy(path, writtenPath, content);
+                keptAsCopy = true;
+            }
+            else if (string.Equals(CurrentNotePath, path, StringComparison.Ordinal))
+            {
+                _diskContent = content;
+            }
+
             // Only what was written is marked clean: a document that moved on meanwhile stays
             // dirty and the close is refused.
-            if (!string.Equals(CurrentNotePath, path, StringComparison.Ordinal)
-                || Interlocked.Read(ref _documentRevision) != revision)
+            if (!unchanged)
             {
                 return !IsDirty;
             }
@@ -185,6 +236,13 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             return false;
         }
     }
+
+    /// <summary>
+    /// Says in a dialog that the edits went to a second note, for a close the user asked for: the
+    /// notice on the tab goes with the tab.
+    /// </summary>
+    public void WarnAboutConflictCopy() =>
+        _dialogService?.ShowWarning(L("ToolNotesConflictTitle"), ConflictNotice);
 
     /// <summary>
     /// Takes the markdown the editor reports for the open note. A note that is not dirty and
@@ -234,10 +292,15 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             isError: true);
     }
 
+    /// <param name="openEvenIfFilteredOut">
+    /// True when <paramref name="preferredPath"/> names a note the user just asked for, which is
+    /// opened even though the search text or the tag filter keeps it out of the list.
+    /// </param>
     public async Task ReloadAsync(
         string? preferredPath = null,
         bool allowFallbackSelection = true,
-        bool preserveCurrentNoteWhenFilteredOut = false)
+        bool preserveCurrentNoteWhenFilteredOut = false,
+        bool openEvenIfFilteredOut = false)
     {
         ThrowIfDisposed();
 
@@ -277,14 +340,15 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         await RefreshVisibleNotesAsync(
             preferredPath,
             allowFallbackSelection,
-            preserveCurrentNoteWhenFilteredOut).ConfigureAwait(true);
+            preserveCurrentNoteWhenFilteredOut,
+            openEvenIfFilteredOut).ConfigureAwait(true);
     }
 
     public async Task CreateFolderAsync(string folderName, string? parentFolder)
     {
         ThrowIfDisposed();
         _storage.CreateFolder(folderName, parentFolder);
-        await ReloadAsync(CurrentNotePath).ConfigureAwait(true);
+        await ReloadAsync(CurrentNotePath, preserveCurrentNoteWhenFilteredOut: true).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -304,6 +368,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     {
         ThrowIfDisposed();
         bool movesCurrentNote = string.Equals(CurrentNotePath, filePath, StringComparison.OrdinalIgnoreCase);
+        bool adoptsMovedNote = false;
         string newPath;
 
         // The gate is held for the file operation only: the reload below opens a note, which
@@ -320,7 +385,11 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 return null;
             }
 
-            if (movesCurrentNote)
+            // The save may have sent the edits to a second note: the tab holds that one then.
+            adoptsMovedNote = movesCurrentNote
+                && string.Equals(CurrentNotePath, filePath, StringComparison.OrdinalIgnoreCase);
+
+            if (adoptsMovedNote)
             {
                 _mutationInFlight = new InFlightMutation(filePath, IsDelete: false);
             }
@@ -334,20 +403,27 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 _mutationInFlight = null;
             }
 
-            if (movesCurrentNote)
+            RenameInConflictNotice(filePath, newPath);
+
+            if (adoptsMovedNote)
             {
                 CurrentNotePath = newPath;
                 long revision = Interlocked.Read(ref _documentRevision);
                 RewriteHistoryPath(filePath, newPath);
+                _diskContent = null;
 
                 // What the editor shows is what the file holds now: after a declined save and a
                 // discard the screen would otherwise keep the discarded text as if it were clean.
                 // Edits typed during the move are newer than the file and are kept, dirty.
                 string content = await _storage.LoadNoteAsync(newPath).ConfigureAwait(true);
+                _diskContent = content;
                 if (Interlocked.Read(ref _documentRevision) == revision)
                 {
                     CurrentMarkdown = content;
                     IsDirty = false;
+
+                    // Under a filter the reload below selects nothing, so it tells the view nothing.
+                    OnPropertyChanged(nameof(SelectedNote));
                 }
             }
         }
@@ -359,7 +435,11 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
         }
 
-        await ReloadAsync(movesCurrentNote ? newPath : CurrentNotePath).ConfigureAwait(true);
+        await ReloadAsync(
+                adoptsMovedNote ? newPath : CurrentNotePath,
+                preserveCurrentNoteWhenFilteredOut: true,
+                openEvenIfFilteredOut: adoptsMovedNote)
+            .ConfigureAwait(true);
         return newPath;
     }
 
@@ -411,7 +491,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             UpdateNavigationState();
         }
 
-        await ReloadAsync(notePath).ConfigureAwait(true);
+        await ReloadAsync(notePath, openEvenIfFilteredOut: true).ConfigureAwait(true);
     }
 
     public void Dispose()
@@ -422,6 +502,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        _storage.NoteSaved -= OnNoteSaved;
         _refreshCts?.Cancel();
         _refreshCts?.Dispose();
         GC.SuppressFinalize(this);
@@ -446,7 +527,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
 
             var notePath = await _storage.CreateNoteAsync(kind, _context, _localizer).ConfigureAwait(true);
-            await ReloadAsync(notePath).ConfigureAwait(true);
+            await ReloadAsync(notePath, openEvenIfFilteredOut: true).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -586,12 +667,15 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             string path = CurrentNotePath;
             string content = CurrentMarkdown;
             long revision = Interlocked.Read(ref _documentRevision);
+            NoteWriteGuard guard = BuildWriteGuard();
+            string writtenPath;
 
             try
             {
                 IsBusy = true;
                 SetStatus(L("ToolNotesStatusSaving"));
-                await _storage.SaveNoteAsync(path, content).ConfigureAwait(true);
+                _pendingWrite = content;
+                writtenPath = await _storage.SaveNoteAsync(path, content, guard).ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -600,20 +684,44 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
             finally
             {
+                _pendingWrite = null;
                 IsBusy = false;
             }
 
-            if (!string.Equals(CurrentNotePath, path, StringComparison.Ordinal))
+            bool conflict = !string.Equals(writtenPath, path, StringComparison.Ordinal);
+            bool unchanged = Interlocked.Read(ref _documentRevision) == revision;
+            if (conflict)
+            {
+                AdoptConflictCopy(path, writtenPath, content);
+            }
+
+            if (!string.Equals(CurrentNotePath, writtenPath, StringComparison.Ordinal))
             {
                 // Another note is open now: what was written belongs to the old one, and the
                 // dirty flag is the new note's.
                 return true;
             }
 
-            if (Interlocked.Read(ref _documentRevision) == revision)
+            // A synchronous save that ran meanwhile knows better what the file holds.
+            if (!conflict && string.Equals(_diskContent, guard.ExpectedContent, StringComparison.Ordinal))
+            {
+                _diskContent = content;
+            }
+
+            if (unchanged)
             {
                 IsDirty = false;
                 SetStatus(string.Format(L("ToolNotesStatusSaved"), DateTime.Now.ToString("HH:mm:ss")));
+            }
+
+            if (conflict)
+            {
+                // The second note joins the list; the open note is left as it is.
+                await ReloadAsync(preserveCurrentNoteWhenFilteredOut: true).ConfigureAwait(true);
+            }
+
+            if (unchanged)
+            {
                 return true;
             }
 
@@ -628,6 +736,134 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
 
         SetStatus(L("ToolNotesStatusModified"));
         return false;
+    }
+
+    private NoteWriteGuard BuildWriteGuard() =>
+        new(_diskContent, L("ToolNotesConflictSuffix"), _pendingWrite);
+
+    /// <summary>
+    /// The file of the open note held someone else's text, so the edits went to a second note:
+    /// the tab now holds that one, and says so until the notice is dismissed.
+    /// </summary>
+    private void AdoptConflictCopy(string originalPath, string copyPath, string content)
+    {
+        ShowConflictNotice(originalPath, copyPath);
+
+        if (!string.Equals(CurrentNotePath, originalPath, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _diskContent = content;
+        ConflictCopyAdopted?.Invoke(this, copyPath);
+        CurrentNotePath = copyPath;
+        UpdateSelectionMetadata();
+    }
+
+    private void ShowConflictNotice(string originalPath, string copyPath)
+    {
+        _conflictOriginalPath = originalPath;
+        _conflictCopyPath = copyPath;
+        ConflictNotice = string.Format(
+            L("ToolNotesConflictNotice"),
+            _storage.GetRelativePath(copyPath),
+            _storage.GetRelativePath(originalPath));
+    }
+
+    /// <summary>Keeps the notice naming both notes after one of them was renamed or moved.</summary>
+    private void RenameInConflictNotice(string oldPath, string newPath)
+    {
+        if (_conflictOriginalPath is not { } original || _conflictCopyPath is not { } copy)
+        {
+            return;
+        }
+
+        if (string.Equals(copy, oldPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowConflictNotice(original, newPath);
+        }
+        else if (string.Equals(original, oldPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowConflictNotice(newPath, copy);
+        }
+    }
+
+    [RelayCommand]
+    private void DismissConflictNotice()
+    {
+        _conflictOriginalPath = null;
+        _conflictCopyPath = null;
+        ConflictNotice = string.Empty;
+    }
+
+    [RelayCommand]
+    private void DismissImageNotice() => ImageNotice = string.Empty;
+
+    private void OnNoteSaved(object? sender, string path)
+    {
+        // Raised on the thread that wrote, which is not always the UI one. This tab's own save
+        // ends here too: it is still dirty then, or already holds what the file holds.
+        _ = _uiDispatcher.InvokeAsync(async () =>
+        {
+            if (!_disposed && IsOnScreen && IsCurrentNote(path))
+            {
+                await ReloadIfChangedOnDiskAsync().ConfigureAwait(true);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Shows what the file of a clean open note holds now, for a tab coming back on screen or
+    /// told that the note was saved: the same note may have been edited in another tab.
+    /// </summary>
+    internal async Task ReloadIfChangedOnDiskAsync()
+    {
+        if (_disposed || IsDirty || CurrentNotePath is null)
+        {
+            return;
+        }
+
+        await _noteMutationGate.WaitAsync().ConfigureAwait(true);
+        try
+        {
+            // Text typed and not reported by the editor yet is an edit too: the reload below
+            // must not replace it.
+            await FlushPendingEditorAsync().ConfigureAwait(true);
+
+            // Read after the wait: another note may have been opened meanwhile.
+            if (_disposed || IsDirty || CurrentNotePath is not { } path)
+            {
+                return;
+            }
+
+            long revision = Interlocked.Read(ref _documentRevision);
+            string content = await _storage.LoadNoteAsync(path).ConfigureAwait(true);
+
+            // An empty answer is also what a removed file gives: the tab keeps its text then.
+            if (_disposed
+                || IsDirty
+                || Interlocked.Read(ref _documentRevision) != revision
+                || content.Length == 0
+                || string.Equals(content, _diskContent, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _diskContent = content;
+            CurrentMarkdown = content;
+            IsDirty = false;
+
+            // The view re-reads the open note when told its selection changed.
+            OnPropertyChanged(nameof(SelectedNote));
+        }
+        catch (Exception ex)
+        {
+            ReportFailure(ex);
+        }
+        finally
+        {
+            _noteMutationGate.Release();
+        }
     }
 
     [RelayCommand]
@@ -677,6 +913,11 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 finally
                 {
                     _mutationInFlight = null;
+                }
+
+                if (string.Equals(_conflictCopyPath, deletedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    DismissConflictNotice();
                 }
 
                 // Edits typed during the delete would otherwise recreate the file.
@@ -738,16 +979,24 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 CurrentNotePath = newPath;
                 long revision = Interlocked.Read(ref _documentRevision);
                 RewriteHistoryPath(oldPath, newPath);
+                RenameInConflictNotice(oldPath, newPath);
+
+                // Unknown until the file is read back just below.
+                _diskContent = null;
 
                 // The rename rewrote the heading on disk: the open document takes that text now,
                 // because the reload below sees an already open path and would keep the old
                 // heading, which the next autosave would write back. Edits typed during the
                 // rename are newer than the file and are kept, dirty.
                 string content = await _storage.LoadNoteAsync(newPath).ConfigureAwait(true);
+                _diskContent = content;
                 if (Interlocked.Read(ref _documentRevision) == revision)
                 {
                     CurrentMarkdown = content;
                     IsDirty = false;
+
+                    // Under a filter the reload below selects nothing, so it tells the view nothing.
+                    OnPropertyChanged(nameof(SelectedNote));
                 }
             }
             finally
@@ -755,7 +1004,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 _noteMutationGate.Release();
             }
 
-            await ReloadAsync(newPath).ConfigureAwait(true);
+            await ReloadAsync(newPath, openEvenIfFilteredOut: true).ConfigureAwait(true);
             SetStatus(string.Format(L("ToolNotesStatusRenamed"), _storage.GetRelativePath(newPath)));
         }
         catch (Exception ex)
@@ -789,7 +1038,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             var copyPath = await _storage
                 .DuplicateNoteAsync(CurrentNotePath, L("ToolNotesDuplicateSuffix"))
                 .ConfigureAwait(true);
-            await ReloadAsync(copyPath).ConfigureAwait(true);
+            await ReloadAsync(copyPath, openEvenIfFilteredOut: true).ConfigureAwait(true);
             SetStatus(string.Format(L("ToolNotesStatusDuplicated"), _storage.GetRelativePath(copyPath)));
         }
         catch (Exception ex)
@@ -961,7 +1210,8 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     private async Task RefreshVisibleNotesAsync(
         string? preferredPath = null,
         bool allowFallbackSelection = true,
-        bool preserveCurrentNoteWhenFilteredOut = false)
+        bool preserveCurrentNoteWhenFilteredOut = false,
+        bool openEvenIfFilteredOut = false)
     {
         ThrowIfDisposed();
 
@@ -981,6 +1231,10 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         if (target is not null)
         {
             await OpenNoteCoreAsync(target.FilePath, pushCurrentToBackStack: false).ConfigureAwait(true);
+        }
+        else if (openEvenIfFilteredOut && preferredPath is not null)
+        {
+            await OpenNoteCoreAsync(preferredPath, pushCurrentToBackStack: false).ConfigureAwait(true);
         }
         else if (!preserveCurrentNoteWhenFilteredOut || CurrentNotePath is null)
         {
@@ -1117,10 +1371,12 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
 
             var content = await _storage.LoadNoteAsync(filePath).ConfigureAwait(true);
+            ImageNotice = string.Empty;
             CurrentMarkdown = content;
             IsDirty = false;
             SelectedNote = FindNodeByPath(Notes, filePath);
             CurrentNotePath = filePath;
+            _diskContent = content;
             HasSelection = true;
             UpdateSelectionMetadata();
             SetStatus(string.Format(L("ToolNotesStatusOpened"), _storage.GetRelativePath(filePath)));
@@ -1137,6 +1393,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
 
     private Task ClearCurrentNoteAsync()
     {
+        ImageNotice = string.Empty;
         CurrentMarkdown = string.Empty;
         IsDirty = false;
         SelectedNote = null;

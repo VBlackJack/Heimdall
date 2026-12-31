@@ -151,7 +151,7 @@ public sealed partial class JsonFormatterViewModel : ObservableObject, IDisposab
         try
         {
             SetStatus(JsonStatusKind.Processing);
-            var result = await _service.FormatAsync(InputText, indented, cts.Token).ConfigureAwait(false);
+            var result = await _service.FormatAsync(InputText, indented, cts.Token).ConfigureAwait(true);
             ApplyResult(result, indented);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)

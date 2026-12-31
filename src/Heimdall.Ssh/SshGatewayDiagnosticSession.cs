@@ -83,6 +83,7 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
             AgentKeyFingerprint = hop.AgentKeyFingerprint,
             DisableAgentAuthentication = hop.DisableAgentAuthentication,
             OnBeforeAgentSign = hop.OnBeforeAgentSign,
+            OnAgentSigned = hop.OnAgentSigned,
             ConfirmAgentSign = hop.ConfirmAgentSign,
             Compression = hop.Compression,
             CryptoPolicy = hop.CryptoPolicy,

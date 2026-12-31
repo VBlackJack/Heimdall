@@ -12,6 +12,126 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## Unreleased
+
+### Session tree
+
+- The window no longer freezes while you scroll, open a folder or resize it with many sessions in folders of very different sizes. Each new row was laid out too high and then corrected, and the tree could go on correcting itself without end. Rows now have their final height from the start. The defect dates from v2026.090902.
+- Page Down, End and the arrow keys no longer get stuck on an open folder. With the last folder open, Page Down and End reach its last session. Down enters a folder that holds more sessions than the tree can show at once. From such a folder, Page Up goes up instead of down into it, and in a subfolder Up goes to the row above instead of the parent folder. These were two known limits of v2026.123001. Not fixed here: Shift and Page Down pressed twice in a row still jumps near the top of the tree.
+- Copy SSH command, Copy address and Test reachability use the port of the session's own protocol. Before, they used 3389 for SSH and the other non-RDP sessions.
+- Renaming a folder while a filter is on also renames its hidden subfolders. Before, they stayed on the old path.
+- Saving the settings or reorganising the tree no longer marks open sessions as disconnected.
+- Cancel on the host question, while editing a saved tool, changes nothing. Before, it erased the host.
+- A session that was never probed says whether it is connected, in its tooltip and to a screen reader, instead of an unknown state.
+
+### Connections, tabs and panes
+
+- Split panes: the Reconnect of an SSH pane runs the post-connect steps of the profile again, and so does a split opened with an SSH server. Before, the pane came back without running them and said nothing. Steps you have not approved are not run.
+- Split panes: an automatic reconnect makes every configured attempt. Before, it made only one. It ends at once on a host key or certificate warning, a refused sign-in, a configuration refusal or a refused Windows Hello verification.
+- Windows Hello: a split with a server and the reconnect of a pane ask for the verification when it is required before connecting. Before, they skipped it.
+- Quick connect (Ctrl+K): a tab keeps its place when a reconnect fails, with the reason and a Reconnect button. Before, the tab disappeared.
+- Quick connect: typing `user:password@host` offers nothing. Before, it offered a connection that showed the password and sent it as part of the login name.
+- Reconnect pressed on two tabs of one server at about the same time reconnects both. Before, the second tab closed.
+- Reconnect, in the tab of an SFTP or shared session whose password had been typed, asks for the password again. Before, it failed with an authentication error. In a pane of a split tab, it still does not ask.
+- Opening a session from the command palette, Duplicate or Reopen closed tab no longer cancels a connection still in progress.
+- Connection warnings stay in the status: a setting that Plink, PuTTY or Windows OpenSSH cannot honour, or an external RDP launch that did not hand over the saved password. Before, they were overwritten at once.
+- Tunnels: the tunnel of a session that ended on its own is released when its pane is closed or reconnected. A tunnel that drops while the vault is locked waits and reconnects after you unlock.
+- RDP: turning off Dynamic resolution in Settings applies to the embedded sessions that follow the global defaults.
+- Closing an RDP or Citrix session releases its view and its tab. Before, they stayed in memory until Heimdall was closed.
+
+### Terminal
+
+- Drag and drop: the upload goes on while you look at other tabs. Before, switching tabs stopped it without a message.
+- Macros: a step that waits for a text that does not arrive no longer marks the connected session as failed.
+- Recordings: a `.cast` recording that could not be saved is kept, and can be saved with Export the last recording.
+- Server health: a reading that times out says there is no answer and tries again. Before, the panel said Unsupported and stopped for good.
+- Log: a post-connect step that cannot be sent no longer writes its command text to the log.
+
+### Remote files (SFTP and FTP)
+
+- Deleting names its buttons, Delete and Cancel, and Enter cancels. Before, Enter erased the files.
+- Cutting a folder from an SFTP server to another server removes only what was copied and has not changed since. Each file is checked again just before it is removed, and the pane says when something stayed. Before, the whole source folder was deleted, including files that arrived or changed during the copy. An FTP source is not compared: a file that changes during the copy is still removed.
+- Cutting files you may read but not delete: the other files are pasted, and the pane says the source could not be deleted. Before, the whole paste stopped.
+- Cancelling, or losing the connection, while a cut folder is being removed from its source: the pane says that the copy is complete and that part of the source may already be deleted.
+- Uploading into a folder your account cannot list, or a folder into a folder owned by root: Heimdall offers to do it as root, following your sudo setting.
+- A file whose SFTP source changed, or was replaced by a link or a folder, during a cut is reported as changed and kept. Before, the pane said that the source could not be deleted.
+- An unsupported login shell met before an upload shows its own message. Before, the pane blamed the connection.
+- FTPS: a stored server certificate can be forgotten under `Settings > Security > FTPS certificates`. Before, a server that renewed its certificate was refused for good, with no way to accept the new one.
+
+### Local file browser
+
+- Deleting asks once for the whole selection, and Enter cancels. Before, it asked for each item and Enter erased it for good. Replacing a file by renaming onto it asks with Replace and Cancel.
+- Only a double-click on a row opens a file. Before, a double-click on a column header or the scroll bar opened or ran the selected one.
+- Pasting goes on after a file that cannot be copied, and a summary gives the numbers. It stops when the disk is full, or when the drive or share is gone, and says how many links and junctions were left out.
+- Copying a folder and pasting it in the same place creates a second folder named `name (copy)`. Before, the copies were written inside the original.
+- Pasting to a network share and typing an unreachable folder in the path bar no longer freeze the window.
+
+### Notes
+
+- An image pasted, dropped or uploaded is stored inside the note: PNG, JPEG, GIF or WebP, up to 2 MB. Another image is refused with a message. Before, the note kept a temporary address and the image was lost when the note was closed. Images already lost this way cannot be recovered.
+- The formatting entries of the right-click menu format the text. Before, they typed Markdown characters.
+- A note open in two tabs: a tab that held an older copy saves its own text as a second note, and names the note that was changed elsewhere. Before, it silently overwrote what the other tab had written. An unchanged tab shows the newer text when you come back to it.
+- The search ignores the data of the images stored in a note, and so does the tooltip.
+- `New > Daily` keeps the daily note in its date folder.
+- Creating a note, following a note link or dropping Markdown files while a search or a tag filter is on no longer closes the open note.
+- Export to HTML or Confluence no longer freezes on a list item with an indented second line, and keeps an image that has a caption.
+
+### Command library and Git sync
+
+- Syncing on another PC brings the actions with their command. Before, they arrived without it, and the command was then removed from the shared repository. An install already affected is repaired at its next pull while the repository still holds the reference.
+- A deleted action or runbook stays deleted, unless someone edited it after the deletion. One restored from an export file keeps its content.
+- Changing the repository address or branch in Settings, or a user name or token inside the address, is refused with the reason, and the token is not sent to the old server. Before, the change was silently ignored. An https address that only lost its user name and token, as after a settings export and import, is still accepted.
+- The access token is no longer sent over plain http: the sync asks for HTTPS or SSH.
+- A push refused by a protected branch fails with the server's reason. Before, it was reported as successful. After a failed push, the next sync sends the waiting commits.
+- A sync that could not take in or send some entries says how many, with a few names.
+- Importing an exported library on another installation keeps the links between runbook steps and their actions.
+- The seed files of the library, read after an update, are read several at a time.
+
+### Tools
+
+- HTTP Header Analyzer: a site that was never read is reported as an error. Before, it got grade F.
+- DNS Security Checker: DNSSEC and MX pass only when the answer holds the record. A DNSSEC check that could not be made, or that the DNS server did not answer, reads as not checked. The other checks still read as missing in that case.
+- Security audit (ACC-03): every listed target is asked for the default SNMP communities, and silence is reported as not tested.
+- TLS audit: the protocol and cipher results are kept when the certificate cannot be read, and the report says so.
+- Ping Monitor: it never switches from the selected gateway to the direct route, and stops retrying when your approval is needed or a sign-in is refused.
+- Traceroute, Firewall Rule Tester and Network Cartography through a gateway: Stop ends a traceroute at once, a filtered port is told apart from a refused one, and addresses that never answered are no longer listed as live.
+- Network Cartography: the knowledge base is kept per network, so two sites that use the same addresses are no longer mixed up. Entries saved by earlier versions are not reused by a scan that knows its network.
+- Recipes and network tools get the port of the session's own protocol, and the session selected in the tree. Before, many got 3389.
+- Diagram: Edit diagram opens the scan in a new tab when a Diagram tab is open, and each unsaved diagram keeps its own recovery draft, removed when you answer Discard.
+- JSON and Base64: a large document no longer ends with an error dialog. URL-safe Base64 is one line that decodes back.
+- Certificate generator: the PEM file no longer starts with a byte order mark.
+- Password Generator: presets saved in another tab are no longer erased or brought back.
+- Sidebar Tools list: a click or Enter opens a tool once, and the arrow keys only move. Before, they opened every tool they passed.
+
+### Security, settings and import
+
+- Background reachability probes are off by default, and this update turns them off once on an existing install. Enable background reachability probes, in Settings > Advanced > Diagnostics, turns them on, and that choice is then kept. Test reachability still checks one session on request.
+- An administrator who wants the probes on for new users writes `sessionHealthProbesEnabled` in `config/settings.default.json`. The former key, `sessionHealthMonitorEnabled`, is ignored, also in a settings file exported by an earlier version.
+- Importing a JSON file with Replace keeps the saved secrets of a profile whose destination is unchanged, and clears them when it changed, the SSH gateway included; the summary says how many. Before, it erased them all. The key passphrase of an old file is no longer taken for a login password.
+- Settings no longer erase the stored unlock secret of the credential provider when it cannot be decrypted: it is kept as it is until a new one is typed, or until the vault is turned off.
+- Settings export: an ssh:// Git address keeps its user name, which it needs to connect, and loses only its password.
+- Settings export: a Git address that holds more than one `@`, or that cannot be read with certainty, is left out of the file. Before, a mistyped address could travel with its password. An import then keeps the address already on that computer.
+- A password of a shared session that cannot be remembered after a successful connection no longer shows a connection error.
+- Vault: the dialog that enables, changes or removes the master password stays open until it shows how the work ended.
+- Lock: an open command palette closes when the workspace locks. Before, it stayed usable above the lock screen.
+- PIN: after too many wrong codes, the startup window opens again by itself at the end of the delay.
+- A damaged `servers.json` replaced by its backup at startup is announced, with the name of the file.
+- Sessions, notes or macros deleted after an update from the old folder layout no longer come back at the next start.
+- A session with unreadable text in a port, size or delay box is refused at Save, and the box is named. Before, the previous number was kept without a word.
+- Local Shell: the Elevation mode list offers its four modes. Before, it was empty.
+- Full screen: Escape and F11 pressed in a dialog, a detached window or the command palette stay with that window.
+
+### Memory and log
+
+- While the window does not respond, reachability checks no longer pile up in memory: only the latest state of each session is kept.
+- A session row removed before it has finished loading no longer stays in memory when an accessibility tool reads the tree.
+- The warnings about `servers.json` and `settings.json` are written to the log once, then again only when they change.
+
+### Documentation
+
+- The troubleshooting, security, architecture, feature and settings pages, in both languages, no longer describe settings and behaviour that do not exist, and the README gives the measured download sizes.
+- Accents are restored in the French texts of Windows Hello, the macro editor, splits, terminal errors and the firewall tester.
+
 ## 2026-12-30: The session tree: safer deletion, keyboard and hover
 
 - Deletion: the confirmation for a session, a multiple selection or a folder names its buttons, **Delete** (**Remove** for a tool) and **Cancel**, and Enter cancels. Before, Yes was the default button, so Delete then Enter deleted.

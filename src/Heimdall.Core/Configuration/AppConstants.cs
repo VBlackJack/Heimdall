@@ -30,6 +30,9 @@ public static class AppConstants
     /// <summary>Writable diagnostic and connection-history subfolder.</summary>
     public const string LogsDirectoryName = "logs";
 
+    /// <summary>Data-root file saying the data of the old install folder layout has been dealt with.</summary>
+    public const string LegacyDataMigratedMarkerFileName = "legacy-data-migrated.marker";
+
     /// <summary>Writable terminal-macro subfolder.</summary>
     public const string MacrosDirectoryName = "macros";
 

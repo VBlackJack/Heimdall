@@ -38,13 +38,13 @@ public sealed class SftpDeleteConfirmHiddenEntriesTests
         string locale,
         string phrase)
     {
-        FiveArgConfirmDialogService dialog = new() { PlainAnswer = false };
+        FiveArgConfirmDialogService dialog = new() { Answer = false };
         LocalizationManager localizer = await CreateLocalizerAsync(locale);
         EmbeddedSftpViewModel viewModel = CreateViewModel(dialog, localizer);
 
         await viewModel.DeleteEntriesAsync([CreateEntry("logs", RemoteEntryKind.Directory)]);
 
-        string shown = Assert.Single(dialog.PlainMessages);
+        string shown = Assert.Single(dialog.LabeledCalls).Message;
         Assert.Equal(localizer.Format("SftpConfirmDelete", "logs"), shown);
         Assert.Contains(phrase, shown, StringComparison.Ordinal);
         Assert.DoesNotContain('\n', shown);
@@ -58,7 +58,7 @@ public sealed class SftpDeleteConfirmHiddenEntriesTests
         string locale,
         string phrase)
     {
-        FiveArgConfirmDialogService dialog = new() { PlainAnswer = false };
+        FiveArgConfirmDialogService dialog = new() { Answer = false };
         LocalizationManager localizer = await CreateLocalizerAsync(locale);
         EmbeddedSftpViewModel viewModel = CreateViewModel(dialog, localizer);
 
@@ -68,10 +68,28 @@ public sealed class SftpDeleteConfirmHiddenEntriesTests
             CreateEntry("logs", RemoteEntryKind.Directory),
         ]);
 
-        string shown = Assert.Single(dialog.PlainMessages);
+        string shown = Assert.Single(dialog.LabeledCalls).Message;
         Assert.Equal(localizer.Format("SftpConfirmDeleteMultiple", "2"), shown);
         Assert.Contains(phrase, shown, StringComparison.Ordinal);
         Assert.DoesNotContain('\n', shown);
+    }
+
+    /// <remarks>Delete then Enter must cancel: the buttons name their acts and the declining one is the default.</remarks>
+    [Fact]
+    public async Task TheDeleteQuestion_NamesItsTwoAnswers_SoThatEnterCancels()
+    {
+        FiveArgConfirmDialogService dialog = new() { Answer = false };
+        LocalizationManager localizer = await CreateLocalizerAsync("en");
+        EmbeddedSftpViewModel viewModel = CreateViewModel(dialog, localizer);
+
+        await viewModel.DeleteEntriesAsync([CreateEntry("logs", RemoteEntryKind.Directory)]);
+
+        Assert.Empty(dialog.PlainTitles);
+        LabeledConfirmCall call = Assert.Single(dialog.LabeledCalls);
+        Assert.Equal(localizer["SftpConfirmDeleteTitle"], call.Title);
+        Assert.Equal("warning", call.Severity);
+        Assert.Equal(localizer["BtnDelete"], call.ConfirmLabel);
+        Assert.Equal(localizer["BtnCancel"], call.DeclineLabel);
     }
 
     private static EmbeddedSftpViewModel CreateViewModel(

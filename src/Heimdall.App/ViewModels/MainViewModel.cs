@@ -755,6 +755,9 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 // A masked copy review open over a terminal closes: its text is what the lock hides.
                 MaskedCopy.OnWorkspaceLocked();
 
+                // The palette is a popup, above the overlay: it lists hosts and can act.
+                CommandPalette.CloseCommand.Execute(null);
+
                 // Reuse the unlock VM for the overlay; in-memory (non-persisted) lockout.
                 LockOverlayViewModel = CreateLockOverlayViewModel();
             }
@@ -763,6 +766,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 Connection.SessionWindows.ShowDetachedWindows();
                 LockOverlayViewModel = null;
                 Session.ResumeDeferredReconnects();
+                Tunnels.ResumeReconnectsAwaitingUnlock();
             }
         });
     }
@@ -1351,7 +1355,9 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
             tab.MarkAsAdHoc(dto);
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             Session.FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
-            StatusText = _localizer["StatusLaunchedExternalClient"];
+            StatusText = ConnectionService.WithConnectWarning(
+                _localizer["StatusLaunchedExternalClient"],
+                connectWarning);
         }
         else
         {
@@ -1735,14 +1741,22 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         // (e.g., Password Generator, UUID, Chmod). Network tools or tools opened
         // with a specific argument are allowed to have multiple instances.
         var isNetworkTool = ToolRegistry.IsNetworkTool(toolId);
-        var hasContext = !string.IsNullOrWhiteSpace(context?.TargetHost) || !string.IsNullOrWhiteSpace(context?.Argument);
+        // A document body handed over is context too: focusing an open tab would drop it.
+        var hasContext = !string.IsNullOrWhiteSpace(context?.TargetHost)
+            || !string.IsNullOrWhiteSpace(context?.Argument)
+            || !string.IsNullOrEmpty(context?.DocumentContent);
 
         if (!isNetworkTool && !hasContext)
         {
             // A tab whose recipe was replaced or removed since it was opened is not the tool any
             // more: it stays for the user to close, and opening the tool makes a fresh one.
+            // Nor is a recipe tab aimed at a session host: it would run against that host while
+            // this request names none.
+            bool isRecipe = ToolRegistry.GetById(toolId) is { IsRecipe: true };
             var existing = Connection.ActiveSessions
-                .FirstOrDefault(s => s.ConnectionType == connectionType && s.HostControl is not IStaleToolView { IsStale: true });
+                .FirstOrDefault(s => s.ConnectionType == connectionType
+                    && s.HostControl is not IStaleToolView { IsStale: true }
+                    && !(isRecipe && s.PrimaryPane.OpenedForSessionHost));
             if (existing is not null)
             {
                 Connection.ActiveSession = existing;
@@ -1764,6 +1778,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
         var sessionId = $"tool-{toolId.ToLowerInvariant()}-{Guid.NewGuid():N}";
 
         var tab = Connection.AddSession(sessionId, title, connectionType);
+        tab.PrimaryPane.OpenedForSessionHost = !string.IsNullOrWhiteSpace(context?.TargetHost);
 
         // A recipe tab always carries the descriptor's own wording; any other tab is reworded only
         // when its route said how, never by guessing from what the title happens to equal.

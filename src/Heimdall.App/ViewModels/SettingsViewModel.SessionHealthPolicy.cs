@@ -39,12 +39,12 @@ public partial class SettingsViewModel
     /// </summary>
     public bool SessionHealthMonitorSwitch
     {
-        get => !IsSessionHealthMonitorForbidden && SessionHealthMonitorEnabled;
+        get => !IsSessionHealthMonitorForbidden && SessionHealthProbesEnabled;
         set
         {
             if (!IsSessionHealthMonitorForbidden)
             {
-                SessionHealthMonitorEnabled = value;
+                SessionHealthProbesEnabled = value;
             }
         }
     }
@@ -58,14 +58,14 @@ public partial class SettingsViewModel
     /// Whether the veto takes this setting away from the panel's markers, resets and imports.
     /// </summary>
     private bool IsPinnedByProbePolicy(string setting)
-        => setting == nameof(SessionHealthMonitorEnabled) && IsSessionHealthMonitorForbidden;
+        => setting == nameof(SessionHealthProbesEnabled) && IsSessionHealthMonitorForbidden;
 
     /// <summary>
     /// The choice a reset or an import leaves pending: under the veto, the one already there, so
     /// lifting the policy gives the user's own choice back.
     /// </summary>
     private bool ProbeChoiceKept(bool wanted)
-        => IsSessionHealthMonitorForbidden ? SessionHealthMonitorEnabled : wanted;
+        => IsSessionHealthMonitorForbidden ? SessionHealthProbesEnabled : wanted;
 
     /// <summary>The changes of an import without the one the veto will not let happen.</summary>
     private IReadOnlyList<SettingsTransferChange> WithoutPinnedProbeChange(IReadOnlyList<SettingsTransferChange> changes)

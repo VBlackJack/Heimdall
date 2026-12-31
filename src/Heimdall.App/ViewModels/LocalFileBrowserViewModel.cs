@@ -24,6 +24,7 @@ using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.App.Views.Dialogs;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Utilities;
 using Heimdall.Sftp;
 
@@ -54,6 +55,25 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
 
     private const string SortColumnSize = "Size";
     private const string SortColumnModified = "Modified";
+
+    /// <summary>How many of the items a paste could not copy are named in its summary.</summary>
+    private const int ListedPasteFailures = 5;
+
+    // Win32 codes of a lost destination that the shared failure classification does not name.
+    private const int Win32DeviceNotReady = 21;
+    private const int Win32DeviceNotExist = 55;
+    private const int Win32SemaphoreTimeout = 121;
+
+    private const int HResultFacilityMask = unchecked((int)0xFFFF0000);
+    private const int HResultWin32Facility = unchecked((int)0x80070000);
+    private const int HResultCodeMask = 0xFFFF;
+
+    private static readonly HashSet<int> PasteStoppingWin32Errors =
+    [
+        Win32DeviceNotReady,
+        Win32DeviceNotExist,
+        Win32SemaphoreTimeout,
+    ];
 
     private readonly Stack<string> _history = new();
     private readonly List<LocalFileEntry> _allFiles = [];
@@ -206,7 +226,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Navigates to a user-entered path when it points to an existing directory.
+    /// Navigates to a user-entered path. The load runs off the UI thread and reports a path that
+    /// cannot be listed, so nothing probes it here first.
     /// </summary>
     /// <param name="path">The requested directory path.</param>
     public Task NavigateToPath(string? path)
@@ -216,13 +237,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
-        string requestedPath = path.Trim();
-        if (!Directory.Exists(requestedPath))
-        {
-            return Task.CompletedTask;
-        }
-
-        return LoadDirectory(requestedPath);
+        return LoadDirectory(path.Trim());
     }
 
     /// <summary>
@@ -356,7 +371,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Deletes the provided entries after user confirmation and refreshes the current directory.
+    /// Deletes the provided entries after one confirmation for the whole selection, which Enter
+    /// declines, and refreshes the current directory.
     /// </summary>
     /// <param name="entries">The selected file system entries to delete.</param>
     public async Task DeleteEntriesAsync(IReadOnlyList<LocalFileEntry> entries)
@@ -367,16 +383,16 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         }
 
         var title = L10n("FileBrowserConfirmDeleteTitle");
+        var message = entries.Count == 1
+            ? string.Format(L10n("FileBrowserConfirmDeleteMessage"), entries[0].Name)
+            : string.Format(L10n("FileBrowserConfirmDeleteManyMessage"), entries.Count);
+        if (!await dialogService.ShowConfirmAsync(title, message, "warning", L10n("BtnDelete"), L10n("BtnCancel")))
+        {
+            return;
+        }
 
         foreach (var entry in entries)
         {
-            var message = string.Format(L10n("FileBrowserConfirmDeleteMessage"), entry.Name);
-            var confirmed = await dialogService.ShowConfirmAsync(title, message, "warning");
-            if (!confirmed)
-            {
-                continue;
-            }
-
             try
             {
                 await Task.Run(() =>
@@ -451,7 +467,12 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             if (collisionAction == LocalRenameCollisionAction.ConfirmOverwriteFile)
             {
                 var overwriteMessage = string.Format(L10n("FileBrowserPasteOverwriteMessage"), newName);
-                var overwrite = await dialogService.ShowConfirmAsync(title, overwriteMessage, "warning");
+                var overwrite = await dialogService.ShowConfirmAsync(
+                    title,
+                    overwriteMessage,
+                    "warning",
+                    L10n("DialogFileConflictActionReplace"),
+                    L10n("BtnCancel"));
                 if (!overwrite)
                 {
                     return;
@@ -578,16 +599,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             dialogService.ShowError(title, errorMessage);
         }
 
-        IReadOnlyList<FileConflictPlanItem> planItems = BuildConflictPlanItems(operations);
-        IReadOnlyList<FileConflictAnalysisItem> analysis = FileConflictPlanner.Analyze(
-            planItems,
-            path => File.Exists(path)
-                ? FileConflictItemKind.File
-                : Directory.Exists(path)
-                    ? FileConflictItemKind.Directory
-                    : null,
-            StringComparer.OrdinalIgnoreCase,
-            FileConflictPolicy.Transfer);
+        // Both planner passes probe every target, so they stay off the UI thread like the source walk.
+        IReadOnlyList<FileConflictAnalysisItem> analysis = await Task.Run(() => AnalyzeTargets(operations));
         IReadOnlyList<FileConflictAnalysisItem> conflicts = analysis
             .Where(item => item.HasConflict)
             .ToList();
@@ -607,67 +620,184 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             decisions = dialogResult.Decisions;
         }
 
-        IReadOnlyList<FileConflictResolvedItem> resolvedOperations = FileConflictPlanner.Resolve(
+        IReadOnlyList<FileConflictResolvedItem> resolvedOperations = await Task.Run(() => ResolveTargets(analysis, decisions));
+
+        PasteCopyReport report = new();
+        await Task.Run(() => CopyPlannedOperations(operations, analysis, resolvedOperations, report));
+        if (report.Failures.Count > 0)
+        {
+            FileLogger.Warn($"[LocalFileBrowser] paste could not copy {report.Failures.Count} item(s)");
+            dialogService.ShowError(title, BuildPasteIncompleteText(report));
+        }
+
+        await Refresh();
+
+        // Said after the refresh, which writes the item count over the status line.
+        ReportSkippedLinks(plan.SkippedLinks.Count);
+    }
+
+    private void ReportSkippedLinks(int count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        FileLogger.Warn($"[LocalFileBrowser] paste left out {count} link(s) found inside the pasted folders");
+        StatusText = _localizer?.FormatCount(
+                count,
+                "FileBrowserPasteSkippedLinksOne",
+                "FileBrowserPasteSkippedLinks",
+                count)
+            ?? string.Format(L10n("FileBrowserPasteSkippedLinks"), count);
+        IsErrorStatus = true;
+    }
+
+    /// <summary>
+    /// Copies every planned operation, going on past the ones that fail. Only the content of a folder
+    /// that could not be created is left alone, and a full disk or a lost drive ends the attempts,
+    /// since every later one would fail the same way. The files are counted in all cases.
+    /// </summary>
+    private static void CopyPlannedOperations(
+        IReadOnlyList<LocalPasteOp> operations,
+        IReadOnlyList<FileConflictAnalysisItem> analysis,
+        IReadOnlyList<FileConflictResolvedItem> resolvedOperations,
+        PasteCopyReport report)
+    {
+        List<string> failedDirectories = [];
+        for (int index = 0; index < operations.Count; index++)
+        {
+            LocalPasteOp operation = operations[index];
+            FileConflictResolvedItem resolved = resolvedOperations[index];
+            if (resolved.Action == FileConflictEffectiveAction.Skip)
+            {
+                continue;
+            }
+
+            bool isFile = operation.Kind == LocalPasteOpKind.CopyFile;
+            if (isFile)
+            {
+                report.TotalFiles++;
+            }
+
+            if (report.IsStopped || failedDirectories.Any(
+                    failed => LocalPasteTreePlanner.IsSameOrDescendantPath(failed, operation.SourcePath)))
+            {
+                continue;
+            }
+
+            try
+            {
+                switch (operation.Kind)
+                {
+                    case LocalPasteOpKind.CreateDirectory:
+                        Directory.CreateDirectory(resolved.EffectiveTargetPath);
+                        break;
+                    case LocalPasteOpKind.CopyFile:
+                        File.Copy(
+                            operation.SourcePath,
+                            resolved.EffectiveTargetPath,
+                            ShouldOverwriteOnCopy(analysis[index], resolved.Action));
+                        report.CopiedFiles++;
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(
+                            nameof(operations),
+                            operation.Kind,
+                            "Unknown paste operation.");
+                }
+            }
+            catch (Exception ex)
+            {
+                report.Failures.Add((Path.GetFileName(operation.SourcePath), ex.Message));
+                report.IsStopped = IsPasteStoppingError(ex)
+                    || IsDriveGone(ex, operation.SourcePath, resolved.EffectiveTargetPath);
+                if (!isFile)
+                {
+                    failedDirectories.Add(operation.SourcePath);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether a copy failed for a reason that every later copy would meet too: a full disk, or a
+    /// drive or network location that is gone.
+    /// </summary>
+    internal static bool IsPasteStoppingError(Exception exception) =>
+        FileFailureText.Classify(exception) is FileFailureKind.DiskFull or FileFailureKind.NetworkUnavailable
+        || (exception is IOException
+            && (exception.HResult & HResultFacilityMask) == HResultWin32Facility
+            && PasteStoppingWin32Errors.Contains(exception.HResult & HResultCodeMask));
+
+    /// <summary>
+    /// Whether a path was not found because its whole drive or share is gone. A pulled stick or a
+    /// dropped mapped letter answers as a missing folder does, so only its root tells them apart.
+    /// </summary>
+    internal static bool IsDriveGone(Exception exception, string sourcePath, string targetPath) =>
+        exception is DirectoryNotFoundException
+        && (IsRootGone(sourcePath) || IsRootGone(targetPath));
+
+    private static bool IsRootGone(string path) =>
+        Path.GetPathRoot(path) is { Length: > 0 } root && !Directory.Exists(root);
+
+    private string BuildPasteIncompleteText(PasteCopyReport report)
+    {
+        string failures = string.Join(
+            Environment.NewLine,
+            report.Failures.Take(ListedPasteFailures).Select(failure => $"{failure.Name}: {failure.Reason}"));
+        string key = _localizer?.SelectCountKey(
+                report.TotalFiles,
+                "FileBrowserPasteIncompleteOne",
+                "FileBrowserPasteIncomplete")
+            ?? "FileBrowserPasteIncomplete";
+        StringBuilder text = new(string.Format(L10n(key), report.CopiedFiles, report.TotalFiles, failures));
+
+        if (report.Failures.Count > ListedPasteFailures)
+        {
+            text.AppendLine();
+            text.AppendFormat(L10n("FileBrowserPasteIncompleteMore"), report.Failures.Count - ListedPasteFailures);
+        }
+
+        if (report.IsStopped)
+        {
+            text.AppendLine();
+            text.Append(L10n("FileBrowserPasteStopped"));
+        }
+
+        return text.ToString();
+    }
+
+    private sealed class PasteCopyReport
+    {
+        public int TotalFiles { get; set; }
+
+        public int CopiedFiles { get; set; }
+
+        public bool IsStopped { get; set; }
+
+        public List<(string Name, string Reason)> Failures { get; } = [];
+    }
+
+    private static IReadOnlyList<FileConflictAnalysisItem> AnalyzeTargets(IReadOnlyList<LocalPasteOp> operations) =>
+        FileConflictPlanner.Analyze(
+            BuildConflictPlanItems(operations),
+            path => File.Exists(path)
+                ? FileConflictItemKind.File
+                : Directory.Exists(path)
+                    ? FileConflictItemKind.Directory
+                    : null,
+            StringComparer.OrdinalIgnoreCase,
+            FileConflictPolicy.Transfer);
+
+    private static IReadOnlyList<FileConflictResolvedItem> ResolveTargets(
+        IReadOnlyList<FileConflictAnalysisItem> analysis,
+        IReadOnlyList<FileConflictDecision> decisions) =>
+        FileConflictPlanner.Resolve(
             analysis,
             decisions,
             path => File.Exists(path) || Directory.Exists(path),
             StringComparer.OrdinalIgnoreCase);
-
-        int rootStartIndex = 0;
-        foreach ((string sourcePath, IReadOnlyList<LocalPasteOp> rootOperations) in plannedRoots)
-        {
-            int currentRootStartIndex = rootStartIndex;
-            rootStartIndex += rootOperations.Count;
-
-            try
-            {
-                await Task.Run(() =>
-                {
-                    for (int localIndex = 0; localIndex < rootOperations.Count; localIndex++)
-                    {
-                        int operationIndex = currentRootStartIndex + localIndex;
-                        LocalPasteOp operation = rootOperations[localIndex];
-                        FileConflictResolvedItem resolved = resolvedOperations[operationIndex];
-                        if (resolved.Action == FileConflictEffectiveAction.Skip)
-                        {
-                            continue;
-                        }
-
-                        switch (operation.Kind)
-                        {
-                            case LocalPasteOpKind.CreateDirectory:
-                                Directory.CreateDirectory(resolved.EffectiveTargetPath);
-                                break;
-                            case LocalPasteOpKind.CopyFile:
-                                bool overwrite = ShouldOverwriteOnCopy(
-                                    analysis[operationIndex],
-                                    resolved.Action);
-                                File.Copy(
-                                    operation.SourcePath,
-                                    resolved.EffectiveTargetPath,
-                                    overwrite);
-                                break;
-                            default:
-                                throw new ArgumentOutOfRangeException(
-                                    nameof(rootOperations),
-                                    operation.Kind,
-                                    "Unknown paste operation.");
-                        }
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                string errorMessage = string.Format(
-                    L10n("FileBrowserPasteError"),
-                    Path.GetFileName(sourcePath),
-                    ex.Message);
-                dialogService.ShowError(title, errorMessage);
-            }
-        }
-
-        await Refresh();
-    }
 
     /// <summary>
     /// Plans every root of a paste. Pure apart from the file system it is handed, so the walk can
@@ -687,10 +817,15 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         ArgumentException.ThrowIfNullOrWhiteSpace(targetDirectory);
         ArgumentNullException.ThrowIfNull(getAttributes);
 
+        // The leaf names this paste already writes, so a folder duplicated beside itself takes none.
+        HashSet<string> takenNames = new(
+            sourcePaths.Select(path => Path.GetFileName(path) ?? string.Empty),
+            StringComparer.OrdinalIgnoreCase);
         List<(string SourcePath, IReadOnlyList<LocalPasteOp> Operations)> roots = [];
         List<string> refusedSelfTargets = [];
         List<string> refusedLinks = [];
         List<(string SourceName, string Message)> errors = [];
+        List<string> skippedLinks = [];
 
         foreach (string sourcePath in sourcePaths)
         {
@@ -728,11 +863,19 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                     continue;
                 }
 
+                string name = Path.GetFileName(sourcePath);
+                if (isDirectory && IsDirectChild(sourcePath, targetDirectory))
+                {
+                    name = FreeFolderCopyName(name, targetDirectory, takenNames);
+                    takenNames.Add(name);
+                }
+
                 LocalPasteEntry root = new(
                     sourcePath,
-                    Path.GetFileName(sourcePath),
+                    name,
                     isDirectory,
                     IsReparsePoint: false);
+                List<string> rootSkippedLinks = [];
                 IReadOnlyList<LocalPasteOp> rootOperations = LocalPasteTreePlanner.Plan(
                     [root],
                     targetDirectory,
@@ -747,8 +890,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                                 (childAttributes & FileAttributes.Directory) != 0,
                                 (childAttributes & FileAttributes.ReparsePoint) != 0);
                         })
-                        .ToList());
+                        .ToList(),
+                    rootSkippedLinks);
                 roots.Add((sourcePath, rootOperations));
+                skippedLinks.AddRange(rootSkippedLinks);
             }
             catch (Exception ex)
             {
@@ -756,7 +901,32 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
         }
 
-        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors);
+        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors, skippedLinks);
+    }
+
+    private static bool IsDirectChild(string sourcePath, string targetDirectory) =>
+        string.Equals(
+            Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourcePath))),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDirectory)),
+            StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The first "name (copy)" that nothing holds. The suffix goes at the very end: a dot in a folder
+    /// name does not start an extension.
+    /// </summary>
+    private static string FreeFolderCopyName(string name, string targetDirectory, HashSet<string> takenNames)
+    {
+        string candidate = $"{name} (copy)";
+        for (int counter = 2; ; counter++)
+        {
+            string path = Path.Combine(targetDirectory, candidate);
+            if (!takenNames.Contains(candidate) && !File.Exists(path) && !Directory.Exists(path))
+            {
+                return candidate;
+            }
+
+            candidate = $"{name} (copy {counter})";
+        }
     }
 
     /// <summary>
@@ -838,6 +1008,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             if (generation == _loadGeneration)
             {
                 StatusText = L10n("FileBrowserLoadError");
+                IsErrorStatus = true;
+
+                // The path bar still holds what was typed; this puts the shown folder back.
+                OnPropertyChanged(nameof(CurrentPath));
             }
         }
         finally

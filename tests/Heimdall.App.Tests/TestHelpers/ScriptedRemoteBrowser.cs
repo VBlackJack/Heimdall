@@ -69,6 +69,9 @@ internal sealed class ScriptedRemoteBrowser : IRemoteBrowser
     /// <summary>Hook run when an upload starts.</summary>
     public Func<string, string, CancellationToken, Task>? UploadHandler { get; set; }
 
+    /// <summary>Hook run when a folder creation starts.</summary>
+    public Func<string, CancellationToken, Task>? MkdirHandler { get; set; }
+
     /// <summary>Hook run when a delete starts.</summary>
     public Func<string, CancellationToken, Task>? DeleteHandler { get; set; }
 
@@ -177,7 +180,7 @@ internal sealed class ScriptedRemoteBrowser : IRemoteBrowser
             CreatedDirectories.Add(path);
         }
 
-        return Task.CompletedTask;
+        return MkdirHandler?.Invoke(path, ct) ?? Task.CompletedTask;
     }
 
     public async Task DeleteAsync(string path, CancellationToken ct = default)

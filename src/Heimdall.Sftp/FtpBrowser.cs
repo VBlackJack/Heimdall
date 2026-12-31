@@ -1415,7 +1415,8 @@ public sealed class FtpBrowser
                 policyErrors,
                 validationErrors,
                 fingerprint,
-                sessionEntry.Source);
+                sessionEntry.Source,
+                isSessionPin: true);
             return true;
         }
 
@@ -1427,7 +1428,10 @@ public sealed class FtpBrowser
                 fingerprint,
                 sessionEntry.Fingerprint,
                 FtpsCertificateRejectionReason.Mismatch,
-                "FTPS certificate fingerprint mismatch.");
+                "FTPS certificate fingerprint mismatch.")
+            {
+                IsSessionPin = true,
+            };
         }
 
         var storedEntry = _certificateStore.GetEntry(host, port);
@@ -1452,7 +1456,8 @@ public sealed class FtpBrowser
                 policyErrors,
                 validationErrors,
                 fingerprint,
-                storedEntry.Source);
+                storedEntry.Source,
+                isSessionPin: false);
             _certificateStore.RefreshLastSeen(host, port);
             return true;
         }
@@ -1514,7 +1519,8 @@ public sealed class FtpBrowser
         SslPolicyErrors policyErrors,
         string validationErrors,
         string fingerprint,
-        FtpsCertificateSource source)
+        FtpsCertificateSource source,
+        bool isSessionPin)
     {
         if (policyErrors == SslPolicyErrors.None)
         {
@@ -1539,7 +1545,10 @@ public sealed class FtpBrowser
             fingerprint,
             fingerprint,
             FtpsCertificateRejectionReason.PinnedCertificateInvalid,
-            $"FTPS pinned certificate failed non-overridable validity checks: {validationErrors}");
+            $"FTPS pinned certificate failed non-overridable validity checks: {validationErrors}")
+        {
+            IsSessionPin = isSessionPin,
+        };
     }
 
     /// <summary>

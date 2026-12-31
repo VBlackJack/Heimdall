@@ -1134,6 +1134,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     private string _credentialProviderUnlockSecret = "";
 
     private string? _unlockSecretCiphertext;
+
+    // True while the stored secret cannot be read (locked vault, unavailable key, foreign blob):
+    // a save then leaves the stored value alone, until the user types a new value.
     private bool _unlockSecretWithheld;
 
     partial void OnCredentialProviderUnlockSecretChanged(string value)
@@ -1516,7 +1519,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SessionHealthMonitorSwitch))]
-    private bool _sessionHealthMonitorEnabled = true;
+    private bool _sessionHealthProbesEnabled;
 
     [ObservableProperty]
     [NotifyDataErrorInfo]
@@ -1659,7 +1662,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         RecipeSettingsViewModel? recipes = null,
         IRecipeFileDialogs? recipeFileDialogs = null,
         IUiDispatcher? uiDispatcher = null,
-        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null)
+        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null,
+        TrustedFtpsCertificatesSettingsViewModel? trustedFtpsCertificates = null)
     {
         _toolPackUiDispatcher = uiDispatcher;
         _sftpSudoFallbackPolicy = sftpSudoFallbackPolicy ?? new SftpSudoFallbackPolicy();
@@ -1684,6 +1688,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         TrustedHostKeys = trustedHostKeys;
         TrustedRdpCertificates = trustedRdpCertificates;
         TrustedWebCertificates = trustedWebCertificates;
+        TrustedFtpsCertificates = trustedFtpsCertificates;
         AttachRecipes(recipes, recipeFileDialogs);
 
         // The banner and the tab badges are derived from the error set, so they have to follow it
@@ -1898,6 +1903,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
     /// <summary>The web console certificates panel; null where no trust store was supplied (tests).</summary>
     public TrustedWebCertificatesSettingsViewModel? TrustedWebCertificates { get; }
+
+    /// <summary>The pinned FTPS certificates; null where the panel was not composed.</summary>
+    public TrustedFtpsCertificatesSettingsViewModel? TrustedFtpsCertificates { get; }
 
     internal Func<string?>? ImportFilePathProvider { get; set; }
 
@@ -2150,7 +2158,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             CmdLibGitSyncAutoPush = settings.CmdLibGitSyncAutoPush;
 
             // Session Health Monitor
-            SessionHealthMonitorEnabled = settings.SessionHealthMonitorEnabled;
+            SessionHealthProbesEnabled = settings.SessionHealthProbesEnabled;
             SessionHealthCheckIntervalSeconds = settings.SessionHealthCheckIntervalSeconds;
             SessionHealthProbeTimeoutMs = settings.SessionHealthProbeTimeoutMs;
             SessionHealthMaxConcurrent = settings.SessionHealthMaxConcurrent;
@@ -2198,11 +2206,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             {
                 try
                 {
-                    CredentialProviderUnlockSecret =
-                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
-                    _unlockSecretWithheld = false;
+                    string? unlockSecret = CredentialProtector.Unprotect(_unlockSecretCiphertext);
+                    CredentialProviderUnlockSecret = unlockSecret ?? "";
+                    _unlockSecretWithheld = unlockSecret is null;
                 }
-                catch (VaultLockedException)
+                catch (Exception ex) when (ex is VaultLockedException
+                    or System.Security.Cryptography.CryptographicException)
                 {
                     CredentialProviderUnlockSecret = "";
                     _unlockSecretWithheld = true;
@@ -2283,6 +2292,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             // command owns the failure, and the panel is not on screen when settings load.
             TrustedRdpCertificates.RefreshCommand.Execute(null);
             TrustedWebCertificates?.RefreshCommand.Execute(null);
+            TrustedFtpsCertificates?.RefreshCommand.Execute(null);
         }
         finally
         {
@@ -2688,7 +2698,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         settings.CmdLibGitSyncAutoPush = CmdLibGitSyncAutoPush;
 
         // Session Health Monitor
-        settings.SessionHealthMonitorEnabled = SessionHealthMonitorEnabled;
+        settings.SessionHealthProbesEnabled = SessionHealthProbesEnabled;
         settings.SessionHealthCheckIntervalSeconds = SessionHealthCheckIntervalSeconds;
         settings.SessionHealthProbeTimeoutMs = SessionHealthProbeTimeoutMs;
         settings.SessionHealthMaxConcurrent = SessionHealthMaxConcurrent;
@@ -2729,11 +2739,16 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 : CredentialProviderKeyFile.Trim();
         settings.CredentialProviderUsernameCommand = CredentialProviderUsernameCommand;
         settings.CredentialProviderFirstLineOnly = CredentialProviderFirstLineOnly;
-        settings.CredentialProviderUnlockSecretEncrypted = _unlockSecretWithheld
-            ? _unlockSecretCiphertext
-            : string.IsNullOrEmpty(CredentialProviderUnlockSecret)
-                ? null
-                : CredentialProtector.Protect(CredentialProviderUnlockSecret);
+        // A withheld secret is not the panel's to write. The copy it loaded can be out of date:
+        // turning the vault off removes an unreadable entry, and writing it back would leave a
+        // secret nothing can open.
+        if (!_unlockSecretWithheld)
+        {
+            settings.CredentialProviderUnlockSecretEncrypted =
+                string.IsNullOrEmpty(CredentialProviderUnlockSecret)
+                    ? null
+                    : CredentialProtector.Protect(CredentialProviderUnlockSecret);
+        }
         settings.CredentialProviderTimeoutMs = CredentialProviderTimeoutMs;
         settings.VaultHelloMaxDaysBeforeMasterPassword = VaultHelloMaxDaysBeforeMasterPassword;
         settings.RequireCredentialGuard = RequireCredentialGuard;
@@ -2956,7 +2971,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         // A pack the organization policy forbids is not the user's to change, so the reset leaves its
         // entry as it stands and lifting the policy gives the user's own choice back.
         defaults.DisabledToolPacks = [.. WithPolicyPacksKept(defaults.DisabledToolPacks)];
-        defaults.SessionHealthMonitorEnabled = ProbeChoiceKept(defaults.SessionHealthMonitorEnabled);
+        defaults.SessionHealthProbesEnabled = ProbeChoiceKept(defaults.SessionHealthProbesEnabled);
 
         // The language and the theme are kept. A reset that switches the interface into English
         // under a user who reads French leaves them in front of a panel they cannot read, the one
@@ -3186,7 +3201,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         // A pack the organisation policy forbids is not the user's to change, so the file leaves
         // the user's own choice for it alone, the way the resets do.
         merged.DisabledToolPacks = [.. WithPolicyPacksKept(merged.DisabledToolPacks)];
-        merged.SessionHealthMonitorEnabled = ProbeChoiceKept(merged.SessionHealthMonitorEnabled);
+        merged.SessionHealthProbesEnabled = ProbeChoiceKept(merged.SessionHealthProbesEnabled);
 
         LoadFromSettings(merged);
         _originalLocale = localeToReturnTo;
@@ -5030,9 +5045,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             {
                 try
                 {
-                    CredentialProviderUnlockSecret =
-                        CredentialProtector.Unprotect(_unlockSecretCiphertext) ?? "";
-                    _unlockSecretWithheld = false;
+                    string? unlockSecret = CredentialProtector.Unprotect(_unlockSecretCiphertext);
+                    CredentialProviderUnlockSecret = unlockSecret ?? "";
+                    _unlockSecretWithheld = unlockSecret is null;
                 }
                 catch (VaultLockedException)
                 {
@@ -5041,8 +5056,8 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 }
                 catch (System.Security.Cryptography.CryptographicException ex)
                 {
-                    // A tampered or foreign blob must not abort the unlock: keep the ciphertext
-                    // withheld so a save writes it back unchanged.
+                    // A tampered or foreign blob must not abort the unlock: keep it withheld, so
+                    // a save leaves the stored value alone.
                     CredentialProviderUnlockSecret = "";
                     _unlockSecretWithheld = true;
                     FileLogger.Warn("[Settings] Stored unlock secret could not be decrypted; keeping it withheld", ex);
@@ -5119,6 +5134,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         TrustedHostKeys.Dispose();
         TrustedRdpCertificates.Dispose();
         TrustedWebCertificates?.Dispose();
+        TrustedFtpsCertificates?.Dispose();
         Recipes?.Dispose();
         GC.SuppressFinalize(this);
     }

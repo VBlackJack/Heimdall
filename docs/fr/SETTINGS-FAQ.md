@@ -45,9 +45,10 @@ la liste des sections la reprend :
   garde sa police, ses couleurs et sa façon de copier le texte.
 - **S'applique aux connexions ouvertes après l'enregistrement** (les valeurs par défaut SSH et RDP,
   et Sécurité de la connexion) : une connexion déjà ouverte garde ce avec quoi elle a été ouverte.
-- **Enregistré aussitôt, sans passer par Enregistrer** (PIN d'application, Mot de passe maître,
-  clés d'hôtes de confiance, certificats RDP de confiance) : ils s'écrivent sur-le-champ, et
-  Annuler les modifications ne peut pas les reprendre.
+- **Enregistré aussitôt, sans passer par Enregistrer** (Arborescence des sessions, PIN d'application,
+  Mot de passe maître, clés d'hôtes de confiance, certificats RDP de confiance, certificats web et
+  FTPS de confiance) : ils s'écrivent sur-le-champ, et Annuler les modifications ne peut pas les
+  reprendre.
 
 Le jeton d'accès de la synchronisation Git est écrit quand vous quittez son champ : cliquer
 ailleurs, appuyer sur Ctrl+S, passer à un autre onglet ou fermer Heimdall l'écrivent. Il n'est pas
@@ -99,7 +100,7 @@ défaut, puisque Valeurs par défaut les garde. Les résolutions prédéfinies s
 liste entière. Trois choses n'ont pas de marque : le secret de déverrouillage du fournisseur
 d'identifiants (un secret), la liste des outils externes (vos propres entrées, qu'une
 réinitialisation supprimerait) et tout ce qui est enregistré aussitôt (PIN, mot de passe maître,
-Windows Hello, listes d'approbation).
+Windows Hello, Arborescence des sessions, listes d'approbation).
 
 **Trouver les paramètres modifiés**, à côté du champ de recherche, recherche ce badge : le compte
 est le nombre de réglages que vous avez changés par rapport à leur valeur par défaut, et Entrée
@@ -140,8 +141,12 @@ politique cryptographique SSH, l'agent SSH, la vérification SSHFP et l'import d
 `known_hosts` ; les opérations SFTP réessayées en root ; l'écriture du presse-papiers par le terminal ; la
 transcription des sessions ; le partage TFTP ; et la recherche de mises à jour. Lisez-les avant
 d'accepter un fichier que quelqu'un d'autre vous a donné. Les autres changements suivent, et
-"et N autres" ne compte qu'eux. Un export retire de l'adresse de synchronisation Git tout nom
-d'utilisateur et jeton écrits dedans.
+"et N autres" ne compte qu'eux. Un export retire le nom d'utilisateur
+et le jeton d'une adresse de synchronisation Git en `://`, sauf qu'une adresse `ssh://` garde
+son nom d'utilisateur et ne perd que son mot de passe. Une adresse de la forme
+`utilisateur@hôte:chemin`, ou sans `@`, voyage telle que saisie. Une adresse qui porte plus
+d'un `@`, ou qui ne peut pas être lue avec certitude, est laissée hors du fichier :
+l'ordinateur qui l'importe garde la sienne.
 
 ## Verrouiller Heimdall lui-même
 
@@ -365,7 +370,15 @@ coupe pas une connexion inactive.
 
 ## Sondes en arrière-plan
 
-**Activer les sondes de joignabilité en arrière-plan** - Heimdall ouvre périodiquement une
+**Activer les sondes de joignabilité en arrière-plan** - désactivé par défaut. Pour l'activer,
+cochez la case dans `Paramètres > Avancé > Diagnostics` et enregistrez ; elle reste ensuite cochée.
+Les installations où les sondes étaient actives avant ce changement de valeur par défaut les voient
+coupées une fois, et recocher la case les conserve. Tant qu'elles sont coupées, l'anneau d'une
+session non connectée reste gris et son infobulle donne l'état de la session ; **Tester
+l'accessibilité**, dans le menu du clic droit de la session, contrôle une session à la demande et
+affiche le résultat dans la barre d'état.
+
+Quand les sondes sont actives, Heimdall ouvre périodiquement une
 connexion TCP vers chaque serveur configuré pour colorer la pastille dans l'arbre des sessions.
 Les serveurs atteints par une passerelle SSH (définie sur la session ou héritée des réglages par
 défaut de son dossier) ou par une passerelle RD ne sont pas sondés, puisque depuis votre poste ils
@@ -376,8 +389,13 @@ votre poste, même sans session ouverte. Ce n'est pas une tentative de connexion
 s'authentifie pas.
 
 **Intervalle de vérification**, **Délai d'expiration des sondes** et **Sondes simultanées max** règlent la
-fréquence, la patience et le parallélisme. Désactivez l'ensemble si vous gérez beaucoup de
+fréquence, la patience et le parallélisme. Laissez l'ensemble désactivé si vous gérez beaucoup de
 serveurs et que le bruit dans leurs journaux compte plus que les pastilles d'état.
+
+Un administrateur qui veut les sondes actives pour les nouveaux utilisateurs écrit
+`"sessionHealthProbesEnabled": true` dans `config/settings.default.json`, lu au premier démarrage
+et par un retour aux valeurs par défaut. L'ancienne clé, `sessionHealthMonitorEnabled`, n'a aucun
+effet.
 
 Un administrateur peut interdire les sondes à tous les utilisateurs d'une machine, une machine de
 rebond partagée par exemple. La case est alors décochée et grisée, avec une ligne qui dit que votre
@@ -559,8 +577,8 @@ saisi là où il n'y en a pas affiche "Aucun dossier à cet emplacement." sous l
 
 ## Éditeur externe
 
-L'éditeur ouvert quand vous modifiez un fichier distant en SFTP. Laissé vide, Windows ouvre le
-fichier avec ce qu'il associe à cette extension.
+L'éditeur ouvert quand vous modifiez un fichier distant en SFTP. Laissé vide, Heimdall ouvre le
+fichier dans le Bloc-notes.
 
 ## Où vit la plage d'un réglage, et ce qui se passe en dehors
 

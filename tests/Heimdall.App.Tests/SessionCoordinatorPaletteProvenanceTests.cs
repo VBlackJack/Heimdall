@@ -180,6 +180,22 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Empty(palette.Results);
     }
 
+    // Quick Connect takes no password: the part before '@' is sent to the server as the login
+    // name and shown in the row, so a user part holding ':' is refused.
+    [Theory]
+    [InlineData("root:secret@10.0.0.9")]
+    [InlineData("ssh root:secret@10.0.0.9:2222")]
+    [InlineData("root:p@ss@10.0.0.9")]
+    public void Palette_UserPartHoldingAColon_ReturnsNoAdHocItem(string query)
+    {
+        using TestHarness harness = TestHarness.Create();
+        CommandPaletteViewModel palette = harness.Main.CommandPalette;
+
+        palette.SearchText = query;
+
+        Assert.Empty(palette.Results);
+    }
+
     // The control that keeps the two assertions above meaningful: a row built from the
     // inventory is not marked, so the mark measures the mint sites and not a default.
     [Fact]

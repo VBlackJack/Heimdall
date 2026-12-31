@@ -266,14 +266,40 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         ApplyFileAcl(_serversPath);
     }
 
+    // Copies the data of the old layout (beside the program) once. The sources are never removed,
+    // so without the marker every file deleted since came back at the next start.
     private void MigrateLegacyData()
+    {
+        string markerPath = Path.Combine(_dataPath, AppConstants.LegacyDataMigratedMarkerFileName);
+        if (File.Exists(markerPath))
+        {
+            return;
+        }
+
+        // A data root that already has its settings, or their backup, is in use.
+        if (!File.Exists(_settingsPath) && !File.Exists(BackupPathFor(_settingsPath)))
+        {
+            CopyLegacyData();
+        }
+
+        try
+        {
+            File.WriteAllBytes(markerPath, []);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing is lost: the settings now present keep the next start from copying again.
+            Logging.FileLogger.Warn("Failed to record the copy of the old data layout", ex);
+        }
+    }
+
+    private void CopyLegacyData()
     {
         string legacyConfigPath =
             Path.Combine(_installPath, AppConstants.BundledConfigDirectoryName);
 
         string[] legacyRuntimeFiles =
         [
-            "settings.json",
             "servers.json",
             "password-presets.json",
             AppConstants.NetworkKnowledgeBaseFileName,
@@ -306,6 +332,10 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
         CopyDirectoryContentsWithoutOverwrite(
             Path.Combine(_installPath, AppConstants.LogsDirectoryName),
             _logsPath);
+
+        // Last: its presence is what marks a data root as in use, so a copy that stopped part way
+        // is completed at the next start.
+        CopyFileIfMissing(Path.Combine(legacyConfigPath, SettingsFileName), _settingsPath);
     }
 
     private static void CopyFileIfMissing(string sourcePath, string destinationPath)
@@ -1332,20 +1362,43 @@ public sealed class ConfigManager : IConfigManager, IConfigTransactionalWriter
     /// </summary>
     internal const int MaxQuotedValidationDiagnostics = 5;
 
-    private static void LogValidationDiagnostics(
+    /// <summary>The diagnostics last written to the log, by document name.</summary>
+    private readonly Dictionary<string, string> _lastLoggedDiagnostics = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Writes the diagnostics of a loaded document, once, then again only when they change.
+    /// </summary>
+    /// <remarks>
+    /// The reachability monitor loads the inventory at every cycle, so writing them at each load
+    /// repeated the same lines for as long as the application ran. What is met while logging is
+    /// off is not remembered: it was not written.
+    /// </remarks>
+    private void LogValidationDiagnostics(
         string documentName,
         IReadOnlyCollection<ValidationDiagnostic> diagnostics)
     {
-        if (diagnostics.Count == 0)
+        lock (_lastLoggedDiagnostics)
         {
-            return;
-        }
+            if (diagnostics.Count == 0 || !Logging.FileLogger.IsEnabled)
+            {
+                _lastLoggedDiagnostics.Remove(documentName);
+                return;
+            }
 
-        Logging.FileLogger.Warn(BuildValidationDiagnosticsSummary(documentName, diagnostics));
+            string detail = BuildValidationDiagnosticsDetail(documentName, diagnostics);
+            if (_lastLoggedDiagnostics.TryGetValue(documentName, out string? lastDetail)
+                && string.Equals(detail, lastDetail, StringComparison.Ordinal))
+            {
+                return;
+            }
 
-        if (diagnostics.Count > MaxQuotedValidationDiagnostics)
-        {
-            Logging.FileLogger.Debug(BuildValidationDiagnosticsDetail(documentName, diagnostics));
+            _lastLoggedDiagnostics[documentName] = detail;
+            Logging.FileLogger.Warn(BuildValidationDiagnosticsSummary(documentName, diagnostics));
+
+            if (diagnostics.Count > MaxQuotedValidationDiagnostics)
+            {
+                Logging.FileLogger.Debug(detail);
+            }
         }
     }
 

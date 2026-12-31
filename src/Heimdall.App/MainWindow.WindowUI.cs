@@ -208,6 +208,13 @@ public partial class MainWindow
             return;
         }
 
+        // The palette is a popup whose keys tunnel through this window, its logical parent:
+        // they are the palette's, Escape above all.
+        if (IsCommandPaletteOpen())
+        {
+            return;
+        }
+
         var action = ResolveWindowFullscreenShortcut(e.Key, modifiers, _uiState.IsFullscreen, locked);
         if (action == FullscreenShortcutAction.None)
         {
@@ -291,7 +298,7 @@ public partial class MainWindow
         var key = KeyInterop.KeyFromVirtualKey((int)msg.wParam);
         var modifiers = Keyboard.Modifiers;
         var action = FullscreenShortcutRouter.Resolve(key, modifiers, _uiState.IsFullscreen);
-        if (action == FullscreenShortcutAction.None)
+        if (action == FullscreenShortcutAction.None || !MainWindowOwnsFullscreenKeys())
         {
             return;
         }
@@ -304,6 +311,13 @@ public partial class MainWindow
             DispatcherPriority.Input,
             new Action(() => ApplyFullscreenShortcutAction(action)));
     }
+
+    // The hooks see the keys of every window of the process; only the main window goes full
+    // screen. The palette popup leaves the main window active under it on some paths, so it is
+    // tested on its own.
+    private bool MainWindowOwnsFullscreenKeys() => IsActive && !IsCommandPaletteOpen();
+
+    private bool IsCommandPaletteOpen() => GetMainVm()?.CommandPalette.IsOpen == true;
 
     private void ApplyFullscreenShortcutAction(FullscreenShortcutAction action)
     {
@@ -489,6 +503,12 @@ public partial class MainWindow
                 return true;
             }
 
+            return false;
+        }
+
+        // A dialog, a detached session or the palette keeps its Escape and F11.
+        if (!MainWindowOwnsFullscreenKeys())
+        {
             return false;
         }
 

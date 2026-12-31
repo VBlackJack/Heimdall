@@ -40,12 +40,27 @@ public interface IHttpHeaderService
     Task<HttpResponseInfo> FetchAsync(Uri uri, CancellationToken ct);
 }
 
+/// <summary>A fetch that read no HTTP response, with the locale key that words the failure.</summary>
+public sealed class HttpHeaderFetchException(string messageKey, params object[] messageArgs) : Exception(messageKey)
+{
+    /// <summary>Locale key of the failure text.</summary>
+    public string MessageKey { get; } = messageKey;
+
+    /// <summary>Values of the placeholders of that text.</summary>
+    public object[] MessageArgs { get; } = messageArgs;
+}
+
 /// <summary>
 /// Stateless HTTP header fetch service using direct TCP or SSH tunnel.
 /// </summary>
 public sealed class HttpHeaderService : IHttpHeaderService
 {
     private static readonly TimeSpan ConnectionTimeout = TimeSpan.FromSeconds(15);
+
+    private const int CurlMaxTimeSeconds = 10;
+    private const int CurlTimeoutExitStatus = 28;
+    private const int CommandNotFoundExitStatus = 127;
+    private const string HttpStatusLinePrefix = "HTTP/";
     private SshGatewayDto? _gateway;
 
     public void SetGateway(SshGatewayDto? gateway)
@@ -68,6 +83,25 @@ public sealed class HttpHeaderService : IHttpHeaderService
 
         return await FetchDirectAsync(uri, token).ConfigureAwait(false);
     }
+
+    // -k: the direct route accepts any certificate, so the gateway route reads the same sites.
+    internal static string BuildCurlCommand(Uri uri)
+        => $"curl -skI --max-time {CurlMaxTimeSeconds} {InputValidator.EscapeShellArg(uri.ToString())} 2>/dev/null";
+
+    internal static HttpResponseInfo ReadCurlResponse(int? exitStatus, string output)
+        => exitStatus switch
+        {
+            0 or null => ParseReply(output + "\r\n\r\n"),
+            CurlTimeoutExitStatus => throw new HttpHeaderFetchException("ToolHttpHeadersErrorTimeout"),
+            CommandNotFoundExitStatus => throw new HttpHeaderFetchException("ToolHttpHeadersErrorCurlMissing"),
+            _ => throw new HttpHeaderFetchException("ToolHttpHeadersErrorCurlFailed", exitStatus.Value),
+        };
+
+    // A reply with no status line is not an HTTP answer: it must not read as "every header missing".
+    private static HttpResponseInfo ParseReply(string rawResponse)
+        => rawResponse.StartsWith(HttpStatusLinePrefix, StringComparison.Ordinal)
+            ? HttpHeaderEvaluationEngine.ParseHttpResponse(rawResponse)
+            : throw new HttpHeaderFetchException("ToolHttpHeadersErrorNoResponse");
 
     private static async Task<HttpResponseInfo> FetchDirectAsync(Uri uri, CancellationToken ct)
     {
@@ -145,7 +179,7 @@ public sealed class HttpHeaderService : IHttpHeaderService
             }
 
             var rawResponse = Encoding.ASCII.GetString(buffer, 0, totalRead);
-            return HttpHeaderEvaluationEngine.ParseHttpResponse(rawResponse);
+            return ParseReply(rawResponse);
         }
         finally
         {
@@ -164,12 +198,11 @@ public sealed class HttpHeaderService : IHttpHeaderService
         return await Task.Run(async () =>
         {
             using var client = await ToolGatewayConnector.ConnectAsync(gateway, ct).ConfigureAwait(false);
-            var curlCommand = $"curl -sI --max-time 10 {InputValidator.EscapeShellArg(uri.ToString())} 2>/dev/null";
-            using var cmd = client.CreateCommand(curlCommand);
+            using var cmd = client.CreateCommand(BuildCurlCommand(uri));
             cmd.CommandTimeout = ConnectionTimeout;
 
             var result = cmd.Execute()?.Trim() ?? string.Empty;
-            return HttpHeaderEvaluationEngine.ParseHttpResponse(result + "\r\n\r\n");
+            return ReadCurlResponse(cmd.ExitStatus, result);
         }, ct).ConfigureAwait(false);
     }
 }

@@ -44,6 +44,8 @@ internal sealed class FakeNotesStorage : INotesStorageService
 
     public string NotesRootPath { get; }
 
+    public event EventHandler<string>? NoteSaved;
+
     public Exception? SaveFailure { get; set; }
 
     /// <summary>The synchronous save reports a write lock it could not take.</summary>
@@ -217,7 +219,11 @@ internal sealed class FakeNotesStorage : INotesStorageService
         return Task.FromResult(_notes.TryGetValue(filePath, out var note) ? note.Content : string.Empty);
     }
 
-    public async Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default)
+    public async Task<string> SaveNoteAsync(
+        string filePath,
+        string content,
+        NoteWriteGuard guard,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -233,7 +239,10 @@ internal sealed class FakeNotesStorage : INotesStorageService
                 await gate.Task.ConfigureAwait(false);
             }
 
-            SaveInternal(filePath, captured);
+            string target = ResolveWriteTarget(filePath, captured, guard);
+            SaveInternal(target, captured);
+            NoteSaved?.Invoke(this, target);
+            return target;
         }
         finally
         {
@@ -241,8 +250,9 @@ internal sealed class FakeNotesStorage : INotesStorageService
         }
     }
 
-    public bool SaveNote(string filePath, string content)
+    public bool SaveNote(string filePath, string content, NoteWriteGuard guard, out string writtenPath)
     {
+        writtenPath = filePath;
         if (SyncSaveLockTimesOut)
         {
             return false;
@@ -256,13 +266,31 @@ internal sealed class FakeNotesStorage : INotesStorageService
         try
         {
             OnSaveStarted?.Invoke(content);
-            SaveInternal(filePath, content);
+            writtenPath = ResolveWriteTarget(filePath, content, guard);
+            SaveInternal(writtenPath, content);
+            NoteSaved?.Invoke(this, writtenPath);
             return true;
         }
         finally
         {
             _saveOrder.Release();
         }
+    }
+
+    private string ResolveWriteTarget(string filePath, string content, NoteWriteGuard guard)
+    {
+        if (guard.ExpectedContent is null
+            || (_notes.TryGetValue(filePath, out var note)
+                && (note.Content == guard.ExpectedContent
+                    || note.Content == content
+                    || note.Content == guard.PendingContent)))
+        {
+            return filePath;
+        }
+
+        return GetUniquePath(Path.Combine(
+            Path.GetDirectoryName(filePath) ?? NotesRootPath,
+            $"{Path.GetFileNameWithoutExtension(filePath)}-conflict.md"));
     }
 
     public async Task DeleteNoteAsync(string filePath, CancellationToken cancellationToken = default)

@@ -18,6 +18,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Heimdall.Core.Logging;
 using Renci.SshNet;
+using Renci.SshNet.Common;
 
 namespace Heimdall.Ssh;
 
@@ -165,6 +166,9 @@ public sealed class ServerHealthMonitor : IDisposable
 
     /// <summary>Raised on the thread pool when new health data is available.</summary>
     public event Action<ServerHealthData>? HealthUpdated;
+
+    /// <summary>Raised when a reading timed out; the next one is tried after the interval.</summary>
+    public event Action? ReadingTimedOut;
 
     public ServerHealthMonitor(TimeSpan? pollInterval = null)
         : this(static client => new SshHealthCommandRunner(client), pollInterval)
@@ -326,7 +330,11 @@ public sealed class ServerHealthMonitor : IDisposable
                 }
 
                 var data = await CollectHealthDataCoreAsync(commandRunner, ct).ConfigureAwait(false);
-                if (data is not null)
+                if (data is null)
+                {
+                    ReadingTimedOut?.Invoke();
+                }
+                else
                 {
                     HealthUpdated?.Invoke(data);
                     if (!data.IsSupported)
@@ -399,7 +407,20 @@ public sealed class ServerHealthMonitor : IDisposable
         var diskTask = RunHealthCommandAsync(commandRunner, DiskCommandText, "disk", cancellationToken);
 
         var results = await Task.WhenAll(cpuTask, memoryTask, diskTask).ConfigureAwait(false);
-        return BuildHealthData(results[0], results[1], results[2], uptimeOutput: null, loadOutput: null);
+
+        // A server too slow to answer says nothing about what it supports: try again later.
+        bool timedOut = combined is null || Array.Exists(results, static r => r is null);
+        if (timedOut && Array.TrueForAll(results, static r => string.IsNullOrWhiteSpace(r)))
+        {
+            return null;
+        }
+
+        return BuildHealthData(
+            results[0] ?? string.Empty,
+            results[1] ?? string.Empty,
+            results[2] ?? string.Empty,
+            uptimeOutput: null,
+            loadOutput: null);
     }
 
     internal (long RxBytesPerSec, long TxBytesPerSec)? ComputeNetworkRates(
@@ -608,7 +629,8 @@ public sealed class ServerHealthMonitor : IDisposable
             : content[startIdx..endIdx].Trim();
     }
 
-    private static async Task<string> RunHealthCommandAsync(
+    // Null when the command timed out, empty when it failed for another reason.
+    private static async Task<string?> RunHealthCommandAsync(
         IHealthCommandRunner commandRunner,
         string commandText,
         string metricName,
@@ -621,6 +643,11 @@ public sealed class ServerHealthMonitor : IDisposable
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (SshOperationTimeoutException ex)
+        {
+            FileLogger.Warn($"ServerHealthMonitor {metricName} command timed out ({ex.GetType().Name} HResult=0x{ex.HResult:X8})");
+            return null;
         }
         catch (Exception ex)
         {

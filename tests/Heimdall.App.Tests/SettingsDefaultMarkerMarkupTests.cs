@@ -47,7 +47,7 @@ public sealed class SettingsDefaultMarkerMarkupTests
     private static readonly Dictionary<string, string[]> EditedThrough = new(StringComparer.Ordinal)
     {
         [nameof(SettingsViewModel.DisabledToolPacks)] = [nameof(SettingsViewModel.ToolPackSwitches)],
-        [nameof(SettingsViewModel.SessionHealthMonitorEnabled)] = [nameof(SettingsViewModel.SessionHealthMonitorSwitch)],
+        [nameof(SettingsViewModel.SessionHealthProbesEnabled)] = [nameof(SettingsViewModel.SessionHealthMonitorSwitch)],
         [nameof(SettingsViewModel.CredentialProviderType)] =
         [
             nameof(SettingsViewModel.IsCommandProvider),

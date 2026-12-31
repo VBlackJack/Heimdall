@@ -60,6 +60,9 @@ public partial class NotesToolView : UserControl, IToolView
     private bool _responsiveSidebarHidden;
     private string? _lastDragOverDiagnostic;
     private bool _vmOutputHandlersAttached;
+
+    /// <summary>The note whose text the editor was last given.</summary>
+    private string? _shownNotePath;
     private GridLength _savedSidebarWidth = new(LoadSidebarWidth());
 
     public NotesToolView()
@@ -68,9 +71,11 @@ public partial class NotesToolView : UserControl, IToolView
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         SizeChanged += OnViewSizeChanged;
+        IsVisibleChanged += OnViewIsVisibleChanged;
 
         _vm = ResolveViewModel();
         _vm.PropertyChanged += OnViewModelPropertyChanged;
+        _vm.ConflictCopyAdopted += OnConflictCopyAdopted;
         DataContext = _vm;
 
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(850) };
@@ -121,7 +126,11 @@ public partial class NotesToolView : UserControl, IToolView
         _saveTimer.Stop();
         // CanClose is synchronous like every tool, so no WebView2 flush round trip fits here;
         // up to 400 ms of typing can be lost when the tab is closed right after an edit.
-        bool saved = _vm.TrySaveSynchronously();
+        bool saved = _vm.TrySaveSynchronously(out bool keptAsCopy);
+        if (keptAsCopy)
+        {
+            _vm.WarnAboutConflictCopy();
+        }
 
         // A note that cannot be written must not hold its tab (or the application) open for good:
         // the user may give the edits up, or keep the note.
@@ -148,6 +157,35 @@ public partial class NotesToolView : UserControl, IToolView
     {
         DetachVmOutputHandlers();
     }
+
+    private async void OnViewIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        _vm.IsOnScreen = e.NewValue is true;
+        if (!_initializeStarted || _disposed)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_vm.IsOnScreen)
+            {
+                await _vm.ReloadIfChangedOnDiskAsync().ConfigureAwait(true);
+            }
+            else
+            {
+                // Another tab may hold the same note: it must find these edits on disk now, not
+                // after the debounce and the autosave delay.
+                await FlushPendingChangesAsync().ConfigureAwait(true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _vm.ReportFailure(ex);
+        }
+    }
+
+    private void OnConflictCopyAdopted(object? sender, string copyPath) => _shownNotePath = copyPath;
 
     private async void StartInitializationIfNeeded(bool fromLoadedEvent = false)
     {
@@ -229,6 +267,7 @@ public partial class NotesToolView : UserControl, IToolView
         {
             MilkdownEditor.ContentChanged += OnMilkdownContentChanged;
             MilkdownEditor.LinkClicked += OnMilkdownLinkClicked;
+            MilkdownEditor.ImageRejected += OnMilkdownImageRejected;
             MilkdownEditor.EditorReady += OnMilkdownReady;
 
             // Keep the control in the visual tree during startup without exposing
@@ -245,6 +284,7 @@ public partial class NotesToolView : UserControl, IToolView
             }
 
             _useMilkdown = true;
+            _shownNotePath = null;
             _vm.PendingEditorFlush = FlushMilkdownEditorAsync;
             UpdateSelectionState();
             Core.Logging.FileLogger.Info("Milkdown editor initialized successfully");
@@ -305,6 +345,18 @@ public partial class NotesToolView : UserControl, IToolView
             _saveTimer.Stop();
             _saveTimer.Start();
         }
+    }
+
+    private void OnMilkdownImageRejected(string reason, long limitBytes)
+    {
+        const long BytesPerMegabyte = 1024 * 1024;
+
+        string message = reason == "size"
+            ? string.Format(L("ToolNotesStatusImageTooLarge"), limitBytes / BytesPerMegabyte)
+            : L("ToolNotesStatusImageUnsupported");
+
+        // Not the status line: the autosave of an accepted image would write over it at once.
+        _vm.ImageNotice = message;
     }
 
     private async void OnMilkdownLinkClicked(string noteReference)
@@ -425,7 +477,9 @@ public partial class NotesToolView : UserControl, IToolView
         string markdown = _useMilkdown
             ? await GetMilkdownContentAsync().ConfigureAwait(true)
             : Editor.Text ?? string.Empty;
-        if (!string.Equals(_vm.CurrentNotePath, notePath, StringComparison.Ordinal))
+
+        // The tab may have been closed during the wait: its view model is disposed then.
+        if (_disposed || !string.Equals(_vm.CurrentNotePath, notePath, StringComparison.Ordinal))
         {
             return;
         }
@@ -636,7 +690,10 @@ public partial class NotesToolView : UserControl, IToolView
             var targetFolder = contextNode?.FolderPath
                 ?? (contextNode?.FilePath is not null ? Path.GetDirectoryName(contextNode.FilePath) : null);
 
-            if (!string.IsNullOrWhiteSpace(targetFolder)
+            // The daily note is placed by its date: moving it would let the next request for the
+            // same day create a second one.
+            if (templateKind != NoteTemplateKind.Daily
+                && !string.IsNullOrWhiteSpace(targetFolder)
                 && _vm.CurrentNotePath is not null
                 && !string.Equals(targetFolder, Path.GetDirectoryName(_vm.CurrentNotePath), StringComparison.OrdinalIgnoreCase))
             {
@@ -1258,7 +1315,7 @@ public partial class NotesToolView : UserControl, IToolView
 
         if (imported > 0)
         {
-            await _vm.ReloadAsync().ConfigureAwait(true);
+            await _vm.ReloadAsync(preserveCurrentNoteWhenFilteredOut: true).ConfigureAwait(true);
             _vm.SetStatus(DescribeImported(_localizer, imported));
         }
     }
@@ -1546,7 +1603,18 @@ public partial class NotesToolView : UserControl, IToolView
             SynchronizeTreeSelection();
 
             var content = _vm.CurrentMarkdown ?? string.Empty;
+
+            // Giving the editor the text it already holds for this note would move the caret back
+            // to the start and could drop keystrokes it has not reported yet.
+            var alreadyShown = string.Equals(_shownNotePath, _vm.CurrentNotePath, StringComparison.Ordinal)
+                && string.Equals(GetCurrentEditorContent(), content, StringComparison.Ordinal);
+            _shownNotePath = _vm.CurrentNotePath;
             _lastMilkdownContent = content;
+
+            if (alreadyShown)
+            {
+                return;
+            }
 
             if (_useMilkdown)
             {
@@ -1752,12 +1820,15 @@ public partial class NotesToolView : UserControl, IToolView
         _saveTimer.Tick -= OnSaveTimerTick;
         _saveTimer.Stop();
         DetachVmOutputHandlers();
+        IsVisibleChanged -= OnViewIsVisibleChanged;
         _vm.PropertyChanged -= OnViewModelPropertyChanged;
+        _vm.ConflictCopyAdopted -= OnConflictCopyAdopted;
         Editor.TextChanged -= OnEditorTextChanged;
         Editor.TextArea.TextEntered -= OnTextAreaTextEntered;
         Editor.TextArea.PreviewMouseDown -= OnEditorPreviewMouseDown;
         MilkdownEditor.ContentChanged -= OnMilkdownContentChanged;
         MilkdownEditor.LinkClicked -= OnMilkdownLinkClicked;
+        MilkdownEditor.ImageRejected -= OnMilkdownImageRejected;
         MilkdownEditor.EditorReady -= OnMilkdownReady;
         _vm.PendingEditorFlush = null;
         _vm.TrySaveSynchronously();
