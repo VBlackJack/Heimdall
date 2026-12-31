@@ -15,6 +15,8 @@
  */
 
 using Heimdall.App.ViewModels;
+using Heimdall.Core.Configuration;
+using Heimdall.Core.Models;
 
 namespace Heimdall.App.Tests;
 
@@ -78,4 +80,29 @@ public class ServerListViewModelFormattingTests
         var result = ServerListViewModel.BuildSshCommand(Server("host.example.com", 0, "admin"));
         Assert.Equal("ssh admin@host.example.com", result);
     }
+
+    [Theory]
+    [InlineData(22, "ssh host.example.com")]
+    [InlineData(2222, "ssh host.example.com -p 2222")]
+    public void BuildSshCommand_FromASavedSshProfile_UsesTheSshPort(int sshPort, string expected)
+    {
+        Assert.Equal(expected, ServerListViewModel.BuildSshCommand(FromProfile("SSH", sshPort)));
+    }
+
+    [Fact]
+    public void BuildAddress_FromASavedSshProfile_UsesTheSshPort()
+    {
+        Assert.Equal("host.example.com:2222", ServerListViewModel.BuildAddress(FromProfile("SSH", 2222)));
+    }
+
+    /// <summary>A row as the tree builds it: the generic remote port keeps the RDP default.</summary>
+    private static ServerItemViewModel FromProfile(string connectionType, int sshPort) =>
+        ServerItemViewModel.FromDto(new ServerProfileDto
+        {
+            Id = "profile",
+            ConnectionType = connectionType,
+            RemoteServer = "host.example.com",
+            RemotePort = DefaultPorts.Rdp,
+            SshPort = sshPort,
+        });
 }

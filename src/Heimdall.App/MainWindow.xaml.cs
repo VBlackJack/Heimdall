@@ -4449,7 +4449,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
         var context = new Core.Models.ToolContext(
             TargetHost: server.RemoteServer,
-            TargetPort: server.RemotePort > 0 ? server.RemotePort : null,
+            TargetPort: server.EffectivePort > 0 ? server.EffectivePort : null,
             Argument: $"template:{templateKind.ToString().ToLowerInvariant()}",
             DisplayName: server.DisplayName,
             Username: server.Username,
