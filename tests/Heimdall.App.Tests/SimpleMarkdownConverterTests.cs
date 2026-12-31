@@ -394,4 +394,29 @@ public class SimpleMarkdownConverterTests
 
         Assert.Contains($"<img src=\"{safeUrl}\" alt=\"pic\" />", result, StringComparison.Ordinal);
     }
+
+    // The editor writes the caption of an image block as the title of the Markdown image.
+    [Fact]
+    public void Image_WithCaption_KeepsTheImageAndTheCaption()
+    {
+        var result = SimpleMarkdownConverter
+            .ToHtmlFragment("![1.00](data:image/png;base64,AA== \"my \\\"cap\\\" (1)\")")
+            .Trim();
+
+        Assert.Contains(
+            "<img src=\"data:image/png;base64,AA==\" alt=\"1.00\" title=\"my &quot;cap&quot; (1)\" />",
+            result,
+            StringComparison.Ordinal);
+    }
+
+    // A pasted image is stored inside the note, up to 2 MB: one line of about 2.8 million characters.
+    [Fact]
+    public void Image_AsLargeAsANoteStores_RendersImgTag()
+    {
+        var source = "data:image/png;base64," + new string('A', 2_800_000);
+
+        var result = SimpleMarkdownConverter.ToHtmlFragment($"![1.00]({source})").Trim();
+
+        Assert.Contains($"<img src=\"{source}\" alt=\"1.00\" />", result, StringComparison.Ordinal);
+    }
 }

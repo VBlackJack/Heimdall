@@ -5445,6 +5445,8 @@
   "ToolNotesCount": "{0} notes",
   "ToolNotesCountOne": "{0} note",
   "ToolNotesStatusReady": "Notes pr\u00eates.",
+  "ToolNotesStatusImageTooLarge": "Image non ajout\u00e9e : elle d\u00e9passe {0} Mo.",
+  "ToolNotesStatusImageUnsupported": "Image non ajout\u00e9e : seules les images PNG, JPEG, GIF et WebP peuvent \u00eatre enregistr\u00e9es dans une note.",
   "ToolNotesStatusOpened": "Ouvert : {0}",
   "ToolNotesStatusModified": "Modifications non enregistr\u00e9es...",
   "ToolNotesStatusSaving": "Enregistrement de la note...",
