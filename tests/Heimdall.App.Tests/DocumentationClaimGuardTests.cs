@@ -1,0 +1,45 @@
+/*
+ * Copyright 2026 Julien Bombled
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.IO;
+using System.Text.RegularExpressions;
+using Heimdall.App.Tests.Views.EmbeddedRdp;
+
+namespace Heimdall.App.Tests;
+
+/// <summary>
+/// Statements that the documentation and a few code comments once made and that the code
+/// contradicts. Each row is a sentence fragment that must not come back.
+/// </summary>
+public sealed class DocumentationClaimGuardTests
+{
+    private static readonly Regex LineWrap = new(@"\r?\n[ \t]*(///?[ \t]*)?", RegexOptions.Compiled);
+
+    [Theory]
+    [InlineData("docs/TROUBLESHOOTING.md", "user:password@host")]
+    [InlineData("docs/fr/TROUBLESHOOTING.md", "user:password@host")]
+    [InlineData("docs/TROUBLESHOOTING.md", "QuickConnectOverlay.xaml.cs")]
+    [InlineData("docs/fr/TROUBLESHOOTING.md", "QuickConnectOverlay.xaml.cs")]
+    public void AFalseStatementDoesNotComeBack(string relativePath, string falseClaim)
+    {
+        string path = Path.Combine(ViewSource.RepoRoot(), relativePath);
+
+        // Wrapped lines are joined so that a claim cut by a line break is still found.
+        string text = LineWrap.Replace(File.ReadAllText(path), " ");
+
+        Assert.DoesNotContain(falseClaim, text, StringComparison.Ordinal);
+    }
+}

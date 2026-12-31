@@ -566,15 +566,15 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptom**: Quick Connect (Ctrl+K) opens the overlay and parses the connection string, but the SSH connection fails with authentication errors or "no suitable method found".
 
-**Root Cause**: Ad-hoc connections via Quick Connect create a transient `ServerProfileDto` without saved credentials. If the target server requires key-based authentication and no default key is configured, the connection has no viable auth method.
+**Root Cause**: Ad-hoc connections via Quick Connect create a transient `ServerProfileDto` without saved credentials and without a key file. If the server accepts neither an agent key nor a password typed on request, the connection has no viable auth method.
 
 **Solution**:
-1. Ensure Pageant is running with the appropriate keys loaded (Quick Connect uses Pageant as the default auth method for SSH)
-2. Alternatively, specify credentials in the connection string or configure a default SSH key in Settings > Authentication
-3. For password-based auth, the Quick Connect parser supports `user:password@host` format (credentials are not persisted)
-4. Check that `AuthPreflightChecker` has valid auth sources before the connection attempt
+1. Ensure Pageant or the Windows OpenSSH Agent is running with the appropriate keys loaded
+2. Type the destination as `user@host` or `user@host:port`. Quick Connect takes no password, and a user name that holds `:` is refused
+3. For password-based auth, type the password when Heimdall asks for it: when the server requests it, or on the Plink retry
+4. For a server that needs a specific key file, save a session profile and set the key on it
 
-**Files**: `ConnectionService.Ssh.cs`, `QuickConnectOverlay.xaml.cs`
+**Files**: `Services/Handlers/SshHandler.cs`, `ViewModels/CommandPalette/CommandPaletteViewModel.Search.cs`
 
 ---
 

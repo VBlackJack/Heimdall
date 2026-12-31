@@ -566,15 +566,15 @@ if (sessionTab.ConnectionType == ConnectionType.Sftp)
 
 **Symptôme** : la connexion rapide (Ctrl+K) ouvre la superposition et analyse correctement la chaîne de connexion, mais la connexion SSH échoue avec des erreurs d'authentification ou "no suitable method found".
 
-**Cause racine** : les connexions ad hoc par connexion rapide créent un `ServerProfileDto` transitoire sans identifiants enregistrés. Si le serveur cible exige une authentification par clé et qu'aucune clé par défaut n'est configurée, la connexion n'a aucune méthode d'authentification viable.
+**Cause racine** : les connexions ad hoc par connexion rapide créent un `ServerProfileDto` transitoire sans identifiants enregistrés ni fichier de clé. Si le serveur n'accepte ni une clé d'agent ni un mot de passe saisi à la demande, la connexion n'a aucune méthode d'authentification viable.
 
 **Solution** :
-1. Vérifier que Pageant tourne avec les clés appropriées chargées (la connexion rapide utilise Pageant comme méthode d'authentification SSH par défaut)
-2. Sinon, préciser les identifiants dans la chaîne de connexion ou configurer une clé SSH par défaut dans Settings > Authentication
-3. Pour l'authentification par mot de passe, l'analyseur de la connexion rapide accepte le format `user:password@host` (les identifiants ne sont pas persistés)
-4. Vérifier qu'`AuthPreflightChecker` dispose de sources d'authentification valides avant la tentative de connexion
+1. Vérifier que Pageant ou l'agent OpenSSH de Windows tourne avec les clés appropriées chargées
+2. Saisir la destination sous la forme `user@host` ou `user@host:port`. La connexion rapide ne prend pas de mot de passe, et un nom d'utilisateur contenant `:` est refusé
+3. Pour l'authentification par mot de passe, saisir le mot de passe quand Heimdall le demande : à la requête du serveur, ou lors de la nouvelle tentative via Plink
+4. Pour un serveur qui exige un fichier de clé précis, enregistrer un profil de session et y renseigner la clé
 
-**Fichiers** : `ConnectionService.Ssh.cs`, `QuickConnectOverlay.xaml.cs`
+**Fichiers** : `Services/Handlers/SshHandler.cs`, `ViewModels/CommandPalette/CommandPaletteViewModel.Search.cs`
 
 ---
 
