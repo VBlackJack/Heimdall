@@ -19,6 +19,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Heimdall.App.Services;
 using Heimdall.App.Theming;
 using Heimdall.Core.Discovery;
@@ -709,6 +710,17 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
         // and reporting that as a busy tool told them they were blocked by
         // something a moment after they were the something.
         CloseRefusal = allowed ? ToolCloseRefusal.Busy : ToolCloseRefusal.UserDeclined;
+
+        // Allowed with the document still dirty means the user answered Discard.
+        if (allowed && _document.IsDirty)
+        {
+            _drafts.DiscardWhenClosed(_document.FilePath);
+
+            // The answer holds for this close only. A view moved into a split, or kept because
+            // another pane refused, stays alive and its draft must outlive an exit.
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, _drafts.KeepWhenClosed);
+        }
+
         return allowed;
     }
 

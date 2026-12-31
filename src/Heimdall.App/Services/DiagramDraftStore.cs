@@ -52,6 +52,8 @@ internal sealed class DiagramDraftStore : IDisposable
 
     private readonly string _directory;
     private string? _unsavedPath;
+    private bool _discardOnDispose;
+    private string? _discardOnDisposePath;
 
     /// <summary>Creates a store under the application's own data directory.</summary>
     public DiagramDraftStore()
@@ -80,9 +82,31 @@ internal sealed class DiagramDraftStore : IDisposable
     /// </summary>
     public void ReserveEmptyUnsavedDraft() => ClaimUnsavedDraft(preferExisting: false);
 
-    /// <summary>Releases the unsaved slot; the draft in it, if any, stays on disk.</summary>
+    /// <summary>
+    /// Has <see cref="Dispose"/> remove the draft of <paramref name="documentPath"/>: the user
+    /// chose to discard that work while closing its editor.
+    /// </summary>
+    public void DiscardWhenClosed(string? documentPath)
+    {
+        _discardOnDispose = true;
+        _discardOnDisposePath = documentPath;
+    }
+
+    /// <summary>Withdraws <see cref="DiscardWhenClosed"/>: the editor was not closed after all.</summary>
+    public void KeepWhenClosed() => _discardOnDispose = false;
+
+    /// <summary>
+    /// Releases the unsaved slot; the draft in it, if any, stays on disk unless
+    /// <see cref="DiscardWhenClosed"/> asked for its removal.
+    /// </summary>
     public void Dispose()
     {
+        if (_discardOnDispose)
+        {
+            _discardOnDispose = false;
+            Discard(_discardOnDisposePath);
+        }
+
         lock (ClaimGate)
         {
             if (_unsavedPath is not null)

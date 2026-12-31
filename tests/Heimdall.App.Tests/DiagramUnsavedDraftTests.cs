@@ -113,6 +113,67 @@ public sealed partial class SessionCoordinatorPreMountTests
         }
     }
 
+    [Fact]
+    public void UnsavedDrafts_ADiscardedHandedDiagramLeavesNoFile()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "heimdall-diagram-slots", Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (DiagramDraftStore handed = new(root))
+            {
+                handed.ReserveEmptyUnsavedDraft();
+                handed.TryWrite(null, "scan");
+                handed.DiscardWhenClosed(null);
+            }
+
+            Assert.Empty(Directory.EnumerateFiles(root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UnsavedDrafts_AnEditorKeptAfterADiscardAnswerKeepsItsDraft()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "heimdall-diagram-slots", Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (DiagramDraftStore kept = new(root))
+            {
+                kept.TryWrite(null, "still open");
+                kept.DiscardWhenClosed(null);
+                kept.KeepWhenClosed();
+            }
+
+            using DiagramDraftStore next = new(root);
+            Assert.Equal("still open", next.TryRead(null));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // The answer is given in a modal prompt of the view, so the view's steps are read.
+    [Fact]
+    public void DiagramEditor_ADiscardAnswerRemovesTheDraftForThisCloseOnly()
+    {
+        string source = ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
+            ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "Tools", "DiagramEditorView.xaml.cs")));
+        string canClose = ViewSource.HandlerBody(source, "public bool CanClose()");
+
+        SourceStatements.AssertStatementChain(
+            canClose,
+            "if (allowed && _document.IsDirty)",
+            "_drafts.DiscardWhenClosed(_document.FilePath);");
+        SourceStatements.AssertStatementChain(
+            canClose,
+            "if (allowed && _document.IsDirty)",
+            "_ = Dispatcher.BeginInvoke(DispatcherPriority.Background, _drafts.KeepWhenClosed);");
+    }
+
     // The view needs a live WebView2 host to be driven, so its two calls are read.
     [Fact]
     public void DiagramEditor_ReservesASlotBeforeTheOfferAndReleasesItOnDispose()
