@@ -2861,18 +2861,28 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         SelectSidebarToolAgain(container, item);
     }
 
-    // A click on a leaf that already has the selection or the focus raises no selection change.
+    // A click on a leaf that already has the selection raises no selection change; WPF raises one
+    // for any other leaf, focused or not. A handled press keeps WPF from selecting a leaf again
+    // after its launch dropped the selection, which opened the tool a second time.
     private void OnSidebarToolsLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount > 1)
+        var container = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
+        if (container?.DataContext is not ViewModels.SidebarToolItemViewModel item)
         {
             return;
         }
 
-        var container = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
-        if (container?.DataContext is ViewModels.SidebarToolItemViewModel item
-            && (container.IsSelected || container.IsFocused))
+        // The second press of a double-click: the first one already opened the tool.
+        if (e.ClickCount > 1)
         {
+            e.Handled = true;
+            return;
+        }
+
+        if (container.IsSelected)
+        {
+            container.Focus();
+            e.Handled = true;
             SelectSidebarToolAgain(container, item);
         }
     }
