@@ -6089,6 +6089,7 @@
   "ToolDnsSecCaaPresent": "Certificate issuance restricted to: {0}",
   "ToolDnsSecDnssecPresent": "DNSSEC is enabled",
   "ToolDnsSecDnssecMissing": "DNSSEC is not configured",
+  "ToolDnsSecDnssecNotTested": "DNSSEC was not checked: the DNS tool used cannot query DNSKEY records.",
   "ToolDnsSecMxServers": "Mail handled by: {0}",
   "ToolDnsSecNoMx": "No MX records - domain does not accept email",
   "ToolDnsSecNoRecord": "No record found",

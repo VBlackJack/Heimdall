@@ -6089,6 +6089,7 @@
   "ToolDnsSecCaaPresent": "Emisi\u00f3n de certificados restringida a: {0}",
   "ToolDnsSecDnssecPresent": "DNSSEC est\u00e1 activado",
   "ToolDnsSecDnssecMissing": "DNSSEC no est\u00e1 configurado",
+  "ToolDnsSecDnssecNotTested": "No se comprob\u00f3 DNSSEC: la herramienta DNS utilizada no puede consultar registros DNSKEY.",
   "ToolDnsSecMxServers": "Correo gestionado por: {0}",
   "ToolDnsSecNoMx": "Sin registros MX: el dominio no acepta correo",
   "ToolDnsSecNoRecord": "No se encontr\u00f3 ning\u00fan registro",

@@ -16,6 +16,7 @@
 
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Heimdall.Core.Security;
 
@@ -26,7 +27,7 @@ namespace Heimdall.Core.Security;
 /// <see cref="DnsCheckResult.DetailKey"/>; only <see cref="BuildReport"/> consumes
 /// a <see cref="Func{T, TResult}"/> localizer to emit the clipboard text.
 /// </summary>
-public static class DnsSecurityEvaluationEngine
+public static partial class DnsSecurityEvaluationEngine
 {
     private const string IconPass = "\u2713";
     private const string IconWarn = "\u26A0";
@@ -213,7 +214,7 @@ public static class DnsSecurityEvaluationEngine
                     results.Add(server);
                 }
             }
-            else if (parts.Length == 1 && line.Contains('.') && !line.Contains(' '))
+            else if (mxIdx >= 0 && parts.Length == 1 && line.Contains('.'))
             {
                 var server = parts[0].TrimEnd('.');
                 if (!string.IsNullOrWhiteSpace(server) && !results.Contains(server))
@@ -255,8 +256,7 @@ public static class DnsSecurityEvaluationEngine
                 continue;
             }
 
-            if (line.Contains(recordType, StringComparison.OrdinalIgnoreCase) ||
-                line.Length > 10)
+            if (HoldsRecord(line, recordType))
             {
                 return true;
             }
@@ -264,6 +264,37 @@ public static class DnsSecurityEvaluationEngine
 
         return false;
     }
+
+    // DNSSEC answers are matched by shape, anywhere in the line: any other text a resolver
+    // tool prints (an SOA block, a command not found line) must not read as a record.
+    private static bool HoldsRecord(string line, string recordType)
+    {
+        if (recordType.Equals("DNSKEY", StringComparison.OrdinalIgnoreCase))
+        {
+            return DnskeyRecordShape().IsMatch(line);
+        }
+
+        if (recordType.Equals("RRSIG", StringComparison.OrdinalIgnoreCase))
+        {
+            return RrsigRecordShape().IsMatch(line);
+        }
+
+        return line.Contains(recordType, StringComparison.OrdinalIgnoreCase) || line.Length > 10;
+    }
+
+    // Flags, protocol 3, algorithm, base64 key.
+    [GeneratedRegex(@"(?<![\w.])\d{1,5}\s+3\s+\d{1,3}\s+[A-Za-z0-9+/]{4,}")]
+    private static partial Regex DnskeyRecordShape();
+
+    // Type covered, algorithm, labels, original TTL, expiration.
+    [GeneratedRegex(@"\b[A-Z][A-Z0-9]*\s+\d{1,3}\s+\d{1,3}\s+\d+\s+\d{8,14}\b")]
+    private static partial Regex RrsigRecordShape();
+
+    private static bool CouldNotAsk(string? raw) =>
+        raw is not null &&
+        (raw.Contains("unknown query type", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("command not found", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("nslookup: not found", StringComparison.OrdinalIgnoreCase));
 
     // ── Evaluators ───────────────────────────────────────────────────
 
@@ -568,6 +599,16 @@ public static class DnsSecurityEvaluationEngine
                 DnsCheckStatus.Pass,
                 (rrsigRaw ?? string.Empty).Trim(),
                 "ToolDnsSecDnssecPresent",
+                Array.Empty<string>());
+        }
+
+        if (CouldNotAsk(dnskeyRaw) || CouldNotAsk(rrsigRaw))
+        {
+            return new DnsCheckResult(
+                DnsCheckKind.Dnssec,
+                DnsCheckStatus.Warn,
+                string.Empty,
+                "ToolDnsSecDnssecNotTested",
                 Array.Empty<string>());
         }
 
