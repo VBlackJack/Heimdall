@@ -15,6 +15,8 @@
  */
 
 using FluentAssertions;
+using TwinShell.Core.Interfaces;
+using TwinShell.Core.Models;
 using TwinShell.Infrastructure.Services;
 
 namespace TwinShell.Infrastructure.Tests;
@@ -96,6 +98,59 @@ public sealed class JsonSyncServiceLocalDeleteTests : IAsyncLifetime
         _fixture.DbContext.ChangeTracker.Clear();
 
         (await _fixture.Actions.GetByPublicIdAsync(_seed.Actions[0].PublicId)).Should().BeNull();
+    }
+
+    /// <summary>
+    /// An import of an export file puts a deleted action back under its public ids, dated now:
+    /// the folder's older copy must neither rewrite its command nor be pushed again.
+    /// </summary>
+    [Fact]
+    public async Task AnActionDeletedThenImportedBack_KeepsItsCommandThroughTheNextSync()
+    {
+        const string RestoredPattern = "Get-ADUser -Identity {searchBase}";
+        TwinShell.Core.Models.Action restored = (await _fixture.Actions.GetByIdAsync(_seed.Actions[0].Id))!;
+        _fixture.DbContext.ChangeTracker.Clear();
+        await _fixture.Actions.DeleteAsync(_seed.Actions[0].Id);
+        _fixture.DbContext.ChangeTracker.Clear();
+        restored.Id = "action-list-users-restored";
+        restored.UpdatedAt = DateTime.UtcNow;
+        restored.WindowsCommandTemplate!.CommandPattern = RestoredPattern;
+        await _fixture.Actions.AddAsync(restored);
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        SyncImportResult imported = await _fixture.SyncService.ImportDataFromYamlAsync(_folder);
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        imported.Success.Should().BeTrue();
+        (await _fixture.Templates.GetByPublicIdAsync(_seed.Template.PublicId))!
+            .CommandPattern.Should().Be(RestoredPattern);
+        imported.Conflicts.Should().Contain(c => c.EntityId == _seed.Actions[0].PublicId);
+        (await _fixture.SyncService.ExportDataToYamlAsync(_folder)).Success.Should().BeTrue();
+        Directory.GetFiles(Path.Combine(_folder, "templates"), "*.json")
+            .Select(File.ReadAllText)
+            .Should().ContainSingle()
+            .Which.Should().Contain(RestoredPattern);
+    }
+
+    [Fact]
+    public async Task ARunbookDeletedThenImportedBack_IsReportedAsKept()
+    {
+        const string RestoredName = "Identity Audit restored";
+        CommandBatch restored = (await _fixture.Batches.GetByPublicIdAsync(_seed.Batch.PublicId))!;
+        _fixture.DbContext.ChangeTracker.Clear();
+        await _fixture.Batches.DeleteAsync(_seed.Batch.Id);
+        _fixture.DbContext.ChangeTracker.Clear();
+        restored.Name = RestoredName;
+        restored.UpdatedAt = DateTime.UtcNow;
+        await _fixture.Batches.AddAsync(restored);
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        SyncImportResult imported = await _fixture.SyncService.ImportDataFromYamlAsync(_folder);
+        _fixture.DbContext.ChangeTracker.Clear();
+
+        imported.Success.Should().BeTrue();
+        imported.Conflicts.Should().Contain(c => c.EntityId == _seed.Batch.PublicId);
+        (await _fixture.Batches.GetByPublicIdAsync(_seed.Batch.PublicId))!.Name.Should().Be(RestoredName);
     }
 
     /// <summary>
