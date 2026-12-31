@@ -438,6 +438,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             SetStatusText?.Invoke(_localizer[capabilityNotice.StatusLocalizationKey]);
         }
 
+        // Carried in the result too: the connected status overwrites the line written above.
+        string? capabilityWarning = capabilityNotice is null
+            ? null
+            : _localizer[capabilityNotice.StatusLocalizationKey];
+
         // Read before the dial: the too-many-failures message states what was offered, and
         // agents read after the refusal could hold keys loaded while it was in flight.
         int? agentKeysAtDial = null;
@@ -689,13 +694,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 string.Join(", ", session.FailedPortForwards))
             : null;
         string? certWarning = SshCertificateWarningHelper.EvaluateServerAndGateways(server, settings, _localizer).WarningMessage;
-        string? combinedWarning = (forwardWarning, certWarning) switch
-        {
-            (not null, not null) => $"{forwardWarning} {certWarning}",
-            (not null, null) => forwardWarning,
-            (null, not null) => certWarning,
-            _ => null
-        };
+        string? combinedWarning = JoinWarnings(capabilityWarning, forwardWarning, certWarning);
         return new ConnectionResult(
             true,
             null,
@@ -886,6 +885,19 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         SetStatusText?.Invoke(_localizer[SshLocalizationKeys.X11ServerNotFound]);
         return false;
     }
+
+    // The warnings that apply, in order, as one text; null when none does.
+    private static string? JoinWarnings(params string?[] warnings)
+    {
+        string joined = string.Join(' ', warnings.Where(static w => !string.IsNullOrEmpty(w)));
+        return joined.Length == 0 ? null : joined;
+    }
+
+    // The notice that requested X11 forwarding was left out for want of a server.
+    private string? MissingX11ServerWarning(ServerProfileDto server, bool x11Forwarding)
+        => server.SshX11Forwarding && !x11Forwarding
+            ? _localizer[SshLocalizationKeys.X11ServerNotFound]
+            : null;
 
     /// <summary>
     /// Launches putty.exe as an external (non-embedded) SSH session.
@@ -1088,7 +1100,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 // The Exited handler already ran and disposed the process.
             }
 
-            return new ConnectionResult(true, null, null, ExternalClientExited: exitSignal.Task, Warning: externalCertWarning);
+            string? externalText = externalNotice is null ? null : _localizer[externalNotice.StatusLocalizationKey];
+            string? x11Notice = MissingX11ServerWarning(server, x11Forwarding);
+            return new ConnectionResult(true, null, null, ExternalClientExited: exitSignal.Task, Warning: JoinWarnings(externalText, x11Notice, externalCertWarning));
         }
         catch (Exception ex)
         {
@@ -1518,13 +1532,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             string? passwordFileWarning = passwordFileHeldForSession
                 ? _localizer[SshLocalizationKeys.StatusSshPasswordFileHeldForSession]
                 : null;
-            string? plinkWarning = (passwordFileWarning, plinkCertWarning) switch
-            {
-                (not null, not null) => $"{passwordFileWarning} {plinkCertWarning}",
-                (not null, null) => passwordFileWarning,
-                (null, not null) => plinkCertWarning,
-                _ => null
-            };
+            string? x11Notice = MissingX11ServerWarning(server, x11Forwarding);
+            string? plinkText = plinkNotice is null ? null : _localizer[plinkNotice.StatusLocalizationKey];
+            string? plinkWarning = JoinWarnings(plinkText, x11Notice, passwordFileWarning, plinkCertWarning);
             return new ConnectionResult(true, null, new TerminalSessionResult(
                 terminalSession,
                 BuildDisplayEndpoint(server),
@@ -1766,6 +1776,10 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             SetStatusText?.Invoke(_localizer[capabilityNotice.StatusLocalizationKey]);
         }
 
+        string? openSshNotice = capabilityNotice is null
+            ? null
+            : _localizer[capabilityNotice.StatusLocalizationKey];
+
         Heimdall.Terminal.ConPty.ConPtySession terminalSession = new();
         OpenSshEphemeralKnownHosts? knownHosts = null;
         try
@@ -1807,10 +1821,11 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             if (launchPlan.DroppedEntryCount > 0)
             {
                 // One line: it replaces the capability notice shown above, so it carries it along.
-                SetStatusText?.Invoke(OpenSshLaunchStatusText.Compose(
+                openSshNotice = OpenSshLaunchStatusText.Compose(
                     _localizer,
                     capabilityNotice,
-                    launchPlan.DroppedEntryCount)!);
+                    launchPlan.DroppedEntryCount)!;
+                SetStatusText?.Invoke(openSshNotice);
             }
 
             if (x11Forwarding)
@@ -1850,6 +1865,8 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 .EvaluateServerAndGateways(server, settings, _localizer)
                 .WarningMessage;
 
+            string? x11Notice = MissingX11ServerWarning(server, x11Forwarding);
+            string? openSshWarning = JoinWarnings(openSshNotice, x11Notice, certWarning);
             return new ConnectionResult(
                 true,
                 null,
@@ -1860,7 +1877,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 {
                     CredentialFreeLaunch = string.IsNullOrWhiteSpace(server.SshKeyPath),
                 },
-                Warning: certWarning);
+                Warning: openSshWarning);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

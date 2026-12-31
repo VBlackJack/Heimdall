@@ -1117,12 +1117,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     FollowExternalClient(externalTab, externalClientExited).SafeFireAndForget();
                 }
 
-                _main.StatusText = _localizer["StatusLaunchedExternalClient"];
+                _main.StatusText = ComposeExternalLaunchStatus(sessionId);
             }
             else if (string.Equals(connectionType, "WEB", StringComparison.OrdinalIgnoreCase))
             {
                 // A web profile without a session was opened by an external program.
-                _main.StatusText = _localizer["StatusLaunchedExternalClient"];
+                _main.StatusText = ComposeExternalLaunchStatus(sessionId);
             }
             else
             {
@@ -1245,6 +1245,15 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             throw;
         }
     }
+
+    /// <summary>
+    /// The external launch status with the warning the connection ended on, which the plain
+    /// status would overwrite.
+    /// </summary>
+    private string ComposeExternalLaunchStatus(string sessionId)
+        => ConnectionService.WithConnectWarning(
+            _localizer["StatusLaunchedExternalClient"],
+            _main.ServerList.ConnectionService.TakeConnectWarning(sessionId));
 
     /// <summary>
     /// The connected status with the warning the connection ended on (certificate, port forward,
@@ -2273,7 +2282,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             tab.MarkAsAdHoc(snapshot);
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
-            _main.StatusText = _localizer["StatusLaunchedExternalClient"];
+            _main.StatusText = ConnectionService.WithConnectWarning(
+                _localizer["StatusLaunchedExternalClient"],
+                connectWarning);
             return;
         }
 
@@ -2443,6 +2454,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             var sftpResult = await _main.ServerList.ConnectionService
                 .ConnectSftpAsync(sftpProfile, settings, parentSshSession?.Session.ResolvedHostKeyVerifier, ct)
                 .ConfigureAwait(false);
+
+            // The companion writes no connected status of its own: nothing would read the entry.
+            _ = _main.ServerList.ConnectionService.TakeConnectWarning(sftpSessionId);
 
             if (!sftpResult.Success || sftpResult.Session is null)
             {

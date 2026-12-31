@@ -264,7 +264,7 @@ paramètres et un générateur qui produit la commande finale à votre place.
 ### Panneau des tunnels
 - Panneau latéral rétractable listant tous les tunnels SSH actifs
 - Affichage en temps réel de l'état (`Active`, `Reconnecting`, `Degraded`, `Stopped`), du compteur de connexions redirigées (`TotalConnections`), de l'adresse d'écoute locale et du port (le port seul pour `127.0.0.1` par défaut et pour une redirection distante), de la cible distante et de la route de passerelles, y compris pendant une reconnexion ou une dégradation
-- Prise en charge des tunnels manuels locaux (`-L`), dynamiques SOCKS5 (`-D`) et distants (`-R`), avec reconnexion automatique opt-in à backoff borné (`TunnelAutoReconnectMaxAttempts` 1-20, interruption fail-closed sur échec de clé d'hôte, authentification, révocation ou annulation ; couvre les tunnels `-L`, `-D` et `-R`, et une reconnexion en arrière-plan n'ouvre jamais d'invite : ni question de clé d'hôte, ni question d'authentification (keyboard-interactive), ni confirmation de signature de l'agent ; le tunnel passe en `Degraded` avec un bouton **Reconnecter**, et l'invite n'apparaît qu'après votre clic)
+- Prise en charge des tunnels manuels locaux (`-L`), dynamiques SOCKS5 (`-D`) et distants (`-R`), avec reconnexion automatique opt-in à backoff borné (`TunnelAutoReconnectMaxAttempts` 1-20, interruption fail-closed sur échec de clé d'hôte, authentification, révocation ou annulation ; couvre les tunnels `-L`, `-D` et `-R`, et une reconnexion en arrière-plan n'ouvre jamais d'invite : ni question de clé d'hôte, ni question d'authentification (keyboard-interactive), ni confirmation de signature de l'agent ; le tunnel passe en `Degraded` avec un bouton **Reconnecter**, et l'invite n'apparaît qu'après votre clic ; tant que le coffre est verrouillé, un tunnel qui a besoin d'un secret enregistré attend en `Reconnecting` et est relancé après le déverrouillage)
 - **Préréglages de tunnels enregistrés** : enregistrer, démarrer (y compris les redirections `-R` et l'option de reconnexion automatique) et supprimer des définitions de tunnels réutilisables directement depuis le panneau des tunnels
 - Visualisation de la chaîne de tunnels dans l'en-tête des onglets de session (via GatewayA → GatewayB)
 - Allocation dynamique des ports avec comptage de références pour les tunnels partagés
@@ -274,6 +274,8 @@ paramètres et un générateur qui produit la commande finale à votre place.
 ### Supervision de la santé des serveurs
 - Panneau repliable de la barre latérale affichant l'usage CPU, RAM, swap, disque, durée de fonctionnement (uptime) et charge moyenne
 - Canal SSH multiplexé (n'interfère pas avec la session terminal)
+- Une lecture qui expire affiche "Pas de réponse, nouvel essai" et est retentée à l'intervalle suivant ; "Non pris en charge" reste réservé à un hôte qui ne répond rien d'exploitable ou qui refuse la commande
+- Quand la session se termine, le panneau affiche "Déconnecté" à la place des mesures
 - Exécute une seule commande shell multiplexée sous `LC_ALL=C` toutes les 15 secondes (compatible GNU/Linux et BusyBox/Alpine), avec barres de progression et indicateurs synthétiques
 
 ### Enregistreur de macros

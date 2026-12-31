@@ -24,6 +24,7 @@ using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
+using Heimdall.Core.Security.Vault;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.StateMachine;
 using Heimdall.Ssh;
@@ -257,6 +258,60 @@ public sealed class TunnelReconnectPromptTests : IDisposable
 
         Assert.Equal(0, rig.Dials);
         Assert.Equal(TunnelLifecycleState.Active, rig.ViewModel.GetSupervisedState(45409));
+    }
+
+    // The vault is locked while the tunnel drops: the gateway secret cannot be read, which says
+    // nothing about the network. No attempt is spent, and the unlock brings the tunnel back.
+    [Fact]
+    public async Task ATunnelLostWhileTheVaultIsLocked_WaitsAndComesBackAfterTheUnlock()
+    {
+        using var dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        Rig rig = await CreateRigAsync(dialog: null, DialPrompts.None, storedPassword: true);
+        CredentialProtector.ClearVaultKey();
+
+        await LoseTheTunnelAsync(rig, 45491, expectedState: TunnelLifecycleState.Reconnecting, minimumDials: 0);
+        Assert.Equal(0, rig.Dials);
+
+        CredentialProtector.SetVaultKey(dek);
+        rig.ViewModel.ResumeReconnectsAwaitingUnlock();
+
+        await WaitUntilAsync(() => rig.ViewModel.GetSupervisedState(45491) == TunnelLifecycleState.Active);
+        Assert.Equal(1, rig.Dials);
+    }
+
+    // A tunnel closed while it waits for the unlock stays closed.
+    [Fact]
+    public async Task ATunnelClosedWhileItWaitsForTheUnlock_IsNotDialled()
+    {
+        using var dek = VaultKeyManager.GenerateDek();
+        CredentialProtector.SetVaultEnabled(true);
+        CredentialProtector.SetVaultKey(dek);
+        Rig rig = await CreateRigAsync(dialog: null, DialPrompts.None, storedPassword: true);
+        CredentialProtector.ClearVaultKey();
+        await LoseTheTunnelAsync(rig, 45492, expectedState: TunnelLifecycleState.Reconnecting, minimumDials: 0);
+
+        await rig.ViewModel.CloseCommand.ExecuteAsync(Assert.Single(rig.ViewModel.List));
+        CredentialProtector.SetVaultKey(dek);
+        rig.ViewModel.ResumeReconnectsAwaitingUnlock();
+
+        Assert.Equal(0, rig.Dials);
+        Assert.Null(rig.ViewModel.GetSupervisedState(45492));
+    }
+
+    [Fact]
+    public void TheWorkspaceUnlock_ResumesTheWaitingTunnels()
+    {
+        string logic = SourceStatements.Method(
+            SourceStatements.Logic("src", "Heimdall.App", "ViewModels", "MainViewModel.cs"),
+            "private void OnWorkspaceLockStateChanged()");
+
+        SourceStatements.AssertStatementChain(
+            logic,
+            "_uiDispatcher.Invoke(() =>",
+            "else",
+            "Tunnels.ResumeReconnectsAwaitingUnlock();");
     }
 
     private static IDialogService AsService(SshHandlerInteractivePromptTests.RecordingDialog dialog) =>

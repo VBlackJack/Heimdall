@@ -43,7 +43,7 @@ namespace Heimdall.App.Tests;
 /// output proves nothing about the file having been read. The connect result says so once.
 /// </summary>
 [Collection(CredentialProtectorAppCollection.Name)]
-public sealed class SshHandlerPlinkPasswordFileWarningTests : IDisposable
+public sealed partial class SshHandlerPlinkPasswordFileWarningTests : IDisposable
 {
     private const string TrustedHost = "server01.contoso.local";
     private const string TrustedFingerprint = "SHA256:stored-test-fingerprint";
@@ -268,7 +268,8 @@ public sealed class SshHandlerPlinkPasswordFileWarningTests : IDisposable
         string? typedPassword = null,
         bool withKeyFile = false,
         bool startFails = false,
-        string? certificatePath = null)
+        string? certificatePath = null,
+        Action<ServerProfileDto>? configure = null)
     {
         string plinkPath = Path.GetTempFileName();
         string keyPath = Path.GetTempFileName();
@@ -323,6 +324,8 @@ public sealed class SshHandlerPlinkPasswordFileWarningTests : IDisposable
             {
                 server.SshPasswordEncrypted = CredentialProtector.Protect("stored-password");
             }
+
+            configure?.Invoke(server);
 
             result = await handler.ConnectSshViaPlinkAsync(
                 server,

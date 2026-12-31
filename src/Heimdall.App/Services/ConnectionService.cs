@@ -522,8 +522,7 @@ public sealed class ConnectionService : IConnectionService
                 _setStatusText?.Invoke(result.Warning);
                 Core.Logging.FileLogger.Warn(
                     $"Connection warning shown for {Core.Logging.LogIdentity.Profile(server.InventoryProfileId)} protocol={protocol} (the text can name a host and is not logged; the kind of warning is not known here)");
-                if (string.Equals(protocol, "SSH", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrEmpty(server.Id))
+                if (!string.IsNullOrEmpty(server.Id))
                 {
                     _connectWarnings[server.Id] = result.Warning;
                 }

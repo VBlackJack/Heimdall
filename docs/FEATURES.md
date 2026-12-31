@@ -264,7 +264,7 @@ generator that produces the final command for you.
 ### Tunnel Panel
 - Retractable side panel showing all active SSH tunnels
 - Real-time status (`Active`, `Reconnecting`, `Degraded`, `Stopped`), live forwarded connection counts (`TotalConnections`), local bind address and port (the bare port for the default `127.0.0.1` and for a remote forward), remote target, and gateway route, also while reconnecting or degraded
-- Supports manual Local (`-L`), dynamic SOCKS5 (`-D`), and Remote (`-R`) tunnels, with opt-in bounded auto-reconnect (`TunnelAutoReconnectMaxAttempts` 1-20, aborting fail-closed on host-key, authentication, revocation, or cancellation failures; applies to `-L`, `-D` and `-R` tunnels, and a background reconnect never opens a prompt: not a host-key question, not a sign-in (keyboard-interactive) question, not an agent signing confirmation; the tunnel goes `Degraded` with a **Reconnect** button, and the prompt only comes after you click it)
+- Supports manual Local (`-L`), dynamic SOCKS5 (`-D`), and Remote (`-R`) tunnels, with opt-in bounded auto-reconnect (`TunnelAutoReconnectMaxAttempts` 1-20, aborting fail-closed on host-key, authentication, revocation, or cancellation failures; applies to `-L`, `-D` and `-R` tunnels, and a background reconnect never opens a prompt: not a host-key question, not a sign-in (keyboard-interactive) question, not an agent signing confirmation; the tunnel goes `Degraded` with a **Reconnect** button, and the prompt only comes after you click it; while the vault is locked, a tunnel that needs a stored secret waits in `Reconnecting` and is retried after the unlock)
 - **Saved tunnel presets**: save, start (including `-R` remote forwards and auto-reconnect flags), and delete reusable tunnel configurations directly from the Tunnel Panel
 - Tunnel chain visualization in session tab headers (via GatewayA -> GatewayB)
 - Dynamic port allocation with ref-counting for shared tunnels
@@ -274,6 +274,8 @@ generator that produces the final command for you.
 ### Server Health Monitoring
 - Collapsible sidebar panel showing CPU, RAM, swap, disk, uptime, and load average
 - Multiplexed SSH channel (doesn't interfere with the terminal session)
+- A reading that times out shows "No answer, retrying" and is tried again at the next interval; "Unsupported" is kept for a host that answers with nothing usable or refuses the command
+- When the session ends, the panel shows "Disconnected" in place of the readings
 - Runs a single multiplexed `LC_ALL=C` shell command at a configurable interval (5-300 s, default 15 s) supporting both GNU/Linux and BusyBox/Alpine hosts with progress bars, network RX/TX throughput, and summary readouts
 
 ### Macro Recorder

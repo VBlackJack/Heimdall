@@ -580,7 +580,9 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             tab.Status = SessionStatusTokens.LaunchedExternalClient;
             _main.Session.FollowExternalClient(tab, result.ExternalClientExited).SafeFireAndForget();
 
-            _main.StatusText = _localizer["StatusLaunchedExternalClient"];
+            _main.StatusText = ConnectionService.WithConnectWarning(
+                _localizer["StatusLaunchedExternalClient"],
+                connectWarning);
         }
         else
         {

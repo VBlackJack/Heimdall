@@ -1743,7 +1743,8 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   unbounded quantifiers, backreferences `\1..\9`) and bound matching per segment
   (4 096 chars). OSC 133 `last-cmd-output:` WebView2 messages propagate truncation
   state into `MaskedCopyDialogViewModel` and are redacted to length-only in
-  diagnostic logs. A recording stopped by a disconnect or a tab close is kept by
+  diagnostic logs. A recording stopped by a disconnect or a tab close, or stopped
+  by hand when its export then fails or is refused by the masking step, is kept by
   `LastCastRecordingStore` for a later "Export the last recording" action: one
   slot, in managed memory only (up to 32 MiB), never written to disk. Secrets
   typed with echo therefore stay in memory, unmasked, until the recording is
