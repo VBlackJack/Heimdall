@@ -1516,8 +1516,9 @@ with a bounded wait off the calling thread; an agent that does not answer in
 time holds nothing that can be offered. A key found in no agent is refused with
 no fallback to the other keys. The choice limits agent keys only: it does not
 affect a stored password, a key file or keyboard-interactive sign-in. The value
-is local to the machine: the shared profile sanitizer drops it, every import
-clears it and the settings export strips it. With agent forwarding on, the
+is local to the machine: the shared profile sanitizer drops it, no import
+takes it from a file (a JSON Replace with the same destination keeps the one saved
+here) and the settings export strips it. With agent forwarding on, the
 remote host can still use every key of the agent, whatever key the session
 names. On the Plink path (agent forwarding with Pageant, retry after an embedded
 client failure) the key is handed to Plink as a one-line public key file, only
@@ -2043,6 +2044,14 @@ it off. When an `.rdp` file replaces an existing profile and changes its protoco
 host, port, RD Gateway or account, the passwords saved for that host are cleared,
 so that a file cannot redirect a stored password to another machine; the import
 summary says how many were cleared.
+
+A JSON export carries no secret. When a JSON import replaces a profile, each saved
+secret is kept only if what it was given for is unchanged: a password, the
+protocol, host, port, account and transport, plus the SSH gateway route (folder
+defaults applied, gateway identifiers reconciled), and the RD Gateway for the RDP
+one; a key passphrase, the key file; a proxy password, the proxy; a Citrix launch
+command, the StoreFront and the application. Otherwise it is cleared, and the
+summary says how many were.
 
 A remote forward (`RemoteForward`, `ssh -R`) asks the server to open a port that reaches back into this computer, so a profile from a file is gated like the commands above. While `ExecutionConfirmed` is false, Heimdall asks before any remote forward opens, whatever the SSH mode (built-in client, external PuTTY, Plink, native OpenSSH, gateway tunnel), even when the profile carries no command: the question names the server port and the local port it would reach, and when a startup command is pending as well, for a profile of this computer one question lists both, while a shared session is asked about the forward separately. The OpenSSH import keeps the forward and lists it in its preview. Declining connects without the forward and says so in the status bar; accepting records the approval on the stored profile. A shared session is asked at every connection and nothing is recorded. An automatic reconnect never asks: it stops on the forward question, the tab says so, and its Reconnect (an interactive one) asks. The key scan, key rotation and `authorized_keys` tools never open the forward of an unconfirmed profile, and an unconfirmed profile of any other protocol never opens one.
 

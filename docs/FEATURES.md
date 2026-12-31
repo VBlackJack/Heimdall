@@ -454,6 +454,7 @@ Changing the interface language also translates what an open tool already shows 
 ### Import and Migration
 - Migration from Heimdall v1 (DPAPI-encrypted credentials preserved)
 - Import from JSON, MobaXterm (.mxtsessions / .ini), mRemoteNG (.xml), RDCMan (.rdg), and .rdp files
+- A JSON import that replaces a profile keeps its saved passwords, passphrase and agent key choice while the destination is unchanged; a changed destination clears them and the summary says how many to enter again
 - RDCMan import inherits logon credentials and gateway settings through every ancestor folder up to the file, and does not import a gateway whose `enabled` flag is false. A JSON import skips a gateway with an invalid host or a port above 65535, and a null entry, instead of failing the whole file; hosts are stored in their canonical form
 - MobaXterm session files (Settings > Import):
   - SSH, RDP, SFTP, Telnet and VNC sessions are imported. Every other MobaXterm session type (FTP,

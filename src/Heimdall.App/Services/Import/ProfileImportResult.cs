@@ -41,6 +41,12 @@ public sealed class ProfileImportResult
 
     public int PasswordsIgnoredCount { get; init; }
 
+    /// <summary>
+    /// How many saved secrets a Replace removed because the destination they were given for
+    /// changed.
+    /// </summary>
+    public int PasswordsClearedCount { get; init; }
+
     public int GatewayCreatedCount { get; init; }
 
     public int GatewayMergedCount { get; init; }

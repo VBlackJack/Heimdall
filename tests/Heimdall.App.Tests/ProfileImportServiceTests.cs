@@ -949,6 +949,209 @@ public sealed class ProfileImportServiceTests
         ]
         """;
 
+    // A JSON export strips every secret. A Replace with the same destination must keep the
+    // ones saved here, and the agent key choice with them.
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceSameDestination_KeepsSavedSecrets()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        await fixture.ConfigManager.SaveServersAsync([SavedSshProfile()]);
+        ServerProfileDto edited = ExportedSshProfile();
+        edited.Tags = "edited";
+        string path = await fixture.WriteExportAsync("replace.json", [edited]);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.Equal("edited", server.Tags);
+        Assert.Equal("enc-ssh", server.SshPasswordEncrypted);
+        Assert.Equal("enc-key", server.SshKeyPassphraseEncrypted);
+        Assert.Equal("enc-proxy", server.SshProxyPasswordEncrypted);
+        Assert.Equal("enc-rdp", server.RdpPasswordEncrypted);
+        Assert.Equal("enc-winrm", server.WinRmPasswordEncrypted);
+        Assert.Equal("enc-ftp", server.FtpPasswordEncrypted);
+        Assert.Equal("enc-telnet", server.TelnetPasswordEncrypted);
+        Assert.Equal("enc-web", server.WebPasswordEncrypted);
+        Assert.Equal("enc-vnc", server.VncPassword);
+        Assert.Equal(SavedSshProfile().SshAgentKeyFingerprint, server.SshAgentKeyFingerprint);
+        Assert.False(server.UsesLegacySshCredentialMapping);
+        Assert.Equal(0, result.PasswordsClearedCount);
+        Assert.Empty(fixture.Dialog.WarningCalls);
+    }
+
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceChangedHost_ClearsSecretsAndSaysSo()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        await fixture.ConfigManager.SaveServersAsync([SavedSshProfile()]);
+        ServerProfileDto edited = ExportedSshProfile();
+        edited.RemoteServer = "other.example.com";
+        string path = await fixture.WriteExportAsync("replace.json", [edited]);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.Null(server.SshPasswordEncrypted);
+        Assert.Null(server.RdpPasswordEncrypted);
+        Assert.Null(server.VncPassword);
+        Assert.Null(server.SshAgentKeyFingerprint);
+
+        // The key file and the proxy did not change, so their secrets stay.
+        Assert.Equal("enc-key", server.SshKeyPassphraseEncrypted);
+        Assert.Equal("enc-proxy", server.SshProxyPasswordEncrypted);
+        Assert.Equal(7, result.PasswordsClearedCount);
+        Assert.Empty(fixture.Dialog.InfoCalls);
+        (_, string message) = Assert.Single(fixture.Dialog.WarningCalls);
+        Assert.Contains("7 saved passwords were cleared", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceChangedKeyAndProxy_ClearsOnlyTheirSecrets()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        await fixture.ConfigManager.SaveServersAsync([SavedSshProfile()]);
+        ServerProfileDto edited = ExportedSshProfile();
+        edited.SshKeyPath = @"C:\keys\other";
+        edited.SshProxyHost = "otherproxy.example.com";
+        string path = await fixture.WriteExportAsync("replace.json", [edited]);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.Equal("enc-ssh", server.SshPasswordEncrypted);
+        Assert.True(string.IsNullOrEmpty(server.SshKeyPassphraseEncrypted));
+        Assert.Null(server.SshProxyPasswordEncrypted);
+        Assert.False(server.UsesLegacySshCredentialMapping);
+        Assert.Equal(2, result.PasswordsClearedCount);
+    }
+
+    // The gateway identifier in the file is only final after reconciliation: the same one can
+    // end up naming a new gateway on another host.
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceWithRemappedGateway_ClearsSecretsAndSaysSo()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        await fixture.ConfigManager.SaveSettingsAsync(new AppSettings
+        {
+            SshGateways =
+            [
+                new SshGatewayDto { Id = "gw", Name = "Bastion", Host = "bastion.example.com", Port = 22, User = "ops" }
+            ]
+        });
+        ServerProfileDto saved = SavedSshProfile();
+        saved.SshGatewayId = "gw";
+        await fixture.ConfigManager.SaveServersAsync([saved]);
+        ServerProfileDto edited = ExportedSshProfile();
+        edited.SshGatewayId = "gw";
+        string path = await fixture.WriteConfigDocumentAsync(
+            "replace.json",
+            new ProfileConfigDocument
+            {
+                Servers = [edited],
+                Gateways =
+                [
+                    new SshGatewayDto { Id = "gw", Name = "Other", Host = "other.example.com", Port = 22, User = "ops" }
+                ]
+            });
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.NotEqual("gw", server.SshGatewayId);
+        Assert.Null(server.SshPasswordEncrypted);
+        Assert.Equal(1, result.GatewayCreatedCount);
+        Assert.Equal(7, result.PasswordsClearedCount);
+        Assert.Contains("7 saved passwords were cleared", result.UserMessage, StringComparison.Ordinal);
+    }
+
+    // A folder can supply the login: moving the profile to another one changes the account
+    // the saved password would be sent with.
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceMovedToFolderWithAnotherLogin_ClearsThePassword()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        await fixture.ConfigManager.SaveSettingsAsync(new AppSettings
+        {
+            GroupDefaults = new Dictionary<string, GroupDefaultsDto>
+            {
+                ["A"] = new GroupDefaultsDto { SshUsername = "alpha" },
+                ["B"] = new GroupDefaultsDto { SshUsername = "beta" }
+            }
+        });
+        await fixture.ConfigManager.SaveServersAsync(
+        [
+            new ServerProfileDto
+            {
+                Id = "s", DisplayName = "S", ConnectionType = "SSH", RemoteServer = "ssh.example.com",
+                SshPort = 22, Group = "A", SshPasswordEncrypted = "enc-ssh"
+            }
+        ]);
+        string path = await fixture.WriteExportAsync(
+            "replace.json",
+            [
+                new ServerProfileDto
+                {
+                    Id = "s", DisplayName = "S", ConnectionType = "SSH", RemoteServer = "ssh.example.com",
+                    SshPort = 22, Group = "B"
+                }
+            ]);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        Assert.Null(Assert.Single(await fixture.ConfigManager.LoadServersAsync()).SshPasswordEncrypted);
+        Assert.Equal(1, result.PasswordsClearedCount);
+    }
+
+    [Fact]
+    public async Task ImportFromPathAsync_Json_ReplaceTheSameProfileTwice_KeepsSavedSecrets()
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        await fixture.ConfigManager.SaveServersAsync([SavedSshProfile()]);
+        string path = await fixture.WriteExportAsync("replace.json", [ExportedSshProfile(), ExportedSshProfile()]);
+
+        await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        ServerProfileDto server = Assert.Single(await fixture.ConfigManager.LoadServersAsync());
+        Assert.Equal("enc-ssh", server.SshPasswordEncrypted);
+    }
+
+    private static ServerProfileDto ExportedSshProfile() => new()
+    {
+        Id = "ssh-1",
+        DisplayName = "Box",
+        ConnectionType = "SSH",
+        RemoteServer = "ssh.example.com",
+        SshPort = 22,
+        SshUsername = "ops",
+        SshKeyPath = @"C:\keys\id",
+        SshProxyType = SshProxyType.Socks5,
+        SshProxyHost = "proxy.example.com",
+        SshProxyPort = 1080,
+        SshProxyUsername = "proxyuser"
+    };
+
+    private static ServerProfileDto SavedSshProfile()
+    {
+        ServerProfileDto profile = ExportedSshProfile();
+        profile.SshPasswordEncrypted = "enc-ssh";
+        profile.SshKeyPassphraseEncrypted = "enc-key";
+        profile.SshProxyPasswordEncrypted = "enc-proxy";
+        profile.RdpPasswordEncrypted = "enc-rdp";
+        profile.WinRmPasswordEncrypted = "enc-winrm";
+        profile.FtpPasswordEncrypted = "enc-ftp";
+        profile.TelnetPasswordEncrypted = "enc-telnet";
+        profile.WebPasswordEncrypted = "enc-web";
+        profile.VncPassword = "enc-vnc";
+        profile.SshAgentKeyFingerprint = "SHA256:" + new string('a', 43);
+        return profile;
+    }
+
     private sealed class ProfileImportFixture : IDisposable
     {
         public string RootPath { get; } = Path.Combine(Path.GetTempPath(), "heimdall-profile-import-tests", Guid.NewGuid().ToString("N"));
@@ -1025,6 +1228,18 @@ public sealed class ProfileImportServiceTests
                 {
                     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
                     WriteIndented = true
+                }));
+        }
+
+        /// <summary>Writes the profiles as the export does: a null field is left out.</summary>
+        public Task<string> WriteExportAsync(string fileName, IReadOnlyList<ServerProfileDto> servers)
+        {
+            return WriteTextAsync(
+                fileName,
+                JsonSerializer.Serialize(servers, new JsonSerializerOptions
+                {
+                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
                 }));
         }
 

@@ -1707,8 +1707,9 @@ puisse être présenté. Une clé trouvée dans aucun agent est refusée, sans r
 sur les autres clés. Le choix limite les clés d'agent seulement : il n'agit ni
 sur un mot de passe enregistré, ni sur un fichier de clé, ni sur
 l'authentification interactive au clavier. La valeur est locale à la machine :
-l'assainisseur des profils partagés la retire, tout import l'efface et l'export
-des réglages la supprime. Avec le transfert d'agent activé, l'hôte distant peut
+l'assainisseur des profils partagés la retire, aucun import
+ne la reprend d'un fichier (un remplacement JSON de même destination garde celle
+enregistrée ici) et l'export des réglages la supprime. Avec le transfert d'agent activé, l'hôte distant peut
 quand même utiliser toutes les clés de l'agent, quelle que soit la clé désignée
 par la session. Sur le chemin Plink (transfert d'agent avec Pageant, nouvel
 essai après un échec du client intégré), la clé est remise à Plink sous la forme
@@ -2273,6 +2274,15 @@ relancé.
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
 
 L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP, redirection USB RDP, redirection de la webcam RDP et redirection des ports COM RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut). NLA est importé tel que le fichier l'indique, mais l'aperçu d'import signale un profil dont le fichier le désactive. Quand un fichier `.rdp` remplace un profil existant et change son protocole, son hôte, son port, sa passerelle Bureau à distance ou son compte, les mots de passe enregistrés pour cet hôte sont effacés, pour qu'un fichier ne puisse pas détourner un mot de passe stocké vers une autre machine ; le récapitulatif d'import dit combien ont été effacés.
+
+Un export JSON ne contient aucun secret. Quand un import JSON remplace un profil, chaque
+secret enregistré n'est gardé que si ce pour quoi il a été donné n'a pas changé : pour un
+mot de passe, le protocole, l'hôte, le port, le compte et le transport, ainsi que la route
+par passerelle SSH (réglages de dossier appliqués, identifiants de passerelle réconciliés),
+et la passerelle Bureau à distance pour celui du RDP ; pour une phrase secrète de clé, le
+fichier de clé ; pour un mot de passe de proxy, le proxy ; pour une commande de lancement
+Citrix, le StoreFront et l'application. Sinon il est effacé, et le récapitulatif dit combien
+l'ont été.
 
 Une redirection distante (`RemoteForward`, `ssh -R`) demande au serveur d'ouvrir un port qui revient vers cet ordinateur : un profil issu d'un fichier est donc soumis au même contrôle que les commandes ci-dessus. Tant que `ExecutionConfirmed` est faux, Heimdall demande avant d'ouvrir toute redirection distante, quel que soit le mode SSH (client intégré, PuTTY externe, Plink, OpenSSH natif, tunnel de passerelle), même si le profil ne porte aucune commande : la question nomme le port du serveur et le port local atteint, et quand une commande de démarrage est aussi en attente, pour un profil de cet ordinateur une seule question liste les deux, tandis qu'une session partagée est interrogée séparément sur la redirection. L'import OpenSSH conserve la redirection et la liste dans son aperçu. Refuser connecte sans la redirection et le dit dans la barre d'état ; accepter enregistre l'approbation sur le profil enregistré. Une session partagée est interrogée à chaque connexion et rien n'est enregistré. Une reconnexion automatique ne pose jamais la question : elle s'arrête sur la redirection, l'onglet le dit, et son bouton Reconnecter (interactif) la pose. Les outils d'analyse des clés, de rotation des clés et d'`authorized_keys` n'ouvrent jamais la redirection d'un profil non approuvé, et un profil non approuvé d'un autre protocole n'en ouvre jamais.
 
