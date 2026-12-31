@@ -234,10 +234,15 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             isError: true);
     }
 
+    /// <param name="openEvenIfFilteredOut">
+    /// True when <paramref name="preferredPath"/> names a note the user just asked for, which is
+    /// opened even though the search text or the tag filter keeps it out of the list.
+    /// </param>
     public async Task ReloadAsync(
         string? preferredPath = null,
         bool allowFallbackSelection = true,
-        bool preserveCurrentNoteWhenFilteredOut = false)
+        bool preserveCurrentNoteWhenFilteredOut = false,
+        bool openEvenIfFilteredOut = false)
     {
         ThrowIfDisposed();
 
@@ -277,14 +282,15 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         await RefreshVisibleNotesAsync(
             preferredPath,
             allowFallbackSelection,
-            preserveCurrentNoteWhenFilteredOut).ConfigureAwait(true);
+            preserveCurrentNoteWhenFilteredOut,
+            openEvenIfFilteredOut).ConfigureAwait(true);
     }
 
     public async Task CreateFolderAsync(string folderName, string? parentFolder)
     {
         ThrowIfDisposed();
         _storage.CreateFolder(folderName, parentFolder);
-        await ReloadAsync(CurrentNotePath).ConfigureAwait(true);
+        await ReloadAsync(CurrentNotePath, preserveCurrentNoteWhenFilteredOut: true).ConfigureAwait(true);
     }
 
     /// <summary>
@@ -359,7 +365,11 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
         }
 
-        await ReloadAsync(movesCurrentNote ? newPath : CurrentNotePath).ConfigureAwait(true);
+        await ReloadAsync(
+                movesCurrentNote ? newPath : CurrentNotePath,
+                preserveCurrentNoteWhenFilteredOut: true,
+                openEvenIfFilteredOut: movesCurrentNote)
+            .ConfigureAwait(true);
         return newPath;
     }
 
@@ -411,7 +421,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             UpdateNavigationState();
         }
 
-        await ReloadAsync(notePath).ConfigureAwait(true);
+        await ReloadAsync(notePath, openEvenIfFilteredOut: true).ConfigureAwait(true);
     }
 
     public void Dispose()
@@ -446,7 +456,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             }
 
             var notePath = await _storage.CreateNoteAsync(kind, _context, _localizer).ConfigureAwait(true);
-            await ReloadAsync(notePath).ConfigureAwait(true);
+            await ReloadAsync(notePath, openEvenIfFilteredOut: true).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -755,7 +765,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                 _noteMutationGate.Release();
             }
 
-            await ReloadAsync(newPath).ConfigureAwait(true);
+            await ReloadAsync(newPath, openEvenIfFilteredOut: true).ConfigureAwait(true);
             SetStatus(string.Format(L("ToolNotesStatusRenamed"), _storage.GetRelativePath(newPath)));
         }
         catch (Exception ex)
@@ -789,7 +799,7 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             var copyPath = await _storage
                 .DuplicateNoteAsync(CurrentNotePath, L("ToolNotesDuplicateSuffix"))
                 .ConfigureAwait(true);
-            await ReloadAsync(copyPath).ConfigureAwait(true);
+            await ReloadAsync(copyPath, openEvenIfFilteredOut: true).ConfigureAwait(true);
             SetStatus(string.Format(L("ToolNotesStatusDuplicated"), _storage.GetRelativePath(copyPath)));
         }
         catch (Exception ex)
@@ -961,7 +971,8 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
     private async Task RefreshVisibleNotesAsync(
         string? preferredPath = null,
         bool allowFallbackSelection = true,
-        bool preserveCurrentNoteWhenFilteredOut = false)
+        bool preserveCurrentNoteWhenFilteredOut = false,
+        bool openEvenIfFilteredOut = false)
     {
         ThrowIfDisposed();
 
@@ -981,6 +992,10 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         if (target is not null)
         {
             await OpenNoteCoreAsync(target.FilePath, pushCurrentToBackStack: false).ConfigureAwait(true);
+        }
+        else if (openEvenIfFilteredOut && preferredPath is not null)
+        {
+            await OpenNoteCoreAsync(preferredPath, pushCurrentToBackStack: false).ConfigureAwait(true);
         }
         else if (!preserveCurrentNoteWhenFilteredOut || CurrentNotePath is null)
         {
