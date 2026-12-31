@@ -1454,11 +1454,17 @@ public sealed class SftpBrowser
         }
     }
 
-    // SFTP carries whole seconds, while a root captured by another listing may carry a finer time.
+    // SFTP carries whole seconds, while another listing may carry a finer time, and the root
+    // listing carries local time where the server listing carries UTC.
     private static bool IsAsCopied(ISftpFile entry, CopiedSourceFile copied)
-        => entry.Attributes.Size == copied.Size
+    {
+        DateTime copiedUtc = copied.LastModified.Kind == DateTimeKind.Local
+            ? copied.LastModified.ToUniversalTime()
+            : copied.LastModified;
+        return entry.Attributes.Size == copied.Size
             && entry.LastWriteTimeUtc.Ticks / TimeSpan.TicksPerSecond
-                == copied.LastModified.Ticks / TimeSpan.TicksPerSecond;
+                == copiedUtc.Ticks / TimeSpan.TicksPerSecond;
+    }
 
     /// <summary>
     /// Changes the POSIX permissions of a remote file or directory.
