@@ -163,6 +163,28 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal("Renamed", persisted.DisplayName);
     }
 
+    [Fact]
+    public async Task InlineFolderRename_UnderAFilter_RewritesTheHiddenSubFoldersToo()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ServerProfileDto shown = CreateFolderServer(harness, "shown", "Old/A");
+        shown.IsFavorite = true;
+        await harness.PersistServerAsync(shown);
+        await harness.PersistServerAsync(CreateFolderServer(harness, "hidden", "Old/B"));
+        harness.Main.ServerList.FavoriteFilterEnabled = true;
+        FolderViewModel folder = FindFolder(harness.Main, "Old");
+        Assert.Single(folder.SubFolders);
+        FolderRenameResult renamed = await new FolderRenameService(harness.Main.ConfigManager)
+            .RenameAsync("Old", "New");
+
+        harness.Main.ServerList.ApplyInlineFolderRename(folder, "Old", renamed);
+        harness.Main.ServerList.FavoriteFilterEnabled = false;
+
+        Assert.Equal(
+            ["New/A", "New/B"],
+            folder.SubFolders.Select(child => child.FullPath).Order(StringComparer.Ordinal));
+    }
+
     private static SessionTabViewModel AddTabOf(TestHarness harness, ServerProfileDto server, string sessionId)
     {
         SessionTabViewModel tab = harness.Main.Connection.AddSession(sessionId, server.DisplayName, "SFTP");

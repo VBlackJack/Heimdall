@@ -89,7 +89,11 @@ public partial class ServerListViewModel
         }
 
         FolderRenamePlan plan = new(oldPath, result.NewPath);
-        RewriteFolderSubtree(folder, plan, isRenamedRoot: true);
+        // Over the stable tree, not the visible folders: a filter leaves sub-folders out of
+        // SubFolders, and the colours and the folder index below are both read from FullPath.
+        StableFolderNode renamed = EnumerateStableFolders(_stableTreeRoot)
+            .First(node => ReferenceEquals(node.ViewModel, folder));
+        RewriteFolderSubtree(renamed, plan, isRenamedRoot: true);
 
         _expandedNodes.Clear();
         foreach (string expandedPath in result.Settings.TreeExpandedNodes)
@@ -104,10 +108,11 @@ public partial class ServerListViewModel
     }
 
     private static void RewriteFolderSubtree(
-        FolderViewModel folder,
+        StableFolderNode node,
         FolderRenamePlan plan,
         bool isRenamedRoot)
     {
+        FolderViewModel folder = node.ViewModel!;
         folder.FullPath = plan.Rewrite(folder.FullPath);
         if (isRenamedRoot)
         {
@@ -117,7 +122,7 @@ public partial class ServerListViewModel
                 : folder.FullPath;
         }
 
-        foreach (FolderViewModel child in folder.SubFolders)
+        foreach (StableFolderNode child in node.Children)
         {
             RewriteFolderSubtree(child, plan, isRenamedRoot: false);
         }
