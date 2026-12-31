@@ -24,6 +24,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Heimdall.Core.Discovery;
 using Heimdall.Core.Localization;
+using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
 using Heimdall.Core.Security;
 using Heimdall.Core.Ssh;
@@ -1683,9 +1684,23 @@ public sealed class SecNumCloudAuditEngine
             return (false, []);
         }
 
-        var results = await Task.WhenAll(DefaultSnmpCommunities.Select(community =>
-            UdpProbeEngine.QuerySnmpCommunityAsync(address, DefaultPorts.Snmp, community, SnmpTimeoutMs, ct)))
-            .ConfigureAwait(false);
+        // A socket error of one target (no route, for one) must not end the check for all of them.
+        async Task<CredCheckResult?> QueryAsync(string community)
+        {
+            try
+            {
+                return await UdpProbeEngine
+                    .QuerySnmpCommunityAsync(address, DefaultPorts.Snmp, community, SnmpTimeoutMs, ct)
+                    .ConfigureAwait(false);
+            }
+            catch (SocketException ex)
+            {
+                FileLogger.Debug($"SNMP query failed: {ex.SocketErrorCode}");
+                return null;
+            }
+        }
+
+        var results = await Task.WhenAll(DefaultSnmpCommunities.Select(QueryAsync)).ConfigureAwait(false);
 
         var accepted = DefaultSnmpCommunities
             .Where((_, index) => results[index] == CredCheckResult.Accepted)
