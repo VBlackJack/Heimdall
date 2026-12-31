@@ -77,4 +77,29 @@ public sealed class DnsRecordShapeTests
         Assert.Equal(DnsCheckStatus.Pass, result.Status);
         Assert.Equal("mail.example.com", result.DetailArgs[0]);
     }
+
+    // Through a gateway, dig +short prints nothing on SERVFAIL, so nslookup answers for it.
+    [Theory]
+    [InlineData("Server:\t\t127.0.0.53\nAddress:\t127.0.0.53#53\n\n** server can't find example.com: SERVFAIL")]
+    [InlineData("Server:\t\t10.0.0.53\nAddress:\t10.0.0.53#53\n\n** server can't find example.com: REFUSED")]
+    [InlineData(";; connection timed out; no servers could be reached")]
+    [InlineData(";; communications error to 10.0.0.53#53: timed out")]
+    public void Dnssec_ResolverDidNotAnswer_IsNotReportedAsMissing(string answer)
+    {
+        DnsCheckResult result = DnsSecurityEvaluationEngine.EvaluateDnssec(answer, answer);
+
+        Assert.Equal(DnsCheckStatus.Warn, result.Status);
+        Assert.Equal("ToolDnsSecDnssecNoAnswer", result.DetailKey);
+    }
+
+    [Fact]
+    public void Dnssec_NameThatDoesNotExist_StaysMissing()
+    {
+        const string answer =
+            "Server:\t\t10.0.0.53\nAddress:\t10.0.0.53#53\n\n** server can't find refused.example: NXDOMAIN";
+
+        DnsCheckResult result = DnsSecurityEvaluationEngine.EvaluateDnssec(answer, answer);
+
+        Assert.Equal("ToolDnsSecDnssecMissing", result.DetailKey);
+    }
 }

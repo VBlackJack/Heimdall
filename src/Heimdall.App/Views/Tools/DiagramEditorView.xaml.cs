@@ -19,6 +19,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Heimdall.App.Services;
 using Heimdall.App.Theming;
@@ -718,10 +719,35 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
             // The answer holds for this close only. A view moved into a split, or kept because
             // another pane refused, stays alive and its draft must outlive an exit.
-            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, _drafts.KeepWhenClosed);
+            WithdrawDiscardAfterClose(Dispatcher, _drafts);
         }
 
         return allowed;
+    }
+
+    /// <summary>
+    /// Withdraws the Discard answer once the close that asked for it is over, when the view turns
+    /// out to be still alive. A prompt of another pane in the same close pumps the queue, so the
+    /// withdrawal waits for the thread to leave its modal state.
+    /// </summary>
+    internal static void WithdrawDiscardAfterClose(Dispatcher dispatcher, DiagramDraftStore drafts)
+    {
+        _ = dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (!ComponentDispatcher.IsThreadModal)
+            {
+                drafts.KeepWhenClosed();
+                return;
+            }
+
+            void OnModalLeft(object? sender, EventArgs e)
+            {
+                ComponentDispatcher.LeaveThreadModal -= OnModalLeft;
+                WithdrawDiscardAfterClose(dispatcher, drafts);
+            }
+
+            ComponentDispatcher.LeaveThreadModal += OnModalLeft;
+        });
     }
 
     private void OnInsertLineClick(object sender, RoutedEventArgs e)

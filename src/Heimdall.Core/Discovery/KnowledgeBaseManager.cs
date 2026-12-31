@@ -212,6 +212,12 @@ public static class KnowledgeBaseManager
         foreach (var scanned in snapshot.Hosts)
         {
             var key = StorageKey(scanned.IpAddress, snapshot.NetworkKey);
+
+            // A scan that knows its network never reads the bare-address entry: left there, the
+            // same host is counted twice.
+            if (snapshot.NetworkKey is not null)
+                hosts.Remove(scanned.IpAddress);
+
             hosts.TryGetValue(key, out var existing);
             hosts[key] = MergeHost(existing, scanned, scanTime, source);
         }

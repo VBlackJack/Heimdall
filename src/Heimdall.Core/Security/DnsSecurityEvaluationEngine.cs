@@ -304,6 +304,15 @@ public static partial class DnsSecurityEvaluationEngine
          raw.Contains("nslookup: unrecognized option", StringComparison.OrdinalIgnoreCase) ||
          raw.Contains("nslookup: not found", StringComparison.OrdinalIgnoreCase));
 
+    // The tool asked and the resolver failed: that says nothing about what the zone holds.
+    private static bool GotNoAnswer(string? raw) =>
+        raw is not null &&
+        (raw.Contains(": SERVFAIL", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains(": REFUSED", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("connection timed out", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("no servers could be reached", StringComparison.OrdinalIgnoreCase) ||
+         raw.Contains("communications error", StringComparison.OrdinalIgnoreCase));
+
     // ── Evaluators ───────────────────────────────────────────────────
 
     /// <summary>
@@ -586,7 +595,8 @@ public static partial class DnsSecurityEvaluationEngine
 
     /// <summary>
     /// Evaluates DNSSEC presence from raw DNSKEY and (fallback) RRSIG responses.
-    /// A hit on either indicates DNSSEC is configured; both absent fails.
+    /// A hit on either indicates DNSSEC is configured; both absent fails, unless the query could
+    /// not be made or got no answer, which warns.
     /// </summary>
     public static DnsCheckResult EvaluateDnssec(string? dnskeyRaw, string? rrsigRaw)
     {
@@ -617,6 +627,16 @@ public static partial class DnsSecurityEvaluationEngine
                 DnsCheckStatus.Warn,
                 string.Empty,
                 "ToolDnsSecDnssecNotTested",
+                Array.Empty<string>());
+        }
+
+        if (GotNoAnswer(dnskeyRaw) || GotNoAnswer(rrsigRaw))
+        {
+            return new DnsCheckResult(
+                DnsCheckKind.Dnssec,
+                DnsCheckStatus.Warn,
+                string.Empty,
+                "ToolDnsSecDnssecNoAnswer",
                 Array.Empty<string>());
         }
 

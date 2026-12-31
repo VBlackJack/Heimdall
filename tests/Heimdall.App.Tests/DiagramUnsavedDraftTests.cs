@@ -15,8 +15,11 @@
  */
 
 using System.IO;
+using System.Windows.Interop;
+using System.Windows.Threading;
 using Heimdall.App.Services;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
+using Heimdall.App.Views.Tools;
 using Heimdall.Core.Models;
 
 namespace Heimdall.App.Tests;
@@ -171,8 +174,89 @@ public sealed partial class SessionCoordinatorPreMountTests
         SourceStatements.AssertStatementChain(
             canClose,
             "if (allowed && _document.IsDirty)",
-            "_ = Dispatcher.BeginInvoke(DispatcherPriority.Background, _drafts.KeepWhenClosed);");
+            "WithdrawDiscardAfterClose(Dispatcher, _drafts);");
     }
+
+    // Two dirty diagrams in one tab: the second prompt is modal and pumps the queue while the
+    // first answer is still waiting for the close.
+    [Fact]
+    public void UnsavedDrafts_TwoDiscardAnswersInOneClose_RemoveBothDrafts()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "heimdall-diagram-slots", Guid.NewGuid().ToString("N"));
+        try
+        {
+            RunOnStaThread(() =>
+            {
+                using DiagramDraftStore first = new(root);
+                using DiagramDraftStore second = new(root);
+                first.TryWrite(null, "first");
+                second.TryWrite(null, "second");
+
+                Answer(first);
+                ComponentDispatcher.PushModal();
+                try
+                {
+                    Pump();
+                }
+                finally
+                {
+                    ComponentDispatcher.PopModal();
+                }
+
+                Answer(second);
+            });
+
+            Assert.Empty(Directory.EnumerateFiles(root));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UnsavedDrafts_TheAnswerIsWithdrawnOnceTheModalPromptIsOverAndTheEditorStays()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "heimdall-diagram-slots", Guid.NewGuid().ToString("N"));
+        try
+        {
+            RunOnStaThread(() =>
+            {
+                using DiagramDraftStore kept = new(root);
+                kept.TryWrite(null, "still open");
+
+                Answer(kept);
+                ComponentDispatcher.PushModal();
+                try
+                {
+                    Pump();
+                }
+                finally
+                {
+                    ComponentDispatcher.PopModal();
+                }
+
+                Pump();
+            });
+
+            using DiagramDraftStore next = new(root);
+            Assert.Equal("still open", next.TryRead(null));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void Answer(DiagramDraftStore drafts)
+    {
+        drafts.DiscardWhenClosed(null);
+        DiagramEditorView.WithdrawDiscardAfterClose(Dispatcher.CurrentDispatcher, drafts);
+    }
+
+    // Runs everything queued at Background priority and above.
+    private static void Pump() =>
+        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
     // The view needs a live WebView2 host to be driven, so its two calls are read.
     [Fact]
