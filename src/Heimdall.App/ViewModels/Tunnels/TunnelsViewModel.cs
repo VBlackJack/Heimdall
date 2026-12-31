@@ -29,6 +29,7 @@ using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
+using Heimdall.Core.Security.Vault;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.StateMachine;
 using Heimdall.Ssh;
@@ -112,6 +113,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         public TunnelLifecycleState State { get; set; } = TunnelLifecycleState.Active;
         public int Attempts { get; set; }
         public string? LastError { get; set; }
+        public bool AwaitingUnlock { get; set; }
         public DateTime StartedAt { get; set; } = DateTime.UtcNow;
     }
     private AppSettings? _settingsSnapshot;
@@ -1044,6 +1046,11 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                     }
             }).ToList();
         }
+        catch (VaultLockedException) when (backgroundPrompts is not null)
+        {
+            // A background reconnect waits for the unlock: a failed result would cost an attempt.
+            throw;
+        }
         catch (Exception ex)
         {
             FileLogger.Warn($"[TunnelsViewModel] gateway chain setup failed: {ex.GetType().Name} HResult=0x{ex.HResult:X8}");
@@ -1433,6 +1440,24 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
 
     internal int SupervisedTunnelCount => _supervisedTunnels.Count;
 
+    /// <summary>
+    /// Restarts the supervision of the tunnels whose reconnect waits for the vault. Called after
+    /// a successful unlock.
+    /// </summary>
+    internal void ResumeReconnectsAwaitingUnlock()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // A tunnel closed while it waited has left the supervised set, so it is not here.
+        foreach (SupervisedTunnelEntry entry in _supervisedTunnels.Values.Where(e => e.AwaitingUnlock).ToList())
+        {
+            _ = SuperviseReconnectAsync(entry);
+        }
+    }
+
     internal void RegisterSupervision(NewTunnelDialogViewModel vm, TunnelInfo opened)
     {
         int key = opened.EffectiveTrackingKey;
@@ -1524,6 +1549,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         entry.ReconnectCts?.Dispose();
         entry.ReconnectCts = new CancellationTokenSource();
         CancellationToken ct = entry.ReconnectCts.Token;
+        entry.AwaitingUnlock = false;
 
         int maxAttempts = Math.Clamp(settings.TunnelAutoReconnectMaxAttempts, 1, 20);
         entry.State = TunnelLifecycleState.Reconnecting;
@@ -1607,6 +1633,15 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                return;
+            }
+            catch (VaultLockedException)
+            {
+                // Says nothing about the network: the entry stays Reconnecting until the unlock.
+                entry.AwaitingUnlock = true;
+                entry.Attempts = 0;
+                FileLogger.Info($"[TunnelsViewModel] Tunnel auto-reconnect deferred on port {DisplayPort(entry)}: vault locked");
+                RefreshList();
                 return;
             }
             catch (Exception ex)
