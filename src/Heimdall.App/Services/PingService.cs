@@ -53,6 +53,8 @@ public interface IPingService : IDisposable
 /// </summary>
 public sealed class PingService : IPingService
 {
+    private static readonly TimeSpan ReconnectTimeout = TimeSpan.FromSeconds(10);
+
     private SshGatewayDto? _gateway;
     private SshClient? _sshClient;
     private bool _disposed;
@@ -84,12 +86,49 @@ public sealed class PingService : IPingService
             EnsureValidTunnelHost(host);
         }
 
-        if (_sshClient is not null && _sshClient.IsConnected)
+        if (_gateway is null)
         {
-            return await PingViaTunnelAsync(host, seq, timestamp, timeoutMs, ct).ConfigureAwait(false);
+            return await PingDirectAsync(host, seq, timestamp, timeoutMs, ct).ConfigureAwait(false);
         }
 
-        return await PingDirectAsync(host, seq, timestamp, timeoutMs, ct).ConfigureAwait(false);
+        // A selected gateway is never replaced by the direct route: reconnect, or report the failure.
+        if (_sshClient is null || !_sshClient.IsConnected)
+        {
+            try
+            {
+                await ReconnectAsync(_gateway, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                var message = ex.InnerException?.Message ?? ex.Message;
+                return new PingProbeResult(seq, timestamp, -1, PingStatus.Error, 0, message, host);
+            }
+        }
+
+        return await PingViaTunnelAsync(host, seq, timestamp, timeoutMs, ct).ConfigureAwait(false);
+    }
+
+    private async Task ReconnectAsync(SshGatewayDto gateway, CancellationToken ct)
+    {
+        EndSession();
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(ReconnectTimeout);
+        var client = await ToolGatewayConnector.ConnectAsync(gateway, limit.Token).ConfigureAwait(false);
+
+        // The session may have been stopped while connecting: nothing would dispose this client.
+        if (ct.IsCancellationRequested || _disposed)
+        {
+            client.Dispose();
+            ct.ThrowIfCancellationRequested();
+            throw new ObjectDisposedException(nameof(PingService));
+        }
+
+        _sshClient = client;
     }
 
     public void EndSession()
