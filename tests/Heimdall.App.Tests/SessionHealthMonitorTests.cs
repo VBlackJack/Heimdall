@@ -256,8 +256,31 @@ public partial class SessionHealthMonitorTests
         await fixture.RunCycleAsync();
         Assert.True(fixture.Monitor.States.ContainsKey("srv-1"));
 
-        fixture.Monitor.Start(new AppSettings { SessionHealthMonitorEnabled = false });
+        fixture.Monitor.Start(new AppSettings { SessionHealthProbesEnabled = false });
         Assert.Empty(fixture.Monitor.States);
+    }
+
+    [Fact]
+    public void StartingWithDefaultSettings_ArmsNoTimerAndReadsNoInventory()
+    {
+        var probe = new FakeHealthProbe();
+        var fakeConfig = new FakeConfigManager(new ServerProfileDto
+        {
+            Id = "srv-1",
+            RemoteServer = "host",
+            ConnectionType = "SSH",
+            SshPort = 22
+        });
+        using var monitor = new SessionHealthMonitor(
+            fakeConfig,
+            probe,
+            policy: new SessionHealthMonitorPolicy(() => null));
+
+        monitor.Start(new AppSettings());
+
+        Assert.False(monitor.IsArmed);
+        Assert.Equal(0, fakeConfig.InventoryReads);
+        Assert.Equal(0, probe.CallCount);
     }
 
     [Fact]
@@ -278,7 +301,7 @@ public partial class SessionHealthMonitorTests
         var updates = new List<HealthStateChange>();
         fixture.Monitor.StatusChanged += updates.Add;
 
-        fixture.Monitor.Start(new AppSettings { SessionHealthMonitorEnabled = false });
+        fixture.Monitor.Start(new AppSettings { SessionHealthProbesEnabled = false });
 
         // The row kept its green dot: nothing told it the verdict was gone.
         HealthStateChange reset = Assert.Single(updates);
@@ -453,7 +476,7 @@ public partial class SessionHealthMonitorTests
         fixture.Monitor.Start(
             new AppSettings
             {
-                SessionHealthMonitorEnabled = true,
+                SessionHealthProbesEnabled = true,
                 SessionHealthCheckIntervalSeconds = 30
             },
             armTimer: false);
@@ -482,7 +505,7 @@ public partial class SessionHealthMonitorTests
         long lifecycleVersion = fixture.Monitor.LifecycleVersion;
         AppSettings unrelated = new()
         {
-            SessionHealthMonitorEnabled = true,
+            SessionHealthProbesEnabled = true,
             SessionHealthProbeTimeoutMs = 4321,
             DefaultTheme = "Light",
         };
@@ -501,7 +524,7 @@ public partial class SessionHealthMonitorTests
         long lifecycleVersion = fixture.Monitor.LifecycleVersion;
         AppSettings changed = new()
         {
-            SessionHealthMonitorEnabled = true,
+            SessionHealthProbesEnabled = true,
             SessionHealthCheckIntervalSeconds = new AppSettings().SessionHealthCheckIntervalSeconds + 30,
         };
 
@@ -542,7 +565,7 @@ public partial class SessionHealthMonitorTests
             webProbe: null,
             new ProfileLookup(configManager, shared.Provider),
             new SessionHealthMonitorPolicy(() => null));
-        monitor.Start(new AppSettings { SessionHealthMonitorEnabled = true }, armTimer: false);
+        monitor.Start(new AppSettings { SessionHealthProbesEnabled = true }, armTimer: false);
 
         await monitor.RunCycleAsync(CancellationToken.None);
 
@@ -574,7 +597,7 @@ public partial class SessionHealthMonitorTests
     private sealed class FakeConfigManager : IConfigManager
     {
         private readonly List<ServerProfileDto> _profiles;
-        private readonly AppSettings _settings = new() { SessionHealthMonitorEnabled = true };
+        private readonly AppSettings _settings = new() { SessionHealthProbesEnabled = true };
 
         public event Action<AppSettings>? SettingsChanged;
 
@@ -587,8 +610,13 @@ public partial class SessionHealthMonitorTests
 
         public void RaiseSettingsChanged(AppSettings settings) => SettingsChanged?.Invoke(settings);
 
+        public int InventoryReads { get; private set; }
+
         public Task<List<ServerProfileDto>> LoadServersAsync()
-            => Task.FromResult(_profiles.ToList());
+        {
+            InventoryReads++;
+            return Task.FromResult(_profiles.ToList());
+        }
 
         public Task<AppSettings> LoadSettingsAsync() => Task.FromResult(_settings);
 
@@ -741,7 +769,7 @@ public partial class SessionHealthMonitorTests
         {
             _configManager = configManager;
             Monitor = new SessionHealthMonitor(configManager, probe, webProbe, policy: new SessionHealthMonitorPolicy(() => null));
-            Monitor.Start(new AppSettings { SessionHealthMonitorEnabled = true }, armTimer: false);
+            Monitor.Start(new AppSettings { SessionHealthProbesEnabled = true }, armTimer: false);
         }
 
         public Task RunCycleAsync() => Monitor.RunCycleAsync(CancellationToken.None);

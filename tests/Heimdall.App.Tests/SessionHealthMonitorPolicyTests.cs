@@ -64,13 +64,13 @@ public sealed class SessionHealthMonitorPolicyTests : IDisposable
 
     private static AppSettings On(int intervalSeconds = 60) => new()
     {
-        SessionHealthMonitorEnabled = true,
+        SessionHealthProbesEnabled = true,
         SessionHealthCheckIntervalSeconds = intervalSeconds,
     };
 
     private static AppSettings Off() => new()
     {
-        SessionHealthMonitorEnabled = false,
+        SessionHealthProbesEnabled = false,
         SessionHealthCheckIntervalSeconds = 60,
     };
 

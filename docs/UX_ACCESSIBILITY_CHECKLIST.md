@@ -39,7 +39,7 @@ Use this checklist for every new tool and during significant UX refactors.
 - The filter result count is a hint `TextBlock` that collapses to 0 height when no filter is active; the toolbar row only grows when there is something to show.
 - Icon-only sidebar actions keep localized tooltips and `AutomationProperties.Name`.
 - Long session names preserve the leading identifier; tooltips expose the full `DisplayName`.
-- The status dot on each row reflects either the active session state or, when disconnected, the reachability verdict from `SessionHealthMonitor` (green=Up, red=Down, orange=Probing, gray=Unknown).
+- The status dot on each row reflects either the active session state or, when disconnected, the reachability verdict from `SessionHealthMonitor` (green=Up, red=Down, orange=Probing, gray=Unknown). The probes are off by default (`Settings > Advanced > Diagnostics` turns them on, and they stay on): a disconnected row then keeps a gray ring, and its tooltip and spoken name give the connection state. **Test reachability** in the right-click menu checks one session on demand.
 
 ## Contrast And Color
 

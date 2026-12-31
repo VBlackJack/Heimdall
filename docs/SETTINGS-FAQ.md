@@ -320,7 +320,14 @@ gateways, so that a firewall or the server does not drop an idle connection.
 
 ## Background probes
 
-**Enable background reachability probes** - Heimdall periodically opens a TCP connection to
+**Enable background reachability probes** - off by default. To turn it on, tick the box in
+`Settings > Advanced > Diagnostics` and save; it then stays on. Installations that had the probes on
+before this default changed are switched off once, and ticking the box again keeps them. While they
+are off, the ring of a session that is not connected stays grey and its tooltip gives the session
+state; **Test reachability** in the session's right-click menu checks one session on demand and
+shows the result in the status bar.
+
+When the probes are on, Heimdall periodically opens a TCP connection to
 each configured server to colour the dot in the session tree. Servers reached through an SSH
 gateway (set on the session or inherited from its folder's defaults) or through an RD Gateway are
 not probed, since from your machine they would always look down; their ring's tooltip says "Behind
@@ -329,8 +336,12 @@ one short connection per interval from your machine even when you are not connec
 a connection attempt and it does not authenticate.
 
 **Check interval**, **Probe timeout** and **Max concurrent probes** control how often, how long
-and how many at a time. Turn the whole thing off if you manage many servers and the noise in
+and how many at a time. Leave the whole thing off if you manage many servers and the noise in
 their logs matters more to you than the status dots.
+
+An administrator who wants the probes on for new users writes
+`"sessionHealthProbesEnabled": true` in `config/settings.default.json`, which is read at first start
+and by a reset to defaults. The former key, `sessionHealthMonitorEnabled`, has no effect.
 
 An administrator can forbid the probes for every user of a machine, a shared jump host for
 example. The switch then shows off and greyed out, with a line saying your organisation set it. In

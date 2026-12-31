@@ -114,13 +114,16 @@ public sealed partial class ServerListSelectionTests
     {
         await using var fixture = await ServerListSelectionFixture.CreateAsync(
             withHealthMonitor: true);
+        SessionHealthMonitor monitor = Assert.IsType<SessionHealthMonitor>(
+            fixture.HealthMonitor);
+        // Probes on and driven by hand: with no timer armed, only the cycles below publish.
+        AppSettings settings = new() { SessionHealthProbesEnabled = true };
+        monitor.Start(settings, armTimer: false);
         await fixture.LoadServersAsync(
-            new AppSettings(),
+            settings,
             CreateServer("health-1", "health-1", string.Empty),
             CreateServer("health-2", "health-2", string.Empty),
             CreateServer("health-3", "health-3", string.Empty));
-        SessionHealthMonitor monitor = Assert.IsType<SessionHealthMonitor>(
-            fixture.HealthMonitor);
         List<Action> queued = [];
         fixture.Dispatcher.InvokeAsyncActionHandler = queued.Add;
 

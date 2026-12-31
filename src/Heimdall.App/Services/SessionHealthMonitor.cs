@@ -107,7 +107,7 @@ public sealed class SessionHealthMonitor : IDisposable
     /// <summary>
     /// Boots the monitor with the given settings snapshot. Safe to call repeatedly;
     /// each call cancels the in-flight cycle and re-arms the sequential scheduler
-    /// with the new interval. When <see cref="AppSettings.SessionHealthMonitorEnabled"/>
+    /// with the new interval. When <see cref="AppSettings.SessionHealthProbesEnabled"/>
     /// is false, or the organisation forbids the probes, the scheduler stays stopped and existing
     /// state is cleared.
     /// </summary>
@@ -270,7 +270,7 @@ public sealed class SessionHealthMonitor : IDisposable
 
     /// <summary>The user's switch, unless the organisation forbids the probes.</summary>
     private bool IsEffectivelyOn(AppSettings settings)
-        => settings.SessionHealthMonitorEnabled && !_policy.IsForbidden;
+        => settings.SessionHealthProbesEnabled && !_policy.IsForbidden;
 
     private static int IntervalSecondsOf(AppSettings settings) => Math.Max(
         SettingRanges.Of(nameof(AppSettings.SessionHealthCheckIntervalSeconds)).Min,

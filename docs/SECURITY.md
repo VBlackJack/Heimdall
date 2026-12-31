@@ -1068,8 +1068,15 @@ everything that resembles a pack's tools. Known limits:
 
 ### Reachability probes machine policy
 
-Heimdall colours the dot of each session by opening a connection to its server at a regular
-interval (see *Background probes* in
+Background reachability probes are off by default: the user turns them on in
+`Settings > Advanced > Diagnostics`, the choice then stays, and **Test reachability** in a session's
+right-click menu checks one session on demand. Installations that had them on before this default
+changed are switched off once. An administrator who wants them on for new users writes
+`"sessionHealthProbesEnabled": true` in `config/settings.default.json`; the former key,
+`sessionHealthMonitorEnabled`, has no effect.
+
+When they are on, Heimdall colours the dot of each session by opening a connection to its server at
+a regular interval (see *Background probes* in
 [SETTINGS-FAQ.md](SETTINGS-FAQ.md#background-probes)). On a jump host shared by several people,
 every running Heimdall probes its own list of sessions, all day and from one address. Sessions
 behind a gateway, and WinRM, Citrix and local shell sessions, are never probed. An organisation can
@@ -1093,7 +1100,7 @@ One line in the log says what applies, at startup and each time one of its value
 Background reachability probes: off; set by: organisation; interval: 60 s; targets: 0
 ```
 
-`set by` is `user` or `organisation`, and `targets` is how many sessions are probed at each
+`set by` is `user` (the default included) or `organisation`, and `targets` is how many sessions are probed at each
 interval. The line never names a host, a user or a session.
 
 To recognise a probe in a server's or a firewall's log: it opens a connection to the session's own
