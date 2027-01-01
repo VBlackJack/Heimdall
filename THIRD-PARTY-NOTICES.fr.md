@@ -14,7 +14,8 @@
 
 Heimdall est distribué sous licence Apache 2.0 (voir [LICENSE](LICENSE)). Il
 redistribue les composants tiers listés ci-dessous, chacun sous sa propre licence.
-Ce fichier couvre ce qui est livré à l'utilisateur. Les composants servant
+Ce fichier couvre ce qui est livré à l'utilisateur, et il est livré avec
+Heimdall, à côté des textes de licence du dossier [licenses](licenses). Les composants servant
 uniquement à construire ou à tester Heimdall figurent à part, en fin de fichier,
 et ne sont pas redistribués.
 

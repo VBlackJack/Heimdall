@@ -14,7 +14,8 @@
 
 Heimdall se distribuye bajo la licencia Apache 2.0 (véase [LICENSE](LICENSE)).
 Redistribuye los componentes de terceros que se indican a continuación, cada uno
-bajo su propia licencia. Este archivo abarca lo que se entrega al usuario. Los
+bajo su propia licencia. Este archivo abarca lo que se entrega al usuario, y se
+entrega con Heimdall, junto a los textos de licencia de la carpeta [licenses](licenses). Los
 componentes utilizados únicamente para compilar o probar Heimdall se enumeran
 por separado al final y no se redistribuyen.
 
