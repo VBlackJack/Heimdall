@@ -3059,6 +3059,7 @@
   "SshPlinkInteractivePromptRefused": "Le serveur demande plus que ce que Heimdall peut fournir pour cette session (un second facteur, une phrase secr\u00e8te de cl\u00e9 ou un nouveau mot de passe) : la connexion a \u00e9t\u00e9 arr\u00eat\u00e9e.",
   "SshSessionEndedMessage": "Session termin\u00e9e.",
   "SshTerminalDisconnectMarker": "[Session termin\u00e9e : {0}]",
+  "SshTerminalInputNotSent": "Saisie non envoy\u00e9e : le serveur ne lit pas.",
   "SshDisconnectRemoteShellExited": "Le shell distant s'est termin\u00e9.",
   "SshDisconnectProcessExited": "Le processus s'est termin\u00e9 avec le code {0}",
   "StatusMacroExpectTimedOut": "Attente de macro expir\u00e9e apr\u00e8s {0} ms",

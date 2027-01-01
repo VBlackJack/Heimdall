@@ -3061,6 +3061,7 @@
   "SshPlinkInteractivePromptRefused": "El servidor pide m\u00e1s de lo que Heimdall puede responder en esta sesi\u00f3n (un segundo factor, una frase de contrase\u00f1a de clave o una contrase\u00f1a nueva), por lo que se detuvo el inicio de sesi\u00f3n.",
   "SshSessionEndedMessage": "Sesi\u00f3n finalizada.",
   "SshTerminalDisconnectMarker": "[Sesi\u00f3n finalizada: {0}]",
+  "SshTerminalInputNotSent": "Entrada no enviada: el servidor no est\u00e1 leyendo.",
   "SshDisconnectRemoteShellExited": "El shell remoto termin\u00f3.",
   "SshDisconnectProcessExited": "El proceso termin\u00f3 con el c\u00f3digo {0}",
   "StatusMacroExpectTimedOut": "Se agot\u00f3 el tiempo de espera de la macro tras {0} ms",
