@@ -183,7 +183,14 @@ public sealed class PrivilegedMountRefusalSentenceTests
             string body = "#!/bin/sh\n" + lines
                 + "me=$(dirname \"$0\"); IFS=:; for e in $PATH; do [ \"$e\" = \"$me\" ] && continue; "
                 + "[ -x \"$e/" + name + "\" ] && exec \"$e/" + name + "\" \"$@\"; done; exit 127\n";
-            File.WriteAllText(Path.Combine(fakes, name), body, new UTF8Encoding(false));
+            string path = Path.Combine(fakes, name);
+            File.WriteAllText(path, body, new UTF8Encoding(false));
+
+            // Without the execute bit the search skips the fake and runs the real tool.
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
         }
 
         public Task<Run> ShellAsync(string script) => StartAsync(["-c", "umask 022; " + script], target: null);
