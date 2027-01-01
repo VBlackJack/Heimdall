@@ -623,6 +623,27 @@ public sealed class SessionLogServiceTests : IDisposable
             .And.BeLessThan(content.IndexOf("SessionLogOutputDropped", StringComparison.Ordinal));
     }
 
+    // The refused output belongs to the session: its marker comes before the footer that ends it.
+    [Fact]
+    public void Close_DroppedOutputMarker_ComesBeforeTheFooter()
+    {
+        const int SmallFileBytes = 64;
+        string root = NewTempDirectory();
+        using SessionLogService service = CreateService(
+            root,
+            new SessionLogOptions(MaxFileBytes: SmallFileBytes * 16, FlushIntervalMs: ManualFlushIntervalMs));
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes(new string('z', SmallFileBytes * 100)));
+        service.StopSession("s1");
+
+        string content = string.Concat(Directory.GetFiles(root).Order().Select(ReadAllSharedText));
+        content.IndexOf("SessionLogOutputDropped", StringComparison.Ordinal).Should().BeGreaterThan(0)
+            .And.BeLessThan(content.IndexOf("FOOTER", StringComparison.Ordinal));
+    }
+
     private sealed class FaultInjectingStreamController
     {
         private readonly int _exhaustionThreshold;
