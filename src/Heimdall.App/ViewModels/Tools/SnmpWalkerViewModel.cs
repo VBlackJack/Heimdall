@@ -29,6 +29,9 @@ namespace Heimdall.App.ViewModels.Tools;
 /// </summary>
 public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
 {
+    /// <summary>The exit status a shell gives for a command it does not have.</summary>
+    private const int ShellCommandNotFoundStatus = 127;
+
     private readonly ISnmpWalkerService _service;
     private readonly List<SnmpEntry> _entries = [];
     private readonly List<CommunityResult> _communityResults = [];
@@ -160,6 +163,16 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 SetErrorText(timeoutText);
                 SetStatus(timeoutText);
             }
+        }
+        catch (SnmpWalkFailedException failure)
+        {
+            lock (_lock)
+            {
+                _entries.Clear();
+                _entries.AddRange(failure.Entries);
+            }
+
+            ShowWalkFailure(failure);
         }
         catch (OperationCanceledException)
         {
@@ -344,6 +357,27 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
     {
         ErrorText = error.Value;
         _errorRecipe = error;
+    }
+
+    // A walk that failed with rows keeps them and says it is not complete.
+    private void ShowWalkFailure(SnmpWalkFailedException failure)
+    {
+        string Reason() => failure.ExitStatus == ShellCommandNotFoundStatus
+            ? Lk("ToolSnmpErrorNoSnmpwalk")
+            : failure.Detail.Length > 0
+                ? failure.Detail
+                : string.Format(Lk("ToolSnmpErrorExitStatus"), failure.ExitStatus);
+
+        if (failure.Entries.Count == 0)
+        {
+            SetError(() => string.Format(Lk("ToolSnmpErrorConnection"), Reason()));
+            return;
+        }
+
+        var text = new LocalizedText(() => string.Format(Lk("ToolSnmpErrorIncomplete"), Reason()));
+        ShowError = true;
+        SetErrorText(text);
+        SetStatus(text);
     }
 
     private void SetProgressStatus(int count)

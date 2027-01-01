@@ -56,6 +56,21 @@ public interface ISnmpWalkerService
 }
 
 /// <summary>
+/// The gateway's <c>snmpwalk</c> ended in failure. <see cref="Entries"/> holds what it printed
+/// first, and <see cref="Detail"/> the first line that is not an entry.
+/// </summary>
+public sealed class SnmpWalkFailedException(
+    IReadOnlyList<SnmpEntry> entries, int exitStatus, string detail)
+    : Exception(detail)
+{
+    public IReadOnlyList<SnmpEntry> Entries { get; } = entries;
+
+    public int ExitStatus { get; } = exitStatus;
+
+    public string Detail { get; } = detail;
+}
+
+/// <summary>
 /// The communities could not be tried through the gateway: it was not reached, or it has no
 /// <c>snmpget</c>. This says nothing about the device.
 /// </summary>
@@ -225,7 +240,6 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
 
         return await Task.Run(async () =>
         {
-            var entries = new List<SnmpEntry>();
             using var client = await ToolGatewayConnector.ConnectAsync(_gateway, ct).ConfigureAwait(false);
             try
             {
@@ -235,29 +249,7 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
                 cmd.CommandTimeout = TimeSpan.FromSeconds(30);
                 var output = cmd.Execute()?.Trim();
 
-                if (string.IsNullOrWhiteSpace(output))
-                {
-                    return (IReadOnlyList<SnmpEntry>)entries;
-                }
-
-                foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var parsed = SnmpCodec.ParseSnmpWalkLine(line.Trim());
-                    if (parsed is null)
-                    {
-                        continue;
-                    }
-
-                    entries.Add(parsed);
-                    onProgress?.Invoke(new SnmpWalkProgress
-                    {
-                        EntryCount = entries.Count,
-                        LatestEntry = parsed,
-                    });
-                }
-
-                return (IReadOnlyList<SnmpEntry>)entries;
+                return ReadWalkOutput(output, cmd.ExitStatus, onProgress, ct);
             }
             finally
             {
@@ -271,6 +263,42 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
                 }
             }
         }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads what the gateway's <c>snmpwalk</c> printed.</summary>
+    internal static IReadOnlyList<SnmpEntry> ReadWalkOutput(
+        string? output,
+        int? exitStatus,
+        Action<SnmpWalkProgress>? onProgress,
+        CancellationToken ct)
+    {
+        var entries = new List<SnmpEntry>();
+        var detail = string.Empty;
+        foreach (var line in (output ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            ct.ThrowIfCancellationRequested();
+            var parsed = SnmpCodec.ParseSnmpWalkLine(line.Trim());
+            if (parsed is null)
+            {
+                if (detail.Length == 0)
+                {
+                    detail = line.Trim();
+                }
+
+                continue;
+            }
+
+            entries.Add(parsed);
+            onProgress?.Invoke(new SnmpWalkProgress
+            {
+                EntryCount = entries.Count,
+                LatestEntry = parsed,
+            });
+        }
+
+        return exitStatus is { } status && status != 0
+            ? throw new SnmpWalkFailedException(entries, status, detail)
+            : entries;
     }
 
     public async Task<IReadOnlyList<CommunityResult>> TestCommunitiesAsync(
