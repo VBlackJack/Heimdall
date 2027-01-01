@@ -41,6 +41,7 @@ public sealed partial class SshKeyRotationDialogViewModel
         string FullNewPrivatePath,
         GeneratedSshKeyPair Pair,
         string NewKeyPassphrase,
+        string? SealedNewKeyPassphrase,
         int TargetPort,
         string ConnectHost,
         int ConnectPort,
@@ -298,7 +299,6 @@ public sealed partial class SshKeyRotationDialogViewModel
         public async Task<ProfileSaveResult> SaveProfilesAsync(IReadOnlyList<string> otherProfileIds)
         {
             owner.AppendStep(Localizer["SshKeyRotateStepSave"]);
-            string? encryptedPassphrase = ProtectedPassphrase();
             HashSet<string> confirmed = new(otherProfileIds, StringComparer.Ordinal);
             bool removalPlanned = owner.RemoveOldKeyFromServer && owner._oldPublicKeyLine is not null;
 
@@ -312,12 +312,11 @@ public sealed partial class SshKeyRotationDialogViewModel
                     removalPlanned,
                     _groupDefaults,
                     context.FullNewPrivatePath,
-                    encryptedPassphrase)).ConfigureAwait(true);
+                    context.SealedNewKeyPassphrase)).ConfigureAwait(true);
         }
 
         public async Task<GatewaySaveResult> SaveGatewaysAsync(IReadOnlyList<string> gatewayIds)
         {
-            string? encryptedPassphrase = ProtectedPassphrase();
             HashSet<string> confirmed = new(gatewayIds, StringComparer.Ordinal);
             GatewaySaveResult result = new(true, 0, false);
 
@@ -329,7 +328,7 @@ public sealed partial class SshKeyRotationDialogViewModel
                     owner._oldPublicKeyLine,
                     confirmed,
                     context.FullNewPrivatePath,
-                    encryptedPassphrase)).ConfigureAwait(true);
+                    context.SealedNewKeyPassphrase)).ConfigureAwait(true);
 
             return result;
         }
@@ -346,9 +345,5 @@ public sealed partial class SshKeyRotationDialogViewModel
                     cancellationToken)
                 .ConfigureAwait(true);
         }
-
-        private string? ProtectedPassphrase() => string.IsNullOrEmpty(context.NewKeyPassphrase)
-            ? null
-            : CredentialProtector.Protect(context.NewKeyPassphrase);
     }
 }
