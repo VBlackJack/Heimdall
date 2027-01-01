@@ -25,6 +25,13 @@ namespace Heimdall.App.Tests;
 
 public sealed class FileShareServiceTests : IDisposable
 {
+    /// <summary>
+    /// One past the last TCP port: HttpListener refuses it whatever the rights of the process.
+    /// A port held on the loopback addresses would not stop an elevated process, which is
+    /// granted the network prefix beside such a listener.
+    /// </summary>
+    private const int UnusableHttpPort = IPEndPoint.MaxPort + 1;
+
     private readonly string _testDir;
 
     public FileShareServiceTests()
@@ -179,13 +186,13 @@ public sealed class FileShareServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task StartAsync_WithTheHttpPortHeld_ReturnsFalseAndRaisesNothing()
+    public async Task StartAsync_WithAnUnusableHttpPort_ReturnsFalseAndRaisesNothing()
     {
         await using var service = new FileShareService();
         bool raised = false;
         service.SharingStarted += (_, _) => raised = true;
         AppSettings settings = CreateSettings(enableTftp: false);
-        using TcpPortHolder holder = new(settings.EphemeralHttpPort);
+        settings.EphemeralHttpPort = UnusableHttpPort;
 
         bool started = await service.StartAsync(_testDir, settings);
 
@@ -197,13 +204,13 @@ public sealed class FileShareServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task StartAsync_WithTheHttpPortHeldAndTftpOn_PublishesNoHttpAddress()
+    public async Task StartAsync_WithAnUnusableHttpPortAndTftpOn_PublishesNoHttpAddress()
     {
         await using var service = new FileShareService { TftpBindAddress = IPAddress.Loopback };
         FileShareStartedEventArgs? startedArgs = null;
         service.SharingStarted += (_, args) => startedArgs = args;
         AppSettings settings = CreateSettings(enableTftp: true);
-        using TcpPortHolder holder = new(settings.EphemeralHttpPort);
+        settings.EphemeralHttpPort = UnusableHttpPort;
 
         bool started = await service.StartAsync(_testDir, settings);
 
@@ -242,27 +249,6 @@ public sealed class FileShareServiceTests : IDisposable
         else
         {
             Assert.Null(startedArgs.UrlAclCommand);
-        }
-    }
-
-    /// <summary>Another program holding the HTTP port on this PC, loopback only.</summary>
-    private sealed class TcpPortHolder : IDisposable
-    {
-        private readonly TcpListener _v4;
-        private readonly TcpListener _v6;
-
-        public TcpPortHolder(int port)
-        {
-            _v4 = new TcpListener(IPAddress.Loopback, port) { ExclusiveAddressUse = true };
-            _v4.Start();
-            _v6 = new TcpListener(IPAddress.IPv6Loopback, port) { ExclusiveAddressUse = true };
-            _v6.Start();
-        }
-
-        public void Dispose()
-        {
-            _v4.Stop();
-            _v6.Stop();
         }
     }
 
