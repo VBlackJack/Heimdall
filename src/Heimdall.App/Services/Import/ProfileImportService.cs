@@ -384,6 +384,9 @@ public sealed class ProfileImportService(
             // Each replacement of this batch, with the saved profile whose place it took.
             Dictionary<ServerProfileDto, ServerProfileDto> replacedProfiles = new(ReferenceEqualityComparer.Instance);
 
+            // Each profile this batch wrote, with the row of the file it came from.
+            Dictionary<ServerProfileDto, string> writtenRows = new(ReferenceEqualityComparer.Instance);
+
             foreach (RdpImportSelectionEntry selectionEntry in selection.Entries)
             {
                 ct.ThrowIfCancellationRequested();
@@ -402,6 +405,26 @@ public sealed class ProfileImportService(
 
                 var candidate = CloneProfile(previewEntry.Candidate);
                 var existingIndex = FindExistingProfileIndex(inventory, candidate);
+
+                // A row the preview showed as clean carries a choice nobody was shown, and one row
+                // of a file may not overwrite what another wrote: either is a profile of its own.
+                // The same row listed twice loses nothing, so it may replace itself.
+                var row = JsonSerializer.Serialize(previewEntry.Candidate);
+                if (existingIndex >= 0
+                    && (!previewEntry.HasNameConflict
+                        || (selectionEntry.ConflictResolution == RdpConflictResolution.Replace
+                            && writtenRows.TryGetValue(inventory[existingIndex], out var writtenRow)
+                            && !string.Equals(writtenRow, row, StringComparison.Ordinal))))
+                {
+                    if (inventory.Any(server => string.Equals(server.DisplayName, candidate.DisplayName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        candidate.DisplayName = ImportAutoRename.Build(candidate.DisplayName, inventory, _localizer);
+                        renamedCount++;
+                    }
+
+                    existingIndex = -1;
+                }
+
                 if (existingIndex >= 0)
                 {
                     switch (selectionEntry.ConflictResolution)
@@ -430,6 +453,7 @@ public sealed class ProfileImportService(
                             }
 
                             replacedProfiles[candidate] = saved;
+                            writtenRows[candidate] = row;
                             inventory[existingIndex] = candidate;
                             appliedServers.Add(candidate);
                             replacedCount++;
@@ -438,6 +462,7 @@ public sealed class ProfileImportService(
                         case RdpConflictResolution.AutoRename:
                             candidate.Id = BuildUniqueId(candidate.Id, inventory);
                             candidate.DisplayName = ImportAutoRename.Build(candidate.DisplayName, inventory, _localizer);
+                            writtenRows[candidate] = row;
                             inventory.Add(candidate);
                             appliedServers.Add(candidate);
                             importedCount++;
@@ -447,6 +472,7 @@ public sealed class ProfileImportService(
                 }
 
                 candidate.Id = BuildUniqueId(candidate.Id, inventory);
+                writtenRows[candidate] = row;
                 inventory.Add(candidate);
                 appliedServers.Add(candidate);
                 importedCount++;

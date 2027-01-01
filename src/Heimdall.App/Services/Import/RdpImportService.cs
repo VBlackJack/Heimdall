@@ -250,6 +250,9 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
             var passwordsClearedCount = 0;
             var sanitized = new List<ImportedItemSanitization>();
 
+            // The profiles this batch wrote: a later file may not overwrite one of them.
+            HashSet<ServerProfileDto> writtenProfiles = new(ReferenceEqualityComparer.Instance);
+
             foreach (RdpImportSelectionEntry selectionEntry in selection.Entries)
             {
                 ct.ThrowIfCancellationRequested();
@@ -285,6 +288,11 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
                         ? selectionEntry.ConflictResolution
                         : RdpConflictResolution.AutoRename;
 
+                    if (resolution == RdpConflictResolution.Replace && writtenProfiles.Contains(inventory[existingIndex]))
+                    {
+                        resolution = RdpConflictResolution.AutoRename;
+                    }
+
                     switch (resolution)
                     {
                         case RdpConflictResolution.Skip:
@@ -306,6 +314,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
                                 IReadOnlyList<ImportedTrustFlag> turnedOn = ImportedTrustFlags.ResetTurnedOn(existing, replaced);
                                 AddSanitized(sanitized, replaced.DisplayName, turnedOn);
                                 inventory[existingIndex] = replaced;
+                                writtenProfiles.Add(replaced);
                             }
 
                             replacedCount++;
@@ -317,6 +326,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
                                 var renamed = CloneCandidate(previewEntry.Candidate);
                                 renamed.DisplayName = ImportAutoRename.Build(renamed.DisplayName, inventory, _localizer);
                                 inventory.Add(renamed);
+                                writtenProfiles.Add(renamed);
                                 AddSanitized(sanitized, renamed.DisplayName, previewEntry.ResetTrustFlags);
                                 importedCount++;
                                 renamedCount++;
@@ -328,6 +338,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
 
                 var candidate = CloneCandidate(previewEntry.Candidate);
                 inventory.Add(candidate);
+                writtenProfiles.Add(candidate);
                 AddSanitized(sanitized, candidate.DisplayName, previewEntry.ResetTrustFlags);
                 importedCount++;
                 LogImport(previewEntry, "imported");
