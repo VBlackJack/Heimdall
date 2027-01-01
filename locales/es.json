@@ -6016,7 +6016,7 @@
   "ToolCmdLibValidationDescMaxLength": "La descripci\u00f3n no puede superar los 2000 caracteres.",
   "ToolCmdLibValidationNotesMaxLength": "Las notas no pueden superar los 5000 caracteres.",
   "ToolCmdLibValidationTagsMaxCount": "No puede haber m\u00e1s de 20 etiquetas.",
-  "ToolCmdLibValidationExamplesMaxCount": "No puede haber m\u00e1s de 10 ejemplos.",
+  "ToolCmdLibValidationExamplesMaxCount": "No puede haber m\u00e1s de 10 ejemplos por lista.",
   "ToolCmdLibValidationLinksMaxCount": "No puede haber m\u00e1s de 10 enlaces.",
   "ToolCmdLibFavoriteAdd": "A\u00f1adir a favoritos",
   "ToolCmdLibFavoriteRemove": "Quitar de favoritos",
