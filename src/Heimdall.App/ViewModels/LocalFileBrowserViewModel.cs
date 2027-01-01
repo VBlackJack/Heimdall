@@ -610,6 +610,12 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         List<(string SourcePath, IReadOnlyList<LocalPasteOp> Operations)> plannedRoots = plan.Roots;
         List<LocalPasteOp> operations = [.. plannedRoots.SelectMany(root => root.Operations)];
 
+        // Stopped by the exit: no dialog, which could open over a locked workspace.
+        if (run.CancelledByExit)
+        {
+            return;
+        }
+
         foreach ((string sourceName, string message) in plan.Errors)
         {
             string errorMessage = string.Format(L10n("FileBrowserPasteError"), sourceName, message);
@@ -677,6 +683,16 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         if (report.Failures.Count > 0)
         {
             FileLogger.Warn($"[LocalFileBrowser] paste could not copy {report.Failures.Count} item(s)");
+        }
+
+        // Stopped by the exit: the failures are only logged, and the pane is on its way out.
+        if (run.CancelledByExit)
+        {
+            return;
+        }
+
+        if (report.Failures.Count > 0)
+        {
             dialogService.ShowError(title, BuildPasteIncompleteText(report));
         }
 
@@ -741,6 +757,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     private sealed class PasteRun(LocalFileBrowserViewModel owner, LocalCopyOperation copy) : IDisposable
     {
         public CancellationToken Token => copy.Token;
+
+        public bool CancelledByExit => copy.CancelledByExit;
 
         public void Dispose() => owner.EndPaste(copy);
     }

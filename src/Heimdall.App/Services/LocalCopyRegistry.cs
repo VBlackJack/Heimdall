@@ -51,7 +51,10 @@ public sealed class LocalCopyRegistry
         return operation;
     }
 
-    /// <summary>Cancels every running copy; the task ends when each has cleaned up after itself.</summary>
+    /// <summary>
+    /// Cancels every running copy because the application exits; the task ends when each has cleaned
+    /// up after itself.
+    /// </summary>
     internal Task CancelAllAsync()
     {
         LocalCopyOperation[] running;
@@ -62,7 +65,7 @@ public sealed class LocalCopyRegistry
 
         foreach (LocalCopyOperation operation in running)
         {
-            operation.Cancel();
+            operation.CancelForExit();
         }
 
         return Task.WhenAll(running.Select(operation => operation.Completion));
@@ -92,7 +95,16 @@ internal sealed class LocalCopyOperation : IDisposable
 
     public Task Completion => _completion.Task;
 
+    /// <summary>Whether the exit stopped this copy, which then has nothing left to show.</summary>
+    public bool CancelledByExit { get; private set; }
+
     public void Cancel() => _source.Cancel();
+
+    public void CancelForExit()
+    {
+        CancelledByExit = true;
+        Cancel();
+    }
 
     public void Dispose()
     {
