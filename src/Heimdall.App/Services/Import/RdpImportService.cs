@@ -330,7 +330,7 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
                                 AddSanitized(sanitized, renamed.DisplayName, previewEntry.ResetTrustFlags);
                                 importedCount++;
                                 renamedCount++;
-                                LogImport(previewEntry, $"renamed to '{renamed.DisplayName}'");
+                                LogImport(previewEntry, "renamed");
                                 continue;
                             }
                     }
@@ -872,7 +872,6 @@ public sealed class RdpImportService(IConfigManager configManager, LocalizationM
     {
         Core.Logging.FileLogger.Info(
             $"[RdpImport] {Path.GetFileName(previewEntry.SourceFilePath)} {action}: " +
-            $"{previewEntry.UnknownKeyCount} unknown key(s), {previewEntry.SkippedMappings.Count} skipped mapping(s), " +
-            $"passwordBlob={previewEntry.HasPasswordBlob}.");
+            $"{previewEntry.UnknownKeyCount} unknown key(s), {previewEntry.SkippedMappings.Count} skipped mapping(s).");
     }
 }
