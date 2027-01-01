@@ -18,6 +18,7 @@ using System.Data;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Heimdall.Core.Recipes;
 using Heimdall.Core.Security;
@@ -40,6 +41,13 @@ public sealed class TabularOutput
     private const char Quote = '"';
 
     private const char CellSeparator = '\t';
+
+    // The text goes to a read-only box and the clipboard, never to HTML: the characters stay as printed.
+    private static readonly JsonSerializerOptions PrettyJson = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private TabularOutput(DataTable? table, string text)
     {
@@ -101,8 +109,7 @@ public sealed class TabularOutput
             if (doc.RootElement.ValueKind != JsonValueKind.Array)
             {
                 // Pretty-print non-array JSON
-                string pretty = JsonSerializer.Serialize(
-                    doc.RootElement, new JsonSerializerOptions { WriteIndented = true });
+                string pretty = JsonSerializer.Serialize(doc.RootElement, PrettyJson);
                 return AsText(pretty);
             }
 
