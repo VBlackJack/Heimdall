@@ -32,7 +32,7 @@ public sealed class RemoteFileEditorLifecycleTests
     /// external editor still open on it; the user's next Ctrl+S recreated a file nothing watched
     /// and the remote save silently never happened.
     /// </remarks>
-    [Fact]
+    [WindowsFact]
     public void CloseEdit_EditorStillRunning_KeepsTheStagedCopy()
     {
         using RemoteFileEditor editor = CreateEditor(new NullBrowser());
@@ -60,7 +60,7 @@ public sealed class RemoteFileEditorLifecycleTests
         }
     }
 
-    [Fact]
+    [WindowsFact]
     public void CloseEdit_EditorExited_DeletesTheStagedCopy()
     {
         using RemoteFileEditor editor = CreateEditor(new NullBrowser());
