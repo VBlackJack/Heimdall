@@ -566,9 +566,10 @@ public sealed partial class CommandLibraryViewModel
     {
         if (scope == CommandLibraryExportScope.CurrentFilter)
         {
+            // The stored action, not the translated copy the row shows.
             return _allEntries
                 .Where(ShouldShowAction)
-                .Select(entry => entry.Source)
+                .Select(entry => entry.Pivot)
                 .ToList();
         }
 

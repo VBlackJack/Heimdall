@@ -56,6 +56,36 @@ public sealed class CommandLibraryExportScopeTests
         Assert.Equal([MineTitle], transfer.Titles);
     }
 
+    // The list shows a translated copy; the file has to carry the stored English text, else
+    // importing it back replaces the English with the translation.
+    [Fact]
+    public async Task CurrentFilter_WritesTheStoredText_NotTheDisplayedTranslation()
+    {
+        var mine = CommandLibraryTestHelpers.CreateLinuxAction("mine", MineTitle, "grep error log");
+        mine.IsUserCreated = true;
+        mine.Translations =
+            [new TwinShell.Core.Models.ActionTranslation { CultureCode = "fr", Title = "Mon grep" }];
+        var transfer = new RecordingTransferService();
+        using var viewModel = new CommandLibraryViewModel(
+            CommandLibraryTestHelpers.CreateResolverServiceProvider(mine),
+            configManager: null!,
+            await CommandLibraryTestHelpers.CreateAppLocalizerAsync("fr"),
+            new SilentDialogService
+            {
+                ConfirmResult = true,
+                ChoiceResult = (int)CommandLibraryExportScope.CurrentFilter
+            },
+            gitSyncService: null!,
+            transfer);
+        await viewModel.InitializeAsync(targetHost: null);
+        viewModel.ShowSaveFileDialog = (_, _) => "export.json";
+        Assert.Equal("Mon grep", viewModel.AllEntries.Single().Title);
+
+        await viewModel.ExportAsync();
+
+        Assert.Equal([MineTitle], transfer.Titles);
+    }
+
     [Fact]
     public async Task Everything_WritesEveryAction()
     {
