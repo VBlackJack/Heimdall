@@ -72,6 +72,9 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     /// </summary>
     private IReadOnlyList<ActionModel> _cachedSnippets = Array.Empty<ActionModel>();
 
+    /// <summary>Counts the library reads, so that only the latest one replaces the cache.</summary>
+    private int _snippetLoadGeneration;
+
     /// <summary>Read-only accessor used by the search partial.</summary>
     internal IReadOnlyList<ActionModel> Snippets => _cachedSnippets;
 
@@ -194,7 +197,8 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     /// <summary>
     /// Loads the latest action snapshot from the TwinShell repository into
     /// the in-memory cache. Runs as fire-and-forget on every palette open so
-    /// the search ranker always sees fresh data without blocking the popup.
+    /// the search ranker always sees fresh data; the library is read and decoded on a
+    /// pool thread so the popup is not held back.
     /// Failures (database not initialised, scope disposed) are logged and
     /// leave the previous cache untouched.
     /// </summary>
@@ -202,15 +206,27 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     {
         try
         {
-            List<ActionModel> actions;
-            await using (AsyncServiceScope scope = _scopeFactory.CreateAsyncScope())
+            int generation = ++_snippetLoadGeneration;
+            string locale = _localizer.CurrentLocale;
+
+            // SQLite runs its async calls on the calling thread and the rows are decoded as they
+            // are enumerated, so all of it goes to the pool.
+            List<ActionModel> snippets = await Task.Run(async () =>
             {
-                var actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
-                actions = (await actionService.GetAllActionsAsync()).ToList();
+                await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();
+                IActionService actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
+                List<ActionModel> actions = (await actionService.GetAllActionsAsync()).ToList();
+
+                // Snippets are shown, never written back: they carry the operator's language.
+                return ActionLocalizer.LocalizeAll(actions, locale);
+            });
+
+            if (generation != _snippetLoadGeneration)
+            {
+                return;
             }
 
-            // Snippets are shown, never written back: they carry the operator's language.
-            _cachedSnippets = ActionLocalizer.LocalizeAll(actions, _localizer.CurrentLocale);
+            _cachedSnippets = snippets;
 
             // Awaited without ConfigureAwait(false) so this continuation resumes
             // on the UI thread (Open/OpenSplit run there). Re-rank once fresh data
