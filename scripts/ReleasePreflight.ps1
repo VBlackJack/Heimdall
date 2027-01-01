@@ -235,12 +235,152 @@ function Invoke-ReleasePreflight {
         }
     }
 
+    # What Get-ReleaseTreeDrift compares with just before the release commit. $null means
+    # it could not be read, which is already one of the failures above.
+    $recordedBranch = if ($branchResult.ExitCode -eq 0) { [string]$currentBranch } else { $null }
+    $recordedStatus = if ($status.ExitCode -eq 0) { ,@($dirty) } else { $null }
+
     return [pscustomobject]@{
-        Passed   = ($failures.Count -eq 0)
-        HeadSha  = $headSha
-        CiState  = $ciState
-        Failures = $failures.ToArray()
+        Passed      = ($failures.Count -eq 0)
+        HeadSha     = $headSha
+        Branch      = $recordedBranch
+        StatusLines = $recordedStatus
+        CiState     = $ciState
+        Failures    = $failures.ToArray()
     }
+}
+
+function Get-ReleaseTreeDrift {
+    <#
+    .SYNOPSIS
+        What changed in HEAD, the branch or the working tree since the preflight read them.
+    .DESCRIPTION
+        The release build takes a long time, and dotnet publish reads the working tree as it
+        stands. A commit, an edit, a staged file or a branch switch made meanwhile puts code
+        CI never saw into the binaries, or an unrelated file into the release commit. The
+        comparison is with the preflight's own reading, not with a clean master, so a state
+        accepted by -AcceptCiFailure does not stop the publish at its end. The application
+        project is left out: the version bump changes it.
+    .OUTPUTS
+        One message per difference; nothing when the tree is as it was.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)] $Preflight,
+        [Parameter(Mandatory = $true)] [string]$ExcludePath,
+        [scriptblock]$Git = { param([string[]]$GitArgs) Invoke-NativeCapture -FilePath 'git' -ArgumentList $GitArgs }
+    )
+
+    # A porcelain line is two state letters, a space, then the path.
+    $pathOffset = 3
+    $others = {
+        param($Lines)
+        @(@($Lines) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) -and $_.Substring($pathOffset) -cne $ExcludePath })
+    }
+
+    if ($null -ne $Preflight.HeadSha) {
+        $head = & $Git @('rev-parse', 'HEAD')
+        $headSha = ([string](@($head.Lines) | Select-Object -First 1)).Trim()
+        if ($head.ExitCode -ne 0) {
+            "Cannot read HEAD again (exit code $($head.ExitCode))."
+        } elseif ($headSha -ne $Preflight.HeadSha) {
+            "HEAD moved during the build, from $($Preflight.HeadSha) to $headSha."
+        }
+    }
+
+    if ($null -ne $Preflight.Branch) {
+        $branch = & $Git @('rev-parse', '--abbrev-ref', 'HEAD')
+        $current = [string](@($branch.Lines) | Select-Object -First 1)
+        if ($branch.ExitCode -ne 0) {
+            "Cannot read the current branch again (exit code $($branch.ExitCode))."
+        } elseif ($current -cne $Preflight.Branch) {
+            "The branch changed during the build, from '$($Preflight.Branch)' to '$current'."
+        }
+    }
+
+    if ($null -ne $Preflight.StatusLines) {
+        $status = & $Git @('status', '--porcelain')
+        if ($status.ExitCode -ne 0) {
+            "Cannot read the working tree again (git status exit code $($status.ExitCode))."
+        } else {
+            $before = @(& $others $Preflight.StatusLines)
+            $after = @(& $others $status.Lines)
+            $appeared = @($after | Where-Object { $before -cnotcontains $_ })
+            $gone = @($before | Where-Object { $after -cnotcontains $_ })
+            if ($appeared.Count -gt 0) {
+                "The working tree changed during the build; new entries: $($appeared -join '; ')."
+            }
+            if ($gone.Count -gt 0) {
+                "The working tree changed during the build; entries gone: $($gone -join '; ')."
+            }
+        }
+    }
+}
+
+function Resolve-ExistingRelease {
+    <#
+    .SYNOPSIS
+        What a publish may do with the release and the tag its version already has.
+    .DESCRIPTION
+        Uploading over an existing release leaves its tag where it is, and `gh release create`
+        ignores --target when the tag exists. Both would offer binaries that the tag and the
+        source archive do not show, and users who already updated would never receive them,
+        since their version is equal. So a tag, or a draft's target, that is not the commit
+        this run built refuses the publish. A retry of the same commit passes.
+    .OUTPUTS
+        An object with Decision (Create, Update or Abort), EditArgs for `gh release edit`
+        and Messages.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)] [string]$BuildNumber,
+        [Parameter(Mandatory = $true)] [string]$ReleaseSha,
+        [scriptblock]$Git = { param([string[]]$GitArgs) Invoke-NativeCapture -FilePath 'git' -ArgumentList $GitArgs },
+        [scriptblock]$Gh = { param([string[]]$GhArgs) Invoke-NativeCapture -FilePath 'gh' -ArgumentList $GhArgs }
+    )
+
+    $outcome = {
+        param($Decision, [string[]]$EditArgs, [string[]]$Messages)
+        return [pscustomobject]@{ Decision = $Decision; EditArgs = @($EditArgs); Messages = @($Messages) }
+    }
+    $tag = "v$BuildNumber"
+    $tagRef = "refs/tags/$tag"
+
+    $view = & $Gh @('release', 'view', $tag, '--json', 'isDraft,targetCommitish')
+    $release = $null
+    if ($view.ExitCode -eq 0) {
+        try { $release = ConvertFrom-Json -InputObject ((@($view.Lines)) -join "`n") } catch {
+            return (& $outcome 'Abort' @() @("gh release view $tag returned output that is not JSON."))
+        }
+    }
+
+    $remote = & $Git @('ls-remote', '--tags', $script:ReleaseRemote, $tagRef, "$tagRef^{}")
+    if ($remote.ExitCode -ne 0) {
+        return (& $outcome 'Abort' @() @("Cannot read the tag $tag on $($script:ReleaseRemote) (exit code $($remote.ExitCode))."))
+    }
+    # An annotated tag lists its own object and, peeled, the commit it names.
+    $tagSha = $null
+    foreach ($line in @($remote.Lines)) {
+        $fields = ([string]$line) -split "`t"
+        if ($fields.Count -ne 2) { continue }
+        if ($fields[1] -ceq "$tagRef^{}") { $tagSha = $fields[0]; break }
+        if ($fields[1] -ceq $tagRef) { $tagSha = $fields[0] }
+    }
+
+    $useNext = 'Use the next version number.'
+    if ($null -ne $tagSha -and $tagSha -ne $ReleaseSha) {
+        return (& $outcome 'Abort' @() @("The tag $tag names commit $tagSha, not $ReleaseSha that this run built. $useNext"))
+    }
+    if ($null -eq $release) {
+        return (& $outcome 'Create' @() @())
+    }
+    # A draft has no tag yet: publishing it creates the tag on its target.
+    if ($null -eq $tagSha -and [string]$release.targetCommitish -ne $ReleaseSha) {
+        return (& $outcome 'Abort' @() @("The release $tag targets '$($release.targetCommitish)', not $ReleaseSha that this run built. $useNext"))
+    }
+    $editArgs = @()
+    if ($release.isDraft) { $editArgs = @('--draft=false') }
+    return (& $outcome 'Update' $editArgs @())
 }
 
 function Get-ReleaseGateReasonViolations {

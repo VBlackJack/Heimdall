@@ -119,6 +119,8 @@ $ProjectRoot = $PSScriptRoot
 # Refuses a staged build folder that carries files the application project excludes.
 . (Join-Path $ProjectRoot 'scripts\StagedPayloadGate.ps1')
 $AppProject = Join-Path $ProjectRoot 'src\Heimdall.App\Heimdall.App.csproj'
+# The same file as `git status --porcelain` names it.
+$appProjectGitPath = 'src/Heimdall.App/Heimdall.App.csproj'
 $SolutionFile = Get-ChildItem -Path $ProjectRoot -Filter '*.slnx' | Select-Object -First 1
 $distDir = Join-Path $ProjectRoot "Dist\$($Mode.ToLower())"
 
@@ -916,12 +918,16 @@ if (($Publish -or $DryRun) -and $Mode -eq 'Release') {
         Write-Output ""
         Write-Output "[$label] Would run: git add $AppProject"
         Write-Output "[$label] Would run: git status --porcelain -- $AppProject"
-        Write-Output "[$label] Would run: git commit -m `"release: v${buildNumber}`" (if version file changed)"
+        Write-Output "[$label] Would run: git commit -m `"release: v${buildNumber}`" -- $AppProject (if version file changed)"
         Write-Output "[$label] Would run: git push"
         $dryCreateArgs = Get-ReleaseCreateArgs -BuildNumber $buildNumber -Artifacts $artifacts -NotesFile $notesFile `
             -TargetSha '<sha of the release commit>'
         Write-Output "[$label] Would run: gh $($dryCreateArgs -join ' ')"
         Write-Output ""
+        # A build step that rewrites a tracked file shows here, not at the end of a publish.
+        foreach ($line in @(Get-ReleaseTreeDrift -Preflight $preflight -ExcludePath $appProjectGitPath)) {
+            Write-Host "[$label] WARNING: a publish would stop before its commit. $line" -ForegroundColor Yellow
+        }
         Write-Output "[$label] Dry run complete. No changes made to git or GitHub."
     } else {
         # Commit version bump + push
@@ -934,6 +940,13 @@ if (($Publish -or $DryRun) -and $Mode -eq 'Release') {
         $ErrorActionPreference = 'Continue'
         $env:GIT_TERMINAL_PROMPT = '0'
         try {
+            $drift = @(Get-ReleaseTreeDrift -Preflight $preflight -ExcludePath $appProjectGitPath)
+            if ($drift.Count -gt 0) {
+                foreach ($line in $drift) { Write-Output "[!] $line" }
+                Write-Output "[!] Nothing was committed, pushed or published: the binaries may not hold the verified commit. Publish again."
+                exit 1
+            }
+
             $gitAddOut = & git add $AppProject 2>&1
             if ($LASTEXITCODE -ne 0) {
                 Write-Output "[!] Git add failed."
@@ -949,7 +962,8 @@ if (($Publish -or $DryRun) -and $Mode -eq 'Release') {
             }
 
             if ($gitStatusOut) {
-                $commitOut = & git commit -m "release: v${buildNumber}" 2>&1
+                # With a path: whatever else is staged stays out of the release commit.
+                $commitOut = & git commit -m "release: v${buildNumber}" -- $AppProject 2>&1
                 if ($LASTEXITCODE -ne 0) {
                     Write-Output "[!] Git commit failed."
                     $commitOut | ForEach-Object { Write-Output $_ }
@@ -989,10 +1003,13 @@ if (($Publish -or $DryRun) -and $Mode -eq 'Release') {
         $prevEAP = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            & gh release view "v$buildNumber" *> $null
-            $releaseExists = ($LASTEXITCODE -eq 0)
+            $existing = Resolve-ExistingRelease -BuildNumber $buildNumber -ReleaseSha $releaseSha
+            if ($existing.Decision -eq 'Abort') {
+                foreach ($line in $existing.Messages) { Write-Output "[!] $line" }
+                exit 1
+            }
 
-            if ($releaseExists) {
+            if ($existing.Decision -eq 'Update') {
                 $uploadOut = & gh release upload "v$buildNumber" @artifacts --clobber 2>&1
                 if ($LASTEXITCODE -ne 0) {
                     Write-Output "[!] GitHub release asset upload failed."
@@ -1000,7 +1017,8 @@ if (($Publish -or $DryRun) -and $Mode -eq 'Release') {
                     exit 1
                 }
 
-                $editOut = & gh release edit "v$buildNumber" --notes-file $notesFile 2>&1
+                $editArgs = @($existing.EditArgs)
+                $editOut = & gh release edit "v$buildNumber" --notes-file $notesFile @editArgs 2>&1
                 if ($LASTEXITCODE -ne 0) {
                     Write-Output "[!] GitHub release notes update failed."
                     $editOut | ForEach-Object { Write-Output $_ }
