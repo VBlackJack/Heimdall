@@ -14,16 +14,22 @@
  * limitations under the License.
  */
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading;
 using System.Xml.Linq;
 using Heimdall.App.Services;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
 using Heimdall.App.ViewModels;
+using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.App.Views;
 using Heimdall.Core.Localization;
+using Microsoft.Win32.SafeHandles;
 
 namespace Heimdall.App.Tests;
 
@@ -326,7 +332,12 @@ public sealed class LocalPaneReportingTests
         File.WriteAllText(first, "x");
         File.WriteAllText(second, "x");
 
+        // A collision keeps the paste on its question for as long as the test needs it there.
+        File.WriteAllText(Path.Combine(pane.Folder, "first.txt"), "previous");
+        HeldConflictQuestion question = HeldConflictQuestion.InstallOn(pane.ViewModel);
+
         Task running = pane.ViewModel.PasteFilesAsync([first]);
+        await question.Asked.WaitAsync(StepTimeout);
 
         Assert.True(pane.ViewModel.IsPasteRunning);
         Assert.True(pane.ViewModel.IsBusy);
@@ -337,7 +348,8 @@ public sealed class LocalPaneReportingTests
 
         Assert.True(refused.IsCompleted);
         Assert.Equal(pane.Localizer["FileBrowserPasteAlreadyRunning"], pane.ViewModel.StatusText);
-        await running;
+        question.GiveUp();
+        await running.WaitAsync(StepTimeout);
 
         Assert.False(File.Exists(Path.Combine(pane.Folder, "second.txt")));
         Assert.False(pane.ViewModel.IsPasteRunning);
@@ -355,14 +367,111 @@ public sealed class LocalPaneReportingTests
             File.WriteAllText(file, "x");
         }
 
-        Task running = pane.ViewModel.PasteFilesAsync(files);
+        // The paste cannot go past its listing until the held context is run.
+        HeldContext held = new();
+        Task running = held.Start(() => pane.ViewModel.PasteFilesAsync(files));
         pane.ViewModel.CancelPaste();
+        held.RunUntilDone(running);
         await running;
 
         Assert.Empty(Directory.GetFiles(pane.Folder));
         Assert.Empty(pane.Dialogs.Errors);
         Assert.Equal(pane.Localizer.Format("FileBrowserPasteCancelled", 0, 2), pane.ViewModel.StatusText);
         Assert.False(pane.ViewModel.IsErrorStatus);
+    }
+
+    [Fact]
+    public async Task APasteCancelledWhileCopying_KeepsWhatWasCopied_AndLeavesNoPartialFile()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        string first = Path.Combine(source.Path, "a.txt");
+        string second = Path.Combine(source.Path, "b.iso");
+        File.WriteAllText(first, "x");
+        File.WriteAllBytes(second, new byte[LargeFileLength]);
+
+        Task running;
+        using (HeldFile hold = HeldFile.Hold(second))
+        {
+            running = pane.ViewModel.PasteFilesAsync([first, second]);
+            hold.WaitUntilOpened();
+            pane.ViewModel.CancelPaste();
+        }
+
+        await running.WaitAsync(StepTimeout);
+
+        Assert.Equal([Path.Combine(pane.Folder, "a.txt")], Directory.GetFiles(pane.Folder));
+        Assert.Empty(pane.Dialogs.Errors);
+        Assert.Equal(pane.Localizer.Format("FileBrowserPasteCancelled", 1, 2), pane.ViewModel.StatusText);
+        Assert.False(pane.ViewModel.IsErrorStatus);
+    }
+
+    [Fact]
+    public async Task AnExitThatStopsAPasteWithAFailure_ShowsNoDialog()
+    {
+        LocalCopyRegistry copies = new();
+        using Pane pane = await Pane.OpenAsync(copies);
+        using SftpTestKit.ScratchFolder source = new();
+        string unreadable = Path.Combine(source.Path, "a.txt");
+        string second = Path.Combine(source.Path, "b.iso");
+        File.WriteAllText(unreadable, "x");
+        File.WriteAllBytes(second, new byte[LargeFileLength]);
+        using FileStream locked = new(unreadable, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        Task running;
+        Task<bool> exit;
+        using (HeldFile hold = HeldFile.Hold(second))
+        {
+            running = pane.ViewModel.PasteFilesAsync([unreadable, second]);
+            hold.WaitUntilOpened();
+            exit = NewConnections(new Dialogs(), copies).ConfirmCloseForExitAsync(workspaceLocked: true);
+        }
+
+        await running.WaitAsync(StepTimeout);
+        Assert.True(await exit.WaitAsync(StepTimeout));
+
+        Assert.Empty(pane.Dialogs.Errors);
+        Assert.Empty(Directory.GetFiles(pane.Folder));
+        Assert.False(pane.ViewModel.IsPasteRunning);
+    }
+
+    [Fact]
+    public async Task AnExitDuringTheListing_ShowsNoDialog()
+    {
+        LocalCopyRegistry copies = new();
+        using Pane pane = await Pane.OpenAsync(copies);
+        using SftpTestKit.ScratchFolder source = new();
+        string missing = Path.Combine(source.Path, "gone.txt");
+
+        HeldContext held = new();
+        Task running = held.Start(() => pane.ViewModel.PasteFilesAsync([missing]));
+        Task stopped = copies.CancelAllAsync();
+        held.RunUntilDone(running);
+        await running;
+        await stopped.WaitAsync(StepTimeout);
+
+        Assert.Empty(pane.Dialogs.Errors);
+    }
+
+    [Fact]
+    public void AReadOnlyTarget_IsRefusedBeforeTheSourceIsRead()
+    {
+        using SftpTestKit.ScratchFolder source = new();
+        using SftpTestKit.ScratchFolder folder = new();
+        string target = Path.Combine(folder.Path, "a.txt");
+        File.WriteAllText(target, "previous");
+        File.SetAttributes(target, FileAttributes.ReadOnly);
+
+        try
+        {
+            // A source that is not there: a copy that started would report that instead.
+            Assert.Throws<UnauthorizedAccessException>(() => LocalFileCopy.Copy(
+                Path.Combine(source.Path, "missing.txt"), target, overwrite: true, CancellationToken.None));
+        }
+        finally
+        {
+            File.SetAttributes(target, FileAttributes.Normal);
+        }
     }
 
     [Fact]
@@ -458,6 +567,10 @@ public sealed class LocalPaneReportingTests
 
     private const int LargeFileLength = 8 * 1024 * 1024;
 
+    private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(30);
+
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(20);
+
     private static string Flatten(string text) => string.Concat(text.Where(character => !char.IsWhiteSpace(character)));
 
     private static string ViewLogic() => ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
@@ -481,6 +594,142 @@ public sealed class LocalPaneReportingTests
         using Process process = Process.Start(start)!;
         process.WaitForExit();
         Assert.Equal(0, process.ExitCode);
+    }
+
+    /// <summary>A conflict question that is not answered until the test says so.</summary>
+    private sealed class HeldConflictQuestion : IFileConflictDialogPresenter
+    {
+        private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<FileConflictDialogResult?> _answer =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Asked => _asked.Task;
+
+        // The pane creates its presenter on first use and takes none from outside.
+        public static HeldConflictQuestion InstallOn(LocalFileBrowserViewModel viewModel)
+        {
+            HeldConflictQuestion question = new();
+            typeof(LocalFileBrowserViewModel)
+                .GetField("_fileConflictDialogPresenter", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(viewModel, question);
+            return question;
+        }
+
+        public Task<FileConflictDialogResult?> ShowAsync(FileConflictDialogViewModel viewModel)
+        {
+            _asked.TrySetResult();
+            return _answer.Task;
+        }
+
+        public void GiveUp() => _answer.TrySetResult(null);
+    }
+
+    /// <summary>Keeps the continuations of what it starts until the test runs them.</summary>
+    private sealed class HeldContext : SynchronizationContext
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _posted = [];
+
+        public override void Post(SendOrPostCallback d, object? state) => _posted.Add((d, state));
+
+        public Task Start(Func<Task> action)
+        {
+            SynchronizationContext? previous = Current;
+            SetSynchronizationContext(this);
+            try
+            {
+                return action();
+            }
+            finally
+            {
+                SetSynchronizationContext(previous);
+            }
+        }
+
+        public void RunUntilDone(Task task)
+        {
+            SynchronizationContext? previous = Current;
+            SetSynchronizationContext(this);
+            try
+            {
+                Stopwatch elapsed = Stopwatch.StartNew();
+                while (!task.IsCompleted)
+                {
+                    Assert.True(elapsed.Elapsed < StepTimeout, "The held work did not finish.");
+                    if (_posted.TryTake(out (SendOrPostCallback Callback, object? State) work, PollInterval))
+                    {
+                        work.Callback(work.State);
+                    }
+                }
+            }
+            finally
+            {
+                SetSynchronizationContext(previous);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A batch opportunistic lock on a file: whoever opens it for its content waits until this is
+    /// disposed, so a test can act while a copy is inside that file.
+    /// </summary>
+    private sealed class HeldFile : IDisposable
+    {
+        private const uint RequestBatchOplock = 0x00090008;
+        private const int ErrorIoPending = 997;
+
+        private readonly SafeFileHandle _file;
+        private readonly ManualResetEvent _opened = new(false);
+        private readonly IntPtr _overlapped;
+
+        private HeldFile(string path)
+        {
+            _file = File.OpenHandle(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                FileOptions.Asynchronous);
+            _overlapped = Marshal.AllocHGlobal(Marshal.SizeOf<NativeOverlapped>());
+            // The low bit keeps the completion off the thread pool's port, which would take this
+            // structure for one of its own and bring the test host down.
+            Marshal.StructureToPtr(
+                new NativeOverlapped { EventHandle = _opened.SafeWaitHandle.DangerousGetHandle() | 1 },
+                _overlapped,
+                fDeleteOld: false);
+        }
+
+        public static HeldFile Hold(string path)
+        {
+            HeldFile hold = new(path);
+            bool completed = DeviceIoControl(
+                hold._file, RequestBatchOplock, IntPtr.Zero, 0, IntPtr.Zero, 0, out _, hold._overlapped);
+            Assert.False(completed);
+            Assert.Equal(ErrorIoPending, Marshal.GetLastWin32Error());
+            return hold;
+        }
+
+        public void WaitUntilOpened() => Assert.True(_opened.WaitOne(StepTimeout), "Nothing opened the held file.");
+
+        public void Dispose()
+        {
+            // Closing the handle gives the lock up and completes the pending request.
+            _file.Dispose();
+            Assert.True(_opened.WaitOne(StepTimeout));
+            Marshal.FreeHGlobal(_overlapped);
+            _opened.Dispose();
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeviceIoControl(
+            SafeFileHandle device,
+            uint controlCode,
+            IntPtr input,
+            int inputSize,
+            IntPtr output,
+            int outputSize,
+            out int returned,
+            IntPtr overlapped);
     }
 
     private sealed class Dialogs : LabeledConfirmDialogServiceBase, IDialogService
