@@ -42,6 +42,15 @@ internal static class SshFailureMessageBuilder
     }
 
     /// <summary>
+    /// The target server's host key could not be read. Names the server, not a gateway: a gateway's
+    /// own key is decided when its tunnel opens.
+    /// </summary>
+    public static string ServerHostKeyUnavailable(LocalizationManager localizer, string host, int port)
+    {
+        return localizer.Format(SshLocalizationKeys.ErrorSshServerHostKeyUnavailable, host, port);
+    }
+
+    /// <summary>
     /// A host key the user declined (or a prompt that was closed) is not a cancelled
     /// connection: the message names the host whose key was refused.
     /// </summary>

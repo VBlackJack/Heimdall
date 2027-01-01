@@ -1053,6 +1053,7 @@ public partial class ServerDialogViewModel : ObservableValidator
     [NotifyPropertyChangedFor(nameof(SshUsernameLabel))]
     [NotifyPropertyChangedFor(nameof(ShowAgentConfirmCoverageWarning))]
     [NotifyPropertyChangedFor(nameof(AgentConfirmCoverageWarningText))]
+    [NotifyPropertyChangedFor(nameof(SshAuthHint))]
     private string _sshMode = "Embedded";
 
     [ObservableProperty]
@@ -1095,30 +1096,45 @@ public partial class ServerDialogViewModel : ObservableValidator
     /// attempted, based on the current state of the SSH credential fields.
     /// Order of precedence matches <see cref="Heimdall.App.Services.Handlers.SshHandler"/>:
     /// key path takes priority, then password (typed or preserved encrypted),
-    /// then SSH agent fallback.
+    /// then SSH agent fallback. In a mode that cannot be given a password, the hint says so.
     /// </summary>
     public string SshAuthHint
     {
         get
         {
+            bool takesNoPassword = SshModeTakesNoPassword(ConnectionType, SshMode);
             if (!string.IsNullOrWhiteSpace(SshKeyPath))
             {
-                return L("ServerDialogSshAuthHintKey");
+                return L(takesNoPassword ? "ServerDialogSshAuthHintKeyNotSent" : "ServerDialogSshAuthHintKey");
             }
             if (!string.IsNullOrEmpty(SshPassword)
                 || !string.IsNullOrEmpty(ExistingSshPasswordEncrypted))
             {
-                return L("ServerDialogSshAuthHintPassword");
+                return L(takesNoPassword ? "ServerDialogSshAuthHintPasswordNotSent" : "ServerDialogSshAuthHintPassword");
             }
 
             // With the external provider on, a profile with no password and no key gets its
             // password from the vault; saying it would "rely on Pageant" described a connection
             // that never happens.
-            return _usesCredentialProvider
-                ? L("ServerDialogSshAuthHintCredentialProvider")
-                : L("ServerDialogSshAuthHintAgent");
+            if (!_usesCredentialProvider)
+            {
+                return L("ServerDialogSshAuthHintAgent");
+            }
+
+            return L(takesNoPassword
+                ? "ServerDialogSshAuthHintCredentialProviderNotSent"
+                : "ServerDialogSshAuthHintCredentialProvider");
         }
     }
+
+    /// <summary>
+    /// Whether an SSH terminal of this profile runs in a client that cannot be given a password:
+    /// native OpenSSH and external PuTTY.
+    /// </summary>
+    internal static bool SshModeTakesNoPassword(string? connectionType, string? sshMode) =>
+        string.Equals(connectionType, "SSH", StringComparison.OrdinalIgnoreCase)
+        && (string.Equals(sshMode, "External", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(sshMode, "OpenSsh", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Returns the hint for the SSH key passphrase field.
@@ -3985,6 +4001,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         OnPropertyChanged(nameof(IsSshFamilyConnection));
         OnPropertyChanged(nameof(RequiresSshUsername));
         OnPropertyChanged(nameof(SshUsernameLabel));
+        OnPropertyChanged(nameof(SshAuthHint));
         OnPropertyChanged(nameof(SupportsReachabilityTest));
         TestReachabilityCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(SupportsGateway));

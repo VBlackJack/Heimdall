@@ -468,7 +468,7 @@ public sealed partial class SshServerAuditViewModel : ObservableObject, IDisposa
         int port,
         CancellationToken ct)
     {
-        var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, host, (uint)port);
+        var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, ForwardTargetHost.Unbracket(host), (uint)port);
         return ProbeThroughSharedForwardAsync(
             gatewayLock,
             attach: () =>

@@ -51,7 +51,7 @@ public sealed class TunnelService : ITunnelService
     private readonly IDialogService? _dialogService;
     private readonly IPuttySessionRegistry _puttySessionRegistry;
 
-    private static readonly TimeSpan InteractiveGatewayAuthTimeout = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan InteractiveGatewayAuthTimeout = TimeSpan.FromMinutes(2);
 
     private AppSettings? _currentSettings;
     private readonly RecentForwardedPortFailureTracker _forwardedPortFailures = new();
@@ -917,7 +917,12 @@ public sealed class TunnelService : ITunnelService
         string? cleanSessionName = null;
         if (PlinkWillLaunch(gatewayParams, remoteHost, remotePort, localPort, localBindHost))
         {
-            cleanSessionName = PlinkCleanSession.TryCreate(_puttySessionRegistry);
+            cleanSessionName = PlinkCleanSession.TryCreate(
+                _puttySessionRegistry,
+                [
+                    .. PlinkCleanSession.SafeValues,
+                    .. PlinkCleanSession.KeepAliveValues(settings.SshKeepAliveIntervalSeconds)
+                ]);
             if (cleanSessionName is null)
             {
                 _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);

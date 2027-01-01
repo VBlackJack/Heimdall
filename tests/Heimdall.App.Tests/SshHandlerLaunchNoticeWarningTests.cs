@@ -54,6 +54,24 @@ public sealed partial class SshHandlerPlinkPasswordFileWarningTests
         Assert.Equal(localizer[expectedKey], result.Warning);
     }
 
+    // The built-in client offers the certificate with the key; Plink is only given the key.
+    [Fact]
+    public async Task APlinkLaunchThatLeavesTheUserCertificateOut_SaysSoInItsWarning()
+    {
+        LocalizationManager localizer = await LoadLocalizerAsync("en");
+
+        ConnectionResult result = await ConnectAsync(
+            localizer,
+            PasswordSource.Stored,
+            attested: true,
+            withKeyFile: true,
+            certificatePath: @"C:\keys\id_ed25519-cert.pub");
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.True(localizer.HasKey("StatusSshUserCertificateNotSent"));
+        Assert.Equal(localizer["StatusSshUserCertificateNotSent"], result.Warning);
+    }
+
     // The external and native launches start a real process, and the X11 check can start a
     // server: these paths are read from the source.
     [Theory]

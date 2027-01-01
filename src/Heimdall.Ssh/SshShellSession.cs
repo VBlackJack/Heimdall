@@ -1026,7 +1026,11 @@ public sealed class SshShellSession : IDisposable
 
                 var trimmedHost = request.RemoteHost.Trim();
                 description = $"-L {bindAddress}:{request.LocalPort}:{trimmedHost}:{request.RemotePort}";
-                port = new ForwardedPortLocal(bindAddress, (uint)request.LocalPort, trimmedHost, (uint)request.RemotePort);
+                port = new ForwardedPortLocal(
+                    bindAddress,
+                    (uint)request.LocalPort,
+                    ForwardTargetHost.Unbracket(trimmedHost),
+                    (uint)request.RemotePort);
                 info = TunnelManager.BuildTunnelInfo(
                     safeServerLabel,
                     request.LocalPort,

@@ -29,6 +29,11 @@ namespace Heimdall.TestSupport;
 /// client's answer to the key exchange reply: a client reaches its host key decision and never
 /// authentication. Whether that answer was NEWKEYS says which way the decision went.
 /// </summary>
+/// <remarks>
+/// With <c>acceptSignIn</c> it goes on: it accepts the first authentication request and then
+/// answers nothing else, as a gateway whose destination is filtered leaves a channel open
+/// request pending.
+/// </remarks>
 internal sealed class FakeSshCertificateServer : IDisposable
 {
     private const string KexAlgorithm = "ecdh-sha2-nistp256";
@@ -36,6 +41,17 @@ internal sealed class FakeSshCertificateServer : IDisposable
     private const string CertificateAlgorithm = "ecdsa-sha2-nistp256-cert-v01@openssh.com";
     private const string CurveName = "nistp256";
     private const string ServerBanner = "SSH-2.0-HeimdallTestServer";
+    private const byte MsgServiceRequest = 5;
+    private const byte MsgServiceAccept = 6;
+    private const byte MsgUserAuthRequest = 50;
+    private const byte MsgUserAuthSuccess = 52;
+    private const string UserAuthService = "ssh-userauth";
+    private const int CipherBlockLength = 16;
+    private const int MacLength = 32;
+
+    /// <summary>Packets each side sends before the keys are on: KEXINIT, the ECDH message, NEWKEYS.</summary>
+    private const uint FirstEncryptedSequence = 3;
+
     private const byte MsgKexInit = 20;
     private const byte MsgNewKeys = 21;
     private const byte MsgKexEcdhInit = 30;
@@ -53,10 +69,13 @@ internal sealed class FakeSshCertificateServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _acceptLoop;
     private readonly ECDsa _hostKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    private readonly bool _acceptSignIn;
 
     /// <param name="certify">Issues the certificate of the server's plain host key.</param>
-    public FakeSshCertificateServer(Func<byte[], byte[]> certify)
+    /// <param name="acceptSignIn">Carries on after the key exchange and accepts the sign-in.</param>
+    public FakeSshCertificateServer(Func<byte[], byte[]> certify, bool acceptSignIn = false)
     {
+        _acceptSignIn = acceptSignIn;
         Certificate = certify(HostKeyBlob(_hostKey));
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start();
@@ -135,11 +154,15 @@ internal sealed class FakeSshCertificateServer : IDisposable
                 using CancellationTokenSource exchange = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
                 exchange.CancelAfter(ExchangeBudget);
                 NetworkStream stream = client.GetStream();
-                await ExchangeAsync(stream, exchange.Token).ConfigureAwait(false);
+                (byte[] secret, byte[] hash) = await ExchangeAsync(stream, exchange.Token).ConfigureAwait(false);
                 byte[] answer = await ReadPacketAsync(stream, exchange.Token).ConfigureAwait(false);
                 if (answer.Length > 0 && answer[0] == MsgNewKeys)
                 {
                     _newKeysReceived = true;
+                    if (_acceptSignIn)
+                    {
+                        await AcceptSignInAsync(stream, secret, hash, exchange.Token).ConfigureAwait(false);
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException or InvalidDataException)
@@ -149,7 +172,7 @@ internal sealed class FakeSshCertificateServer : IDisposable
         }
     }
 
-    private async Task ExchangeAsync(NetworkStream stream, CancellationToken ct)
+    private async Task<(byte[] Secret, byte[] Hash)> ExchangeAsync(NetworkStream stream, CancellationToken ct)
     {
         await stream.WriteAsync(Encoding.ASCII.GetBytes(ServerBanner + "\r\n"), ct).ConfigureAwait(false);
         string clientBanner = await ReadLineAsync(stream, ct).ConfigureAwait(false);
@@ -202,6 +225,100 @@ internal sealed class FakeSshCertificateServer : IDisposable
 
         byte[] reply = Concat([MsgKexEcdhReply], Str(hostKeyBlob), Str(serverPoint), Str(signatureBlob));
         await WritePacketAsync(stream, reply, ct).ConfigureAwait(false);
+        return (secret, exchangeHash);
+    }
+
+    private static async Task AcceptSignInAsync(
+        NetworkStream stream,
+        byte[] secret,
+        byte[] hash,
+        CancellationToken ct)
+    {
+        await WritePacketAsync(stream, [MsgNewKeys], ct).ConfigureAwait(false);
+
+        byte[] Derive(char label, int length) =>
+            SHA256.HashData(Concat(Str(MPInt(secret)), hash, [(byte)label], hash))[..length];
+
+        using CounterModeCipher fromClient = new(Derive('C', CipherBlockLength), Derive('A', CipherBlockLength));
+        using CounterModeCipher toClient = new(Derive('D', CipherBlockLength), Derive('B', CipherBlockLength));
+        byte[] macKey = Derive('F', MacLength);
+        uint sequence = FirstEncryptedSequence;
+
+        async Task SendAsync(byte[] payload)
+        {
+            int padding = MinimumPadding;
+            while ((sizeof(uint) + 1 + payload.Length + padding) % CipherBlockLength != 0)
+            {
+                padding++;
+            }
+
+            byte[] packet = new byte[sizeof(uint) + 1 + payload.Length + padding];
+            BinaryPrimitives.WriteUInt32BigEndian(packet, (uint)(1 + payload.Length + padding));
+            packet[sizeof(uint)] = (byte)padding;
+            payload.CopyTo(packet, sizeof(uint) + 1);
+
+            byte[] number = new byte[sizeof(uint)];
+            BinaryPrimitives.WriteUInt32BigEndian(number, sequence++);
+            byte[] mac = HMACSHA256.HashData(macKey, Concat(number, packet));
+            toClient.Transform(packet);
+            await stream.WriteAsync(Concat(packet, mac), ct).ConfigureAwait(false);
+        }
+
+        // The client's MAC is read and dropped: only the message number matters here.
+        while (true)
+        {
+            byte[] first = new byte[CipherBlockLength];
+            await stream.ReadExactlyAsync(first, ct).ConfigureAwait(false);
+            fromClient.Transform(first);
+            int length = (int)BinaryPrimitives.ReadUInt32BigEndian(first);
+            byte[] rest = new byte[sizeof(uint) + length - CipherBlockLength];
+            await stream.ReadExactlyAsync(rest, ct).ConfigureAwait(false);
+            fromClient.Transform(rest);
+            await stream.ReadExactlyAsync(new byte[MacLength], ct).ConfigureAwait(false);
+
+            byte message = first[sizeof(uint) + 1];
+            if (message == MsgServiceRequest)
+            {
+                await SendAsync(Concat([MsgServiceAccept], Str(Encoding.ASCII.GetBytes(UserAuthService))))
+                    .ConfigureAwait(false);
+            }
+            else if (message == MsgUserAuthRequest)
+            {
+                await SendAsync([MsgUserAuthSuccess]).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>AES in counter mode, one instance for each direction.</summary>
+    private sealed class CounterModeCipher : IDisposable
+    {
+        private readonly Aes _aes = Aes.Create();
+        private readonly byte[] _counter;
+
+        public CounterModeCipher(byte[] key, byte[] counter)
+        {
+            _aes.Key = key;
+            _counter = counter;
+        }
+
+        /// <summary>Transforms whole blocks in place.</summary>
+        public void Transform(byte[] data)
+        {
+            for (int offset = 0; offset < data.Length; offset += CipherBlockLength)
+            {
+                byte[] stream = _aes.EncryptEcb(_counter, PaddingMode.None);
+                for (int index = 0; index < CipherBlockLength; index++)
+                {
+                    data[offset + index] ^= stream[index];
+                }
+
+                for (int index = CipherBlockLength - 1; index >= 0 && ++_counter[index] == 0; index--)
+                {
+                }
+            }
+        }
+
+        public void Dispose() => _aes.Dispose();
     }
 
     private static byte[] HostKeyBlob(ECDsa key)

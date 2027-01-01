@@ -2213,7 +2213,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 dto.SshPort, dto.SshUsername,
                 encrypted => dto.SshPasswordEncrypted = encrypted,
                 username => { if (string.IsNullOrEmpty(dto.SshUsername)) dto.SshUsername = username; },
-                PasswordOptional: !string.IsNullOrWhiteSpace(dto.SshKeyPath));
+                PasswordOptional: !string.IsNullOrWhiteSpace(dto.SshKeyPath)
+                    || Dialogs.ServerDialogViewModel.SshModeTakesNoPassword(connType, dto.SshMode));
         }
 
         if (connType is "RDP" && string.IsNullOrEmpty(dto.RdpPasswordEncrypted))
@@ -2269,8 +2270,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     }
 
     /// <param name="PasswordOptional">
-    /// Whether the connection can sign in without this password (an SSH key), so that a vault
-    /// that has none is not a failure to report.
+    /// Whether the connection can go ahead without this password (an SSH key, or an SSH client
+    /// that cannot be given one), so that a vault that has none is not a failure to report.
     /// </param>
     internal readonly record struct CredentialTarget(
         int Port,

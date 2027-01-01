@@ -567,7 +567,7 @@ public sealed partial class TunnelManager : IDisposable
                 var intermediatePort = new ForwardedPortLocal(
                     LoopbackBinding.DefaultHost,
                     0,
-                    nextGateway.Host,
+                    ForwardTargetHost.Unbracket(nextGateway.Host),
                     (uint)nextGateway.Port);
                 context.IntermediatePorts.Add(intermediatePort);
                 int intermediateLocalPort = _startLocalForward(

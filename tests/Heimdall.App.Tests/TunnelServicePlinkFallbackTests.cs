@@ -27,6 +27,7 @@ using Heimdall.Ssh.Agents;
 using Heimdall.Ssh.Pageant;
 using Heimdall.Ssh.Plink;
 using Microsoft.Extensions.Time.Testing;
+using Microsoft.Win32;
 using Renci.SshNet;
 using Renci.SshNet.Common;
 
@@ -163,6 +164,38 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
         Assert.Empty(harness.TunnelManager.GetActiveTunnels());
     }
 
+    // The setting promises keep-alives on tunnels; PuTTY sends none unless the saved session it
+    // loads asks for them.
+    [Fact]
+    public async Task ThePlinkTunnelSession_CarriesTheKeepAliveInterval()
+    {
+        LocalizationManager localizer = new LocalizationManager();
+        await localizer.LoadAsync(_localesPath, "en");
+        HostKeyStore trusted = new HostKeyStore();
+        trusted.Trust("gw.example.test", 22, "SHA256:stored-test-fingerprint");
+        RecordingPuttySessionRegistry registry = new();
+        string plinkPath = Path.GetTempFileName();
+        try
+        {
+            Harness harness = new Harness(localizer, plinkPath, registry, trusted);
+
+            await harness.ConnectAsync(
+                Gateway(),
+                "server-rdp-1",
+                socksProxyPort: 0,
+                remoteBindPort: 0,
+                keepAliveSeconds: 45);
+
+            IReadOnlyList<PuttyRegistryValue> written = Assert.Single(registry.Writes);
+            Assert.Contains(new PuttyRegistryValue("PingInterval", 0, RegistryValueKind.DWord), written);
+            Assert.Contains(new PuttyRegistryValue("PingIntervalSecs", 45, RegistryValueKind.DWord), written);
+        }
+        finally
+        {
+            File.Delete(plinkPath);
+        }
+    }
+
     private async Task<Harness> CreateHarnessAsync()
     {
         LocalizationManager localizer = new LocalizationManager();
@@ -192,7 +225,11 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
     {
         private readonly string _plinkPath;
 
-        public Harness(LocalizationManager localizer, string plinkPath)
+        public Harness(
+            LocalizationManager localizer,
+            string plinkPath,
+            IPuttySessionRegistry? puttySessionRegistry = null,
+            HostKeyStore? trustedHostKeys = null)
         {
             _plinkPath = plinkPath;
             Clock = new FakeTimeProvider();
@@ -200,13 +237,14 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
             Service = new TunnelService(
                 TunnelManager,
                 new HostKeyStore(),
-                new HostKeyTrustService(new HostKeyStore()),
+                new HostKeyTrustService(trustedHostKeys ?? new HostKeyStore()),
                 new ConnectionStateMachine(),
                 localizer,
                 RejectingHostKeyVerifier.Instance,
                 new NoPresentationPlinkHostKeyProbe(),
                 Clock,
-                _ => new SshAgentRegistry([new PageantLikeAgent()]));
+                _ => new SshAgentRegistry([new PageantLikeAgent()]),
+                puttySessionRegistry: puttySessionRegistry ?? new InMemoryPuttySessionRegistry());
         }
 
         public FakeTimeProvider Clock { get; }
@@ -219,7 +257,8 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
             SshGatewayDto gateway,
             string serverId,
             int socksProxyPort,
-            int remoteBindPort)
+            int remoteBindPort,
+            int keepAliveSeconds = AppSettings.DefaultSshKeepAliveIntervalSeconds)
         {
             ServerProfileDto server = new ServerProfileDto
             {
@@ -235,7 +274,8 @@ public sealed class TunnelServicePlinkFallbackTests : IDisposable
             AppSettings settings = new AppSettings
             {
                 SshGateways = [gateway],
-                PlinkPath = _plinkPath
+                PlinkPath = _plinkPath,
+                SshKeepAliveIntervalSeconds = keepAliveSeconds
             };
 
             return await Service.SetupTunnelIfNeededAsync(

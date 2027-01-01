@@ -43,6 +43,7 @@ internal static class GatewayDiagnosticService
                         : null,
                     ResolveStepTimeout(chain),
                     host, port, progress, ct,
+                    hopTimeout: ResolveHopTimeout(chain),
                     isRevoked: (hop, pin) => trust.IsRevoked(hop.Host, hop.Port, pin),
                     certificateRules: HostCertificateRules.FromTrustService(trust),
                     isTrustedOnlyThroughAuthority: hop =>
@@ -104,7 +105,7 @@ internal static class GatewayDiagnosticService
             ProxyPassword = hop.ProxyPassword,
             X11Forwarding = hop.X11Forwarding,
             ConnectTimeout = hop.ConnectTimeout,
-            AuthenticationTimeout = hop.AuthenticationTimeout,
+            AuthenticationTimeout = TunnelService.InteractiveGatewayAuthTimeout,
             KeepAliveIntervalSeconds = hop.KeepAliveIntervalSeconds,
             KeyboardInteractive = hop.KeyboardInteractive,
             AgentSigning = hop.AgentSigning,
@@ -113,18 +114,28 @@ internal static class GatewayDiagnosticService
     }
 
     /// <summary>
-    /// Bound on one diagnostic step: one hop's connection and authentication, or the final
-    /// destination probe.
+    /// Bound on one hop: its connect timeout for the server to show its host key, then the time
+    /// a tunnel gives to sign in, taking the largest when hops differ.
+    /// </summary>
+    internal static TimeSpan ResolveHopTimeout(IReadOnlyList<SshConnectionParams> chain)
+    {
+        ArgumentNullException.ThrowIfNull(chain);
+        return chain
+            .Select(static hop => hop.ConnectTimeout + (hop.AuthenticationTimeout ?? TimeSpan.Zero))
+            .DefaultIfEmpty(TimeSpan.Zero)
+            .Max();
+    }
+
+    /// <summary>
+    /// Bound on the final destination probe, and on the part of a hop before its host key.
     /// </summary>
     /// <remarks>
     /// The connect timeout of the route's hops, the same value a real tunnel gives each hop
     /// (<c>TunnelManager</c> copies <see cref="SshConnectionParams.ConnectTimeout"/> from the
     /// same <see cref="GatewayChainResolver.ToConnectionParams"/> output), taking the largest
-    /// when hops differ so no hop is judged more harshly than its tunnel would be. The host key
-    /// probe timeout used before is meant for a banner and a key exchange alone; a step also
-    /// authenticates, and a hop a real tunnel reaches was reported as timed out. The destination
-    /// probe opens a direct-tcpip channel whose wait SSH.NET bounds by the last hop's connect
-    /// timeout as well.
+    /// when hops differ so no hop is judged more harshly than its tunnel would be. The destination
+    /// probe opens a direct-tcpip channel and asks no one to sign, so it keeps this bound, as does
+    /// SSH.NET's own wait on that channel once the hop has signed in.
     /// </remarks>
     internal static TimeSpan ResolveStepTimeout(IReadOnlyList<SshConnectionParams> chain)
     {

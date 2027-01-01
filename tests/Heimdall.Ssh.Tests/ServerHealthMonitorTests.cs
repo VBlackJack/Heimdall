@@ -110,6 +110,35 @@ public sealed class ServerHealthMonitorTests
         Assert.Equal(40, data.DiskPercent);
     }
 
+    // A metric that was not read must not pass for a real zero: a host without top left the CPU
+    // section empty and the panel said 0.0%.
+    [Theory]
+    [InlineData("", "Mem:          15896        8340        1234", "/dev/sda1 120G 45G 69G 40% /", false, true, true)]
+    [InlineData("%Cpu(s):  1.2 us,  0.5 sy,  0.0 ni, 98.2 id", "", "/dev/sda1 120G 45G 69G 40% /", true, false, true)]
+    [InlineData("%Cpu(s):  1.2 us,  0.5 sy,  0.0 ni, 98.2 id", "Mem:          15896        8340        1234", "", true, true, false)]
+    public void ParseCombinedOutput_AnEmptySection_IsAMetricThatWasNotRead(
+        string cpu,
+        string memory,
+        string disk,
+        bool cpuRead,
+        bool memoryRead,
+        bool diskRead)
+    {
+        ServerHealthData data = ServerHealthMonitor.ParseCombinedOutput(string.Join(
+            '\n',
+            ServerHealthMonitor.MarkerCpu,
+            cpu,
+            ServerHealthMonitor.MarkerMem,
+            memory,
+            ServerHealthMonitor.MarkerDisk,
+            disk,
+            ServerHealthMonitor.MarkerUptime,
+            ServerHealthMonitor.MarkerLoad));
+
+        Assert.True(data.IsSupported);
+        Assert.Equal((cpuRead, memoryRead, diskRead), (data.CpuRead, data.MemoryRead, data.DiskRead));
+    }
+
     /// <summary>
     /// The application starts the monitor from the UI thread, and the first reading begins
     /// with synchronous SSH work. It must not run on the thread that called StartAsync.
