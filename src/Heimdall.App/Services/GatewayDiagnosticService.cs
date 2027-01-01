@@ -134,7 +134,8 @@ internal static class GatewayDiagnosticService
     /// (<c>TunnelManager</c> copies <see cref="SshConnectionParams.ConnectTimeout"/> from the
     /// same <see cref="GatewayChainResolver.ToConnectionParams"/> output), taking the largest
     /// when hops differ so no hop is judged more harshly than its tunnel would be. The destination
-    /// probe opens a direct-tcpip channel and asks no one to sign, so it keeps this bound.
+    /// probe opens a direct-tcpip channel and asks no one to sign, so it keeps this bound, as does
+    /// SSH.NET's own wait on that channel once the hop has signed in.
     /// </remarks>
     internal static TimeSpan ResolveStepTimeout(IReadOnlyList<SshConnectionParams> chain)
     {

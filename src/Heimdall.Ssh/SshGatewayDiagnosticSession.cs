@@ -67,6 +67,10 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
                 token => SshConnectionFactory.ConnectCancellableAsync(client, token),
                 ct)
             .ConfigureAwait(false);
+        // The sign-in time ends with the sign-in. SSH.NET reads this value again for each channel
+        // open and port stop, so a channel the gateway never answers would otherwise hold the
+        // release of the route for that long.
+        client.ConnectionInfo.Timeout = hop.ConnectTimeout;
         ct.ThrowIfCancellationRequested();
     }
 
@@ -209,7 +213,8 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
 
     public void Dispose()
     {
-        // Close clients first to interrupt pending forwarded channels before disposing listeners.
+        // Clients go first, then the listeners. Disposing a client does not interrupt a channel
+        // still opening: it waits for it, up to the timeout set after sign-in.
         for (int index = _clients.Count - 1; index >= 0; index--) _clients[index].Dispose();
         for (int index = _ports.Count - 1; index >= 0; index--) _ports[index].Dispose();
         _clients.Clear();
