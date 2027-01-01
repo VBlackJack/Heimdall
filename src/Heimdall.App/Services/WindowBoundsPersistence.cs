@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Windows;
 using Heimdall.Core.Configuration;
 
 namespace Heimdall.App.Services;
@@ -72,6 +73,12 @@ internal static class WindowBoundsPersistence
             && actualSidebarWidth > 0d
                 ? actualSidebarWidth
                 : state.SavedSidebarWidth;
+
+        // Full screen maximizes the window itself: what the user chose is the state from before.
+        if (state.IsFullscreen)
+        {
+            isMaximized = state.PreFullscreenState == WindowState.Maximized;
+        }
 
         return new WindowBoundsSnapshot(
             left,

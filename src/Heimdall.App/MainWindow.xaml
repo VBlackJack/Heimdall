@@ -2670,17 +2670,17 @@
                                                                 <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
-                                                                        <Setter Property="Text" Value="~"/>
-                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                                        <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                                        <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                                    </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                                         <Setter Property="Text" Value="&#x2716;"/>
                                                                         <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                                                         <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusInterrupted}"/>
                                                                         <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                                        <Setter Property="Text" Value="~"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                                        <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                                        <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
@@ -2898,17 +2898,17 @@
                                                     <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
-                                                            <Setter Property="Text" Value="~"/>
-                                                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                            <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                            <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                        </DataTrigger>
                                                         <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                             <Setter Property="Text" Value="&#x2716;"/>
                                                             <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                                             <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusInterrupted}"/>
                                                             <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                            <Setter Property="Text" Value="~"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                            <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                            <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
@@ -2922,7 +2922,46 @@
                             <DataGridTextColumn x:Name="Mw_TunnelsColLocalPort" Header="{loc:Translate TunnelsColLocalPort}" Binding="{Binding LocalDisplay}" SortMemberPath="LocalPort" Width="130"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemoteHost" Header="{loc:Translate TunnelsColRemoteHost}" Binding="{Binding RemoteHost}" Width="*"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemotePort" Header="{loc:Translate TunnelsColRemotePort}" Binding="{Binding RemotePort}" Width="90"/>
-                            <DataGridTextColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" Binding="{Binding State}" Width="96"/>
+                            <!-- The state is an enum with English names: the words are the row's status mark's. -->
+                            <DataGridTemplateColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" SortMemberPath="State" ClipboardContentBinding="{Binding State}" Width="96">
+                                <!-- A template cell has no text for UI Automation: the cell is named here. -->
+                                <DataGridTemplateColumn.CellStyle>
+                                    <Style TargetType="{x:Type DataGridCell}" BasedOn="{StaticResource ThemedDataGridCellStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Active}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTemplateColumn.CellStyle>
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock>
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Active}">
+                                                            <Setter Property="Text" Value="{loc:Translate TunnelStatusActive}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                            <Setter Property="Text" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                            <Setter Property="Text" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn x:Name="Mw_TunnelsColConnections" Header="{loc:Translate TunnelsColConnections}" Binding="{Binding TotalConnections}" Width="88"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColStarted" Header="{loc:Translate TunnelsColStarted}" Binding="{Binding StartedAt, StringFormat=HH:mm:ss}" Width="80"/>
                             <DataGridTemplateColumn Header="" Width="28">

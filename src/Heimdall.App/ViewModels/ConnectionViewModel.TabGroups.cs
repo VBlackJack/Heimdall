@@ -116,6 +116,14 @@ public partial class ConnectionViewModel
     [ObservableProperty]
     private SessionTabGroupNaming _sessionTabGroupNaming;
 
+    /// <summary>
+    /// True while full screen shows no tab strip, which takes the row of folder headers with it.
+    /// Set by the shell.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowTabGroupRow))]
+    private bool _isTabStripHiddenInFullscreen;
+
     /// <summary>True when the folders are on their own row: grouping on and the option chosen.</summary>
     public bool IsTabGroupRowActive => GroupTabsByFolder && TabGroupsOnOwnRow;
 
@@ -126,7 +134,7 @@ public partial class ConnectionViewModel
     public bool HasTabGroupHeaders => TabGroupHeaders.Count > 0;
 
     /// <summary>True when the row of folder headers is drawn.</summary>
-    public bool ShowTabGroupRow => IsTabGroupRowActive && HasTabGroupHeaders;
+    public bool ShowTabGroupRow => IsTabGroupRowActive && HasTabGroupHeaders && !IsTabStripHiddenInFullscreen;
 
     /// <summary>
     /// Answers the folder group of a profile id, or null when the profile is in no folder or is
