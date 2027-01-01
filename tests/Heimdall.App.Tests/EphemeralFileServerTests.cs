@@ -31,24 +31,13 @@ namespace Heimdall.App.Tests;
 /// <summary>
 /// Lifecycle tests for <see cref="EphemeralFileServer"/>.
 ///
-/// HTTP/UDP listeners on Windows can fail in restricted CI environments
-/// (UAC, firewall, port already bound). Tests use high ephemeral ports
-/// and skip via <see cref="Assert.Skip"/>-equivalent (early return + log)
-/// when port acquisition fails. Each test uses a distinct port to keep
-/// parallel runs isolated.
+/// Each test asks the system for a free port. A listener that does not start fails the test:
+/// a server that no longer starts must never read as a pass.
 /// </summary>
 public class EphemeralFileServerTests : IDisposable
 {
     private readonly string _testDir;
     private readonly EphemeralFileServer _server;
-
-    // Distinct high ports per test to avoid xUnit parallel-class collisions.
-    // 49152-65535 is the IANA dynamic / private port range.
-    private const int HttpPortStartStop = 49510;
-    private const int HttpPortDoubleStart = 49511;
-    private const int HttpPortDispose = 49512;
-    private const int TftpPortStartStop = 49513;
-    private const int TftpPortDispose = 49514;
 
     public EphemeralFileServerTests()
     {
@@ -69,9 +58,6 @@ public class EphemeralFileServerTests : IDisposable
         catch { /* test cleanup */ }
         GC.SuppressFinalize(this);
     }
-
-    private static bool IsPortException(Exception ex) =>
-        ex is HttpListenerException or SocketException;
 
     private static int GetFreeTcpPort()
     {
@@ -190,14 +176,14 @@ public class EphemeralFileServerTests : IDisposable
     public async Task StartHttpServerAsync_Throws_For_Empty_Directory()
     {
         await Assert.ThrowsAsync<ArgumentException>(
-            () => _server.StartHttpServerAsync("", HttpPortStartStop));
+            () => _server.StartHttpServerAsync("", GetFreeTcpPort()));
     }
 
     [Fact]
     public async Task StartTftpServerAsync_Throws_For_Empty_Directory()
     {
         await Assert.ThrowsAsync<ArgumentException>(
-            () => _server.StartTftpServerAsync("", TftpPortStartStop));
+            () => _server.StartTftpServerAsync("", GetFreeUdpPort()));
     }
 
     // ── HTTP lifecycle ────────────────────────────────────────────────
@@ -205,14 +191,7 @@ public class EphemeralFileServerTests : IDisposable
     [Fact]
     public async Task StartHttpServerAsync_Sets_IsHttpRunning_True()
     {
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, HttpPortStartStop);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, GetFreeTcpPort());
 
         Assert.True(_server.IsHttpRunning);
         Assert.Equal(Path.GetFullPath(_testDir), _server.ServingDirectory);
@@ -221,14 +200,7 @@ public class EphemeralFileServerTests : IDisposable
     [Fact]
     public async Task StopHttpServerAsync_Sets_IsHttpRunning_False()
     {
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, HttpPortStartStop);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable
-        }
+        await _server.StartHttpServerAsync(_testDir, GetFreeTcpPort());
 
         await _server.StopHttpServerAsync();
 
@@ -248,25 +220,12 @@ public class EphemeralFileServerTests : IDisposable
     {
         // PERF-05 regression guard: a second StartHttpServerAsync call must
         // gracefully tear down the previous listener instead of leaking it.
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, HttpPortDoubleStart);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable
-        }
+        int httpPort = GetFreeTcpPort();
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         Assert.True(_server.IsHttpRunning);
 
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, HttpPortDoubleStart);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // listener slot transiently busy after self-restart
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         Assert.True(_server.IsHttpRunning);
     }
@@ -276,14 +235,7 @@ public class EphemeralFileServerTests : IDisposable
     {
         var httpPort = GetFreeTcpPort();
 
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         await Task.Delay(50);
 
@@ -300,14 +252,7 @@ public class EphemeralFileServerTests : IDisposable
         var filePath = Path.Combine(_testDir, "header-token.txt");
         await File.WriteAllTextAsync(filePath, "header-ok");
 
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         await Task.Delay(50);
 
@@ -329,14 +274,7 @@ public class EphemeralFileServerTests : IDisposable
         var filePath = Path.Combine(_testDir, "query-token.txt");
         await File.WriteAllTextAsync(filePath, "query-ok");
 
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         await Task.Delay(50);
 
@@ -354,14 +292,7 @@ public class EphemeralFileServerTests : IDisposable
     {
         var httpPort = GetFreeTcpPort();
 
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         await Task.Delay(50);
 
@@ -394,14 +325,7 @@ public class EphemeralFileServerTests : IDisposable
 
         try
         {
-            try
-            {
-                await _server.StartHttpServerAsync(_testDir, httpPort);
-            }
-            catch (Exception ex) when (IsPortException(ex))
-            {
-                return; // skip: port unavailable in this environment
-            }
+            await _server.StartHttpServerAsync(_testDir, httpPort);
 
             await Task.Delay(50);
 
@@ -476,14 +400,7 @@ public class EphemeralFileServerTests : IDisposable
         string? shared = CreateSharedFolderWithJunction(secretContent);
         Assert.NotNull(shared);
 
-        try
-        {
-            await _server.StartHttpServerAsync(shared!, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(shared!, httpPort);
 
         await Task.Delay(50);
 
@@ -510,14 +427,7 @@ public class EphemeralFileServerTests : IDisposable
         Assert.NotNull(shared);
         Directory.CreateDirectory(Path.Combine(shared!, "realdir"));
 
-        try
-        {
-            await _server.StartHttpServerAsync(shared!, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(shared!, httpPort);
 
         await Task.Delay(50);
 
@@ -573,14 +483,7 @@ public class EphemeralFileServerTests : IDisposable
 
         try
         {
-            try
-            {
-                await server.StartTftpServerAsync(_testDir, tftpPort);
-            }
-            catch (Exception ex) when (IsPortException(ex))
-            {
-                return; // skip: port unavailable in this environment
-            }
+            await server.StartTftpServerAsync(_testDir, tftpPort);
 
             Assert.Equal(TftpOpcodeData, await SendTftpReadRequestAsync(tftpPort, "plain.bin"));
             Assert.Equal(TftpOpcodeError, await SendTftpReadRequestAsync(tftpPort, "linked.bin"));
@@ -666,14 +569,7 @@ public class EphemeralFileServerTests : IDisposable
         CreateStalledDownloadFile();
         await File.WriteAllTextAsync(Path.Combine(_testDir, "small.txt"), "small-ok");
 
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         try
         {
@@ -702,14 +598,7 @@ public class EphemeralFileServerTests : IDisposable
         int httpPort = GetFreeTcpPort();
         CreateStalledDownloadFile();
 
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         using TcpClient stalled = await OpenStalledDownloadAsync(httpPort, "/big.bin", _server.AccessToken);
 
@@ -728,14 +617,7 @@ public class EphemeralFileServerTests : IDisposable
     [Fact]
     public async Task StartTftpServerAsync_Sets_IsTftpRunning_True()
     {
-        try
-        {
-            await _server.StartTftpServerAsync(_testDir, TftpPortStartStop);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable
-        }
+        await _server.StartTftpServerAsync(_testDir, GetFreeUdpPort());
 
         Assert.True(_server.IsTftpRunning);
         Assert.Equal(Path.GetFullPath(_testDir), _server.ServingDirectory);
@@ -745,14 +627,7 @@ public class EphemeralFileServerTests : IDisposable
     public async Task StartTftpServerAsync_Binds_The_Configured_Address()
     {
         int port = GetFreeUdpPort();
-        try
-        {
-            await _server.StartTftpServerAsync(_testDir, port);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable
-        }
+        await _server.StartTftpServerAsync(_testDir, port);
 
         Assert.Equal(IPAddress.Loopback, _server.TftpLocalEndPoint?.Address);
         Assert.Equal(port, _server.TftpLocalEndPoint?.Port);
@@ -768,14 +643,7 @@ public class EphemeralFileServerTests : IDisposable
     [Fact]
     public async Task StopTftpServerAsync_Sets_IsTftpRunning_False()
     {
-        try
-        {
-            await _server.StartTftpServerAsync(_testDir, TftpPortStartStop);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip
-        }
+        await _server.StartTftpServerAsync(_testDir, GetFreeUdpPort());
 
         await _server.StopTftpServerAsync();
 
@@ -795,26 +663,11 @@ public class EphemeralFileServerTests : IDisposable
     public async Task Dispose_Stops_All_Running_Servers()
     {
         var local = new EphemeralFileServer { ShutdownTimeoutMs = 500, TftpBindAddress = IPAddress.Loopback };
-        bool httpStarted = false;
-        bool tftpStarted = false;
 
         try
         {
-            try
-            {
-                await local.StartHttpServerAsync(_testDir, HttpPortDispose);
-                httpStarted = true;
-            }
-            catch (Exception ex) when (IsPortException(ex)) { /* skip */ }
-
-            try
-            {
-                await local.StartTftpServerAsync(_testDir, TftpPortDispose);
-                tftpStarted = true;
-            }
-            catch (Exception ex) when (IsPortException(ex)) { /* skip */ }
-
-            if (!httpStarted && !tftpStarted) return;
+            await local.StartHttpServerAsync(_testDir, GetFreeTcpPort());
+            await local.StartTftpServerAsync(_testDir, GetFreeUdpPort());
 
             local.Dispose();
 
@@ -831,20 +684,8 @@ public class EphemeralFileServerTests : IDisposable
     public async Task DisposeAsync_Stops_All_Running_Servers()
     {
         var local = new EphemeralFileServer { ShutdownTimeoutMs = 500, TftpBindAddress = IPAddress.Loopback };
-        bool any = false;
 
-        try
-        {
-            await local.StartHttpServerAsync(_testDir, HttpPortDispose);
-            any = true;
-        }
-        catch (Exception ex) when (IsPortException(ex)) { /* skip */ }
-
-        if (!any)
-        {
-            await local.DisposeAsync();
-            return;
-        }
+        await local.StartHttpServerAsync(_testDir, GetFreeTcpPort());
 
         await local.DisposeAsync();
 
@@ -863,17 +704,10 @@ public class EphemeralFileServerTests : IDisposable
         Assert.True(IPAddress.TryParse(ip, out _));
     }
 
-    private async Task<HttpResponseMessage?> GetWithHeaderTokenAsync(string path)
+    private async Task<HttpResponseMessage> GetWithHeaderTokenAsync(string path)
     {
         var httpPort = GetFreeTcpPort();
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return null; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         await Task.Delay(50);
         using var client = new HttpClient();
@@ -895,7 +729,6 @@ public class EphemeralFileServerTests : IDisposable
     {
         await File.WriteAllTextAsync(Path.Combine(_testDir, "page.html"), "<html></html>");
         using var response = await GetWithHeaderTokenAsync("/page.html");
-        if (response is null) return;
 
         AssertBaseProtectiveHeaders(response);
         Assert.Equal(EphemeralFileServer.ActiveContentSecurityPolicyValue,
@@ -907,7 +740,6 @@ public class EphemeralFileServerTests : IDisposable
     {
         await File.WriteAllTextAsync(Path.Combine(_testDir, "note.txt"), "hello");
         using var response = await GetWithHeaderTokenAsync("/note.txt");
-        if (response is null) return;
 
         AssertBaseProtectiveHeaders(response);
         Assert.False(response.Headers.Contains(EphemeralFileServer.ContentSecurityPolicyHeader));
@@ -917,7 +749,6 @@ public class EphemeralFileServerTests : IDisposable
     public async Task Http_Listing_Has_Protective_Headers()
     {
         using var response = await GetWithHeaderTokenAsync("/");
-        if (response is null) return;
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         AssertBaseProtectiveHeaders(response);
@@ -927,7 +758,6 @@ public class EphemeralFileServerTests : IDisposable
     public async Task Http_NotFound_Response_Has_Protective_Headers()
     {
         using var response = await GetWithHeaderTokenAsync("/missing.txt");
-        if (response is null) return;
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         AssertBaseProtectiveHeaders(response);
@@ -937,14 +767,7 @@ public class EphemeralFileServerTests : IDisposable
     public async Task Http_Unauthorized_Response_Has_Protective_Headers()
     {
         var httpPort = GetFreeTcpPort();
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort);
 
         await Task.Delay(50);
         using var client = new HttpClient();
@@ -963,7 +786,6 @@ public class EphemeralFileServerTests : IDisposable
     {
         await File.WriteAllTextAsync(Path.Combine(_testDir, fileName), "<x/>");
         using var response = await GetWithHeaderTokenAsync("/" + fileName);
-        if (response is null) return;
 
         Assert.Equal(sandboxed, response.Headers.Contains(EphemeralFileServer.ContentSecurityPolicyHeader));
     }
@@ -977,9 +799,8 @@ public class EphemeralFileServerTests : IDisposable
     public async Task Http_FileWithPlusInName_ReturnsOk()
     {
         await File.WriteAllTextAsync(Path.Combine(_testDir, "patch+v2.bin"), "payload");
-        using HttpResponseMessage? response = await GetWithHeaderTokenAsync("/patch+v2.bin")
+        using HttpResponseMessage response = await GetWithHeaderTokenAsync("/patch+v2.bin")
             .WaitAsync(A32TestTimeout);
-        if (response is null) return;
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
@@ -993,14 +814,7 @@ public class EphemeralFileServerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(configsDir, "a b+c.txt"), expectedBody);
 
         int httpPort = GetFreeTcpPort();
-        try
-        {
-            await _server.StartHttpServerAsync(_testDir, httpPort).WaitAsync(A32TestTimeout);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartHttpServerAsync(_testDir, httpPort).WaitAsync(A32TestTimeout);
 
         await Task.Delay(50);
         using HttpClient client = new() { Timeout = A32TestTimeout };
@@ -1032,14 +846,7 @@ public class EphemeralFileServerTests : IDisposable
 
         await File.WriteAllBytesAsync(Path.Combine(_testDir, "firmware.bin"), payload);
 
-        try
-        {
-            await _server.StartTftpServerAsync(_testDir, tftpPort).WaitAsync(A32TestTimeout);
-        }
-        catch (Exception ex) when (IsPortException(ex))
-        {
-            return; // skip: port unavailable in this environment
-        }
+        await _server.StartTftpServerAsync(_testDir, tftpPort).WaitAsync(A32TestTimeout);
 
         using UdpClient client = new(new IPEndPoint(IPAddress.Loopback, 0));
         byte[] name = Encoding.ASCII.GetBytes("firmware.bin");
