@@ -3121,6 +3121,7 @@
   "HealthPanelDisk": "Disco",
   "HealthPanelUnsupported": "No admitido",
   "HealthPanelNoAnswer": "Sin respuesta, reintentando",
+  "HealthPanelMetricUnavailable": "No disponible",
   "HealthPanelSessionEnded": "Desconectado",
   "HealthPanelCpuFormat": "{0:F1} %",
   "HealthPanelRamFormat": "{0} / {1} MB",
