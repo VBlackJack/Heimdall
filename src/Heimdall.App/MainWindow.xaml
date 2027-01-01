@@ -2924,6 +2924,22 @@
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemotePort" Header="{loc:Translate TunnelsColRemotePort}" Binding="{Binding RemotePort}" Width="90"/>
                             <!-- The state is an enum with English names: the words are the row's status mark's. -->
                             <DataGridTemplateColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" SortMemberPath="State" ClipboardContentBinding="{Binding State}" Width="96">
+                                <!-- A template cell has no text for UI Automation: the cell is named here. -->
+                                <DataGridTemplateColumn.CellStyle>
+                                    <Style TargetType="{x:Type DataGridCell}" BasedOn="{StaticResource ThemedDataGridCellStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Active}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTemplateColumn.CellStyle>
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock>
