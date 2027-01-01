@@ -336,7 +336,7 @@
             var scrollbackLines = /*{{TERMINAL_SCROLLBACK}}*/;
             var highlightsEnabled = /*{{TERMINAL_HIGHLIGHTS}}*/;
             var highlightUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
-            var highlightAnsiSplit = /(\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
+            var highlightAnsiSplit = /(\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
             var highlightControlGuard = /\x1b\[\?|\x1b\[[0-9;]*[ABCDEFGHJKSTfsu]|\x1b[P_^X]/;
             var compiledHighlightRules = [];
             function compileHighlightRules(rules) {
@@ -1989,8 +1989,75 @@
                     return changed ? output : null;
                 }
 
+                // ── Text attributes the program has set ───────────────
+                // Kept across messages: a coloured block can arrive in pieces, and a highlight
+                // ends by restoring the default colour and intensity.
+                var programAttributes = new Set();
+                // An escape sequence the previous message ended inside.
+                var cutEscape = '';
+                var cutEscapeMaxChars = 256;
+                var lossyUtf8Decoder = new TextDecoder('utf-8');
+
+                function attributeSetBy(code) {
+                    if ((code >= 30 && code <= 38) || (code >= 90 && code <= 97)) return 'foreground';
+                    if ((code >= 40 && code <= 48) || (code >= 100 && code <= 107)) return 'background';
+                    return { 1: 'intensity', 2: 'intensity', 3: 'italic', 4: 'underline', 5: 'blink',
+                        6: 'blink', 7: 'inverse', 8: 'hidden', 9: 'strike', 21: 'underline' }[code];
+                }
+
+                function attributeClearedBy(code) {
+                    return { 22: 'intensity', 23: 'italic', 24: 'underline', 25: 'blink', 27: 'inverse',
+                        28: 'hidden', 29: 'strike', 39: 'foreground', 49: 'background' }[code];
+                }
+
+                function applySgr(parameters, attributes) {
+                    var parts = parameters.split(';');
+                    for (var i = 0; i < parts.length; i++) {
+                        var code = parts[i] === '' ? 0 : parseInt(parts[i], 10);
+                        if (code === 0) {
+                            attributes.clear();
+                        } else if (code === 4 && parts[i] === '4:0') {
+                            attributes.delete('underline');
+                        } else if (attributeClearedBy(code)) {
+                            attributes.delete(attributeClearedBy(code));
+                        } else if (attributeSetBy(code)) {
+                            attributes.add(attributeSetBy(code));
+                        }
+                        // The numbers after an extended colour are its value, not codes of their own.
+                        if ((code === 38 || code === 48 || code === 58) && parts[i].indexOf(':') < 0) {
+                            var colourForm = parseInt(parts[i + 1], 10);
+                            i += colourForm === 5 ? 2 : (colourForm === 2 ? 4 : 0);
+                        }
+                    }
+                }
+
+                // SGR, and the two resets (RIS, DECSTR).
+                function trackAttributes(text, attributes) {
+                    var sequences = /\x1b(?:\[([0-9;:]*)m|c|\[!p)/g;
+                    var found;
+                    while ((found = sequences.exec(text)) !== null) {
+                        applySgr(found[1] === undefined ? '0' : found[1], attributes);
+                    }
+                }
+
+                function forgetAttributes() {
+                    programAttributes.clear();
+                    cutEscape = '';
+                }
+
                 function applyTerminalHighlights(bytes) {
-                    if (!highlightsEnabled || compiledHighlightRules.length === 0 || !term || !term.buffer || term.buffer.active.type !== 'normal') {
+                    if (!highlightsEnabled) {
+                        forgetAttributes();
+                        return null;
+                    }
+                    var startsInsideEscape = cutEscape !== '';
+                    var scanned = cutEscape + lossyUtf8Decoder.decode(bytes);
+                    var tail = /\x1b(?:\[[0-9;:?]*[ -\/]*|\][^\x07\x1b]*)?$/.exec(scanned);
+                    cutEscape = tail && tail[0].length <= cutEscapeMaxChars ? tail[0] : '';
+                    var attributes = new Set(programAttributes);
+                    trackAttributes(scanned, programAttributes);
+
+                    if (startsInsideEscape || compiledHighlightRules.length === 0 || !term || !term.buffer || term.buffer.active.type !== 'normal') {
                         return null;
                     }
                     var decoded;
@@ -2003,7 +2070,6 @@
                         return null;
                     }
                     var segments = decoded.split(highlightAnsiSplit);
-                    var inColor = false;
                     var changed = false;
                     for (var i = 0; i < segments.length; i++) {
                         var segment = segments[i];
@@ -2011,18 +2077,14 @@
                             continue;
                         }
                         if (segment.charCodeAt(0) === 0x1b) {
-                            if (/^\x1b\[(?:0|39)?m$/.test(segment)) {
-                                inColor = false;
-                            } else if (/^\x1b\[[0-9;]*m$/.test(segment)) {
-                                inColor = true;
-                            }
+                            trackAttributes(segment, attributes);
                             continue;
                         }
                         if (segment.indexOf('\x1b') !== -1) {
                             // Unterminated or unknown escape sequence: never rewrite bytes.
                             return null;
                         }
-                        if (inColor) {
+                        if (attributes.size > 0) {
                             continue;
                         }
                         var replaced = highlightPlainSegment(segment);
@@ -2080,6 +2142,7 @@
                         }
                         break;
                     }
+                    forgetAttributes();
                     // As bytes, and after CAN: ends a character or an escape sequence cut by the drop.
                     term.write(new TextEncoder().encode(
                         '\x18\x1b[0m\r\n' + sessionEndedColor + outputDroppedText + '\x1b[0m\r\n'));
