@@ -30,6 +30,82 @@ public sealed class SplitContainerControlSmokeTests
 {
     [StaFact]
     [Trait("Category", "RequiresDesktop")]
+    public void ArrowKeyResize_SurvivesAReload()
+    {
+        WpfTestHost.Invoke(() =>
+        {
+            var model = new SplitContainerModel
+            {
+                First = new SessionPaneModel { PaneId = "left" },
+                Second = new SessionPaneModel { PaneId = "right" },
+                Orientation = SplitOrientation.Vertical
+            };
+            var control = new SplitContainerControl
+            {
+                DataContext = model,
+                Width = 600,
+                Height = 240
+            };
+            var host = new Grid();
+            var window = new Window
+            {
+                Content = host,
+                Width = 680,
+                Height = 320,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = 120,
+                Top = 120,
+                ShowInTaskbar = false
+            };
+
+            try
+            {
+                host.Children.Add(control);
+                window.Show();
+                window.UpdateLayout();
+                FlushDispatcher();
+
+                var rootGrid = Assert.IsType<Grid>(control.FindName("RootGrid"));
+                var splitter = Assert.IsType<GridSplitter>(control.FindName("Splitter"));
+                double ratioBefore = model.SplitRatio;
+
+                RaiseKey(splitter, Key.Right, Keyboard.KeyDownEvent);
+                window.UpdateLayout();
+                RaiseKey(splitter, Key.Right, Keyboard.KeyUpEvent);
+                window.UpdateLayout();
+                Assert.True(model.SplitRatio > ratioBefore, $"ratio stayed at {model.SplitRatio}");
+                double ratioAfter = model.SplitRatio;
+
+                host.Children.Remove(control);
+                window.UpdateLayout();
+                FlushDispatcher();
+                host.Children.Add(control);
+                window.UpdateLayout();
+                FlushDispatcher();
+
+                GridLength first = rootGrid.ColumnDefinitions[0].Width;
+                GridLength second = rootGrid.ColumnDefinitions[2].Width;
+                Assert.Equal(ratioAfter, first.Value / (first.Value + second.Value), 3);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    private static void RaiseKey(UIElement target, Key key, RoutedEvent routedEvent)
+    {
+        PresentationSource source = PresentationSource.FromVisual(target)
+            ?? throw new InvalidOperationException("The target has no presentation source.");
+        target.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key)
+        {
+            RoutedEvent = routedEvent
+        });
+    }
+
+    [StaFact]
+    [Trait("Category", "RequiresDesktop")]
     public void ReloadAfterUnload_RebindsLifecycleHandlersAndModel()
     {
         WpfTestHost.Invoke(() =>
