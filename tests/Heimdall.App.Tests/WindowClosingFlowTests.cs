@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Windows;
 using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
 
@@ -371,6 +372,32 @@ public sealed class WindowClosingFlowTests
         Assert.Equal(437, configManager.CurrentSettings.SidebarWidth);
         Assert.Equal(800d, configManager.CurrentSettings.WindowWidth);
         Assert.Equal("Dracula", configManager.CurrentSettings.DefaultTheme);
+    }
+
+    [Theory]
+    [InlineData(WindowState.Normal, false)]
+    [InlineData(WindowState.Maximized, true)]
+    public void CaptureSnapshot_InFullscreen_RecordsTheStateFromBeforeIt(
+        WindowState stateBeforeFullscreen,
+        bool expectedMaximized)
+    {
+        WindowUIState state = new()
+        {
+            IsFullscreen = true,
+            PreFullscreenState = stateBeforeFullscreen
+        };
+
+        // Full screen maximizes the window, whatever it was before.
+        WindowBoundsSnapshot snapshot = WindowBoundsPersistence.CaptureSnapshot(
+            left: 10d,
+            top: 20d,
+            width: 800d,
+            height: 600d,
+            isMaximized: true,
+            state,
+            actualSidebarWidth: 0d);
+
+        Assert.Equal(expectedMaximized, snapshot.IsMaximized);
     }
 
     [Theory]
