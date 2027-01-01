@@ -193,11 +193,17 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>HTTP security headers required by SecNumCloud hardening guidelines.</summary>
     private static readonly string[] RequiredSecurityHeaders =
     [
-        "Strict-Transport-Security",
+        HstsHeader,
         "Content-Security-Policy",
         "X-Frame-Options",
         "X-Content-Type-Options",
     ];
+
+    /// <summary>The header a server must not send over plain HTTP (RFC 6797 section 7.2).</summary>
+    private const string HstsHeader = "Strict-Transport-Security";
+
+    private const string RedirectHeader = "Location";
+    private const string HttpsUrlPrefix = "https://";
 
     // ── TLS protocol definitions (requires obsolete enum values) ─────
 
@@ -860,13 +866,44 @@ public sealed class SecNumCloudAuditEngine
                         host.IpAddress, svc.Port, useTls, ct).ConfigureAwait(false);
                     checkedCount++;
 
+                    // A plain port that sends the client to HTTPS is asked for nothing else.
+                    if (!useTls
+                        && headers.TryGetValue(RedirectHeader, out var location)
+                        && location.StartsWith(HttpsUrlPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!webServices.Any(s => TlsPorts.Contains(s.Port)))
+                        {
+                            check.Evidence.Add(new AuditEvidence(
+                                host.IpAddress,
+                                () => string.Format(_l("AuditEvidenceRedirectNoHttpsPort"), svc.Port)));
+                        }
+
+                        continue;
+                    }
+
                     var missing = RequiredSecurityHeaders
-                        .Where(h => !headers.ContainsKey(h))
+                        .Where(h => !headers.ContainsKey(h) && (useTls || h != HstsHeader))
                         .ToList();
+                    if (useTls && missing.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    // One failing service per port, whatever the number of evidence lines.
+                    missingCount++;
+                    var rawData = string.Join("\n", headers.Select(kv => $"{kv.Key}: {kv.Value}"));
+                    if (!useTls)
+                    {
+                        check.Evidence.Add(new AuditEvidence(
+                            host.IpAddress,
+                            () => string.Format(_l("AuditEvidenceNoHttpsRedirect"), svc.Port))
+                        {
+                            RawData = rawData,
+                        });
+                    }
 
                     if (missing.Count > 0)
                     {
-                        missingCount++;
                         check.Evidence.Add(new AuditEvidence(
                             host.IpAddress,
                             () => _countLocalizer.FormatCount(
@@ -876,8 +913,7 @@ public sealed class SecNumCloudAuditEngine
                                 svc.Port,
                                 string.Join(", ", missing)))
                         {
-                            RawData = string.Join("\n",
-                                headers.Select(kv => $"{kv.Key}: {kv.Value}")),
+                            RawData = rawData,
                         });
                     }
                 }
