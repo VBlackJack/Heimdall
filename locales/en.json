@@ -6914,6 +6914,8 @@
   "ToastRemoveConfirmed": "Removed trusted host key for {0}.",
   "ToastCopyFingerprint": "Copied full fingerprint for {0}.",
   "ToastImportFailed": "known_hosts import failed: {0}",
+  "TrustedHostKeysNotSavedTitle": "Trusted host keys not saved",
+  "TrustedHostKeysNotSavedMessage": "A removed or revoked host key could not be saved. Heimdall will try again. Until the save succeeds, the key is trusted again at the next start: check that the settings file can be written.",
   "TrustedHostKeysImportPickerTitle": "Import a known_hosts file",
   "TrustedHostKeysImportPickerFilter": "Known hosts files|known_hosts;*.txt|All files (*.*)|*.*",
   "ToastExportFailed": "known_hosts export failed: {0}",

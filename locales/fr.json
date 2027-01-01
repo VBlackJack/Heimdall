@@ -6914,6 +6914,8 @@
   "ToastRemoveConfirmed": "Cl\u00e9 d'h\u00f4te approuv\u00e9e supprim\u00e9e pour {0}.",
   "ToastCopyFingerprint": "Empreinte compl\u00e8te copi\u00e9e pour {0}.",
   "ToastImportFailed": "\u00c9chec de l'import known_hosts : {0}",
+  "TrustedHostKeysNotSavedTitle": "Cl\u00E9s d'h\u00F4te non enregistr\u00E9es",
+  "TrustedHostKeysNotSavedMessage": "Le retrait ou la r\u00E9vocation d'une cl\u00E9 d'h\u00F4te n'a pas pu \u00EAtre enregistr\u00E9. Heimdall va r\u00E9essayer. Tant que l'enregistrement n'a pas r\u00E9ussi, la cl\u00E9 sera de nouveau approuv\u00E9e au prochain d\u00E9marrage : v\u00E9rifiez que le fichier de param\u00E8tres peut \u00EAtre \u00E9crit.",
   "TrustedHostKeysImportPickerTitle": "Importer un fichier known_hosts",
   "TrustedHostKeysImportPickerFilter": "Fichiers known_hosts|known_hosts;*.txt|Tous les fichiers (*.*)|*.*",
   "ToastExportFailed": "\u00c9chec de l'export known_hosts : {0}",

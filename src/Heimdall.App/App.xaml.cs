@@ -428,6 +428,10 @@ public partial class App : System.Windows.Application
             // full settings load, serialize, atomic write and settings-changed broadcast.
             var hostKeyTrustService = _serviceProvider.GetRequiredService<IHostKeyTrustService>();
             var hostKeyPersistence = _serviceProvider.GetRequiredService<HostKeyPersistenceCoalescer>();
+            hostKeyPersistence.RemovalNotSaved += () => Dispatcher.BeginInvoke(() =>
+                _serviceProvider?.GetService<IDialogService>()?.ShowWarning(
+                    localization["TrustedHostKeysNotSavedTitle"],
+                    localization["TrustedHostKeysNotSavedMessage"]));
             hostKeyTrustService.EntryTrusted += (key, entry) => hostKeyPersistence.Upsert(key, entry);
             hostKeyTrustService.EntryReplaced += (key, oldEntry, entry) => hostKeyPersistence.Upsert(key, entry);
             hostKeyTrustService.EntryRemoved += key => hostKeyPersistence.Remove(key);

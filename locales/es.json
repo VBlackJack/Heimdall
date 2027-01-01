@@ -6914,6 +6914,8 @@
   "ToastRemoveConfirmed": "Clave de host de confianza quitada para {0}.",
   "ToastCopyFingerprint": "Huella completa copiada para {0}.",
   "ToastImportFailed": "Fall\u00f3 la importaci\u00f3n de known_hosts: {0}",
+  "TrustedHostKeysNotSavedTitle": "Claves de host no guardadas",
+  "TrustedHostKeysNotSavedMessage": "No se pudo guardar la eliminaci\u00F3n o la revocaci\u00F3n de una clave de host. Heimdall volver\u00E1 a intentarlo. Hasta que se guarde, se volver\u00E1 a confiar en la clave en el pr\u00F3ximo inicio: compruebe que se puede escribir en el archivo de configuraci\u00F3n.",
   "TrustedHostKeysImportPickerTitle": "Importar un archivo known_hosts",
   "TrustedHostKeysImportPickerFilter": "Archivos known_hosts|known_hosts;*.txt|Todos los archivos (*.*)|*.*",
   "ToastExportFailed": "Fall\u00f3 la exportaci\u00f3n de known_hosts: {0}",

@@ -26,12 +26,21 @@ namespace Heimdall.App.Services;
 /// one by one, each cost a full settings load, serialize, atomic write and a
 /// settings-changed broadcast, thousands of times at start-up. Changes are now
 /// gathered for a short quiet window and merged in one write, last change per key
-/// winning.
+/// winning. A write that fails keeps its changes: they go under the next one.
 /// </summary>
 public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
 {
     /// <summary>Quiet window after the last change before the batch is written.</summary>
     public static readonly TimeSpan DefaultQuietWindow = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Wait before the first retry of a failed write; it doubles with each failure.</summary>
+    public static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// How many timed retries follow a failed write. Past them the changes are still kept, and
+    /// written with the next change or at exit.
+    /// </summary>
+    internal const int MaxTimedRetries = 5;
 
     private readonly IConfigManager _configManager;
     private readonly TimeProvider _timeProvider;
@@ -41,6 +50,9 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
     private readonly Dictionary<string, PendingAdditionalChange> _pendingAdditional = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pendingGatewayClears = new(StringComparer.OrdinalIgnoreCase);
     private PendingPolicySnapshot? _pendingPolicies;
+    private ChangeSet? _unsaved;
+    private int _failedWrites;
+    private bool _removalFailureReported;
     private ITimer? _timer;
     private Task _flush = Task.CompletedTask;
     private bool _disposed;
@@ -54,6 +66,12 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         _timeProvider = timeProvider ?? TimeProvider.System;
         _quietWindow = quietWindow ?? DefaultQuietWindow;
     }
+
+    /// <summary>
+    /// Raised when a removal or a revocation could not be saved: until it is, the next start
+    /// trusts the key again. Raised once until a write succeeds, on a pool thread.
+    /// </summary>
+    public event Action? RemovalNotSaved;
 
     /// <summary>The write started by the last flush, for callers that need to await it.</summary>
     public Task LastFlush
@@ -157,10 +175,17 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
     /// <summary>Writes whatever is pending now instead of waiting for the quiet window.</summary>
     public Task FlushAsync()
     {
-        var (batch, additional, policies, gatewayClears) = TakeBatch();
-        return batch is null && additional is null && policies is null && gatewayClears is null
-            ? LastFlush
-            : WriteAsync(batch, additional, policies, gatewayClears);
+        ChangeSet own = TakeBatch();
+        lock (_gate)
+        {
+            // A write still running may fail, so what it owes is looked at after it.
+            if (own.IsEmpty && _unsaved is null && _flush.IsCompleted)
+            {
+                return _flush;
+            }
+        }
+
+        return WriteAsync(own);
     }
 
     /// <summary>
@@ -207,87 +232,67 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         }
     }
 
-    private void ArmTimerLocked()
+    private void ArmTimerLocked() => ArmTimerLocked(_quietWindow);
+
+    private void ArmTimerLocked(TimeSpan delay)
     {
         if (_timer is null)
         {
-            _timer = _timeProvider.CreateTimer(_ => OnQuietWindowElapsed(), null, _quietWindow, Timeout.InfiniteTimeSpan);
+            _timer = _timeProvider.CreateTimer(_ => OnQuietWindowElapsed(), null, delay, Timeout.InfiniteTimeSpan);
         }
         else
         {
-            _timer.Change(_quietWindow, Timeout.InfiniteTimeSpan);
+            _timer.Change(delay, Timeout.InfiniteTimeSpan);
         }
     }
 
     private void OnQuietWindowElapsed()
     {
-        var (batch, additional, policies, gatewayClears) = TakeBatch();
-        if (batch is not null || additional is not null || policies is not null || gatewayClears is not null)
+        ChangeSet own = TakeBatch();
+        bool owed;
+        lock (_gate)
         {
-            _ = WriteAsync(batch, additional, policies, gatewayClears);
+            owed = _unsaved is not null;
+        }
+
+        if (owed || !own.IsEmpty)
+        {
+            _ = WriteAsync(own);
         }
     }
 
-    private (
-        Dictionary<string, PendingChange>? Batch,
-        Dictionary<string, PendingAdditionalChange>? Additional,
-        PendingPolicySnapshot? Policies,
-        List<string>? GatewayClears) TakeBatch()
+    private ChangeSet TakeBatch()
     {
         lock (_gate)
         {
-            Dictionary<string, PendingChange>? batch = null;
-            if (_pending.Count > 0)
-            {
-                batch = new Dictionary<string, PendingChange>(_pending, StringComparer.Ordinal);
-                _pending.Clear();
-            }
-
-            Dictionary<string, PendingAdditionalChange>? additional = null;
-            if (_pendingAdditional.Count > 0)
-            {
-                additional = new Dictionary<string, PendingAdditionalChange>(_pendingAdditional, StringComparer.Ordinal);
-                _pendingAdditional.Clear();
-            }
-
-            PendingPolicySnapshot? policies = _pendingPolicies;
+            ChangeSet taken = new(
+                new Dictionary<string, PendingChange>(_pending, StringComparer.Ordinal),
+                new Dictionary<string, PendingAdditionalChange>(_pendingAdditional, StringComparer.Ordinal),
+                _pendingPolicies,
+                new HashSet<string>(_pendingGatewayClears, StringComparer.OrdinalIgnoreCase));
+            _pending.Clear();
+            _pendingAdditional.Clear();
             _pendingPolicies = null;
-
-            List<string>? gatewayClears = null;
-            if (_pendingGatewayClears.Count > 0)
-            {
-                gatewayClears = [.. _pendingGatewayClears];
-                _pendingGatewayClears.Clear();
-            }
-
-            return (batch, additional, policies, gatewayClears);
+            _pendingGatewayClears.Clear();
+            return taken;
         }
     }
 
-    private Task WriteAsync(
-        Dictionary<string, PendingChange>? batch,
-        Dictionary<string, PendingAdditionalChange>? additional,
-        PendingPolicySnapshot? policies,
-        List<string>? gatewayClears)
+    private Task WriteAsync(ChangeSet own)
     {
         Task previous;
         Task write;
         lock (_gate)
         {
             previous = _flush;
-            write = WriteAfterAsync(previous, batch, additional, policies, gatewayClears);
+            write = WriteAfterAsync(previous, own);
             _flush = write;
         }
 
         return write;
     }
 
-    private async Task WriteAfterAsync(
-        Task previous,
-        Dictionary<string, PendingChange>? batch,
-        Dictionary<string, PendingAdditionalChange>? additional,
-        PendingPolicySnapshot? policies,
-        List<string>? gatewayClears)
+    private async Task WriteAfterAsync(Task previous, ChangeSet own)
     {
         try
         {
@@ -298,7 +303,24 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
             // The previous write already logged its own failure.
         }
 
-        int changeCount = (batch?.Count ?? 0) + (additional?.Count ?? 0) + (gatewayClears?.Count ?? 0) + (policies is null ? 0 : 1);
+        // What an earlier write failed to save goes under this one's changes, which are newer.
+        ChangeSet changes;
+        lock (_gate)
+        {
+            changes = _unsaved is null ? own : _unsaved.Under(own);
+            _unsaved = null;
+        }
+
+        if (changes.IsEmpty)
+        {
+            return;
+        }
+
+        Dictionary<string, PendingChange> batch = changes.Keys;
+        Dictionary<string, PendingAdditionalChange> additional = changes.Additional;
+        PendingPolicySnapshot? policies = changes.Policies;
+        HashSet<string> gatewayClears = changes.GatewayClears;
+        int changeCount = batch.Count + additional.Count + gatewayClears.Count + (policies is null ? 0 : 1);
         bool trustChanged = false;
         try
         {
@@ -306,32 +328,26 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
             {
                 // The merge may run more than once: the verdict is the one of the last run.
                 trustChanged = false;
-                if (batch is not null)
+                foreach (KeyValuePair<string, PendingChange> item in batch)
                 {
-                    foreach (KeyValuePair<string, PendingChange> item in batch)
+                    trustChanged |= ChangesTrust(settings, item.Key, item.Value);
+                    Apply(settings, item.Key, item.Value);
+                }
+
+                foreach (KeyValuePair<string, PendingAdditionalChange> item in additional)
+                {
+                    trustChanged |= ChangesTrust(settings, item.Key, item.Value);
+                    if (item.Value.Remove || item.Value.Entry is null)
                     {
-                        trustChanged |= ChangesTrust(settings, item.Key, item.Value);
-                        Apply(settings, item.Key, item.Value);
+                        settings.TrustedHostKeysAdditional.Remove(item.Key);
+                    }
+                    else
+                    {
+                        settings.TrustedHostKeysAdditional[item.Key] = item.Value.Entry;
                     }
                 }
 
-                if (additional is not null)
-                {
-                    foreach (KeyValuePair<string, PendingAdditionalChange> item in additional)
-                    {
-                        trustChanged |= ChangesTrust(settings, item.Key, item.Value);
-                        if (item.Value.Remove || item.Value.Entry is null)
-                        {
-                            settings.TrustedHostKeysAdditional.Remove(item.Key);
-                        }
-                        else
-                        {
-                            settings.TrustedHostKeysAdditional[item.Key] = item.Value.Entry;
-                        }
-                    }
-                }
-
-                if (gatewayClears is not null)
+                if (gatewayClears.Count > 0)
                 {
                     trustChanged = true;
                     foreach (string hostPortKey in gatewayClears)
@@ -349,6 +365,12 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
                 }
             }).ConfigureAwait(false);
 
+            lock (_gate)
+            {
+                _failedWrites = 0;
+                _removalFailureReported = false;
+            }
+
             // A connect to a known host refreshes only the last-seen time of its entry: that write
             // happens on every connect and is not a trust change worth an Info line.
             if (trustChanged)
@@ -363,6 +385,37 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         catch (Exception ex)
         {
             FileLogger.Warn($"Failed to persist {changeCount} trusted host key change(s): {ex.GetType().Name} 0x{ex.HResult:X8}");
+            if (KeepForLater(changes))
+            {
+                RemovalNotSaved?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>Keeps the changes of a failed write and arms a timed retry.</summary>
+    /// <returns>True when the user has to be told that a removal is not saved.</returns>
+    private bool KeepForLater(ChangeSet changes)
+    {
+        lock (_gate)
+        {
+            _unsaved = changes;
+            _failedWrites++;
+
+            // A change already waiting has its own quiet window, and takes these with it.
+            bool changeWaiting = _pending.Count > 0 || _pendingAdditional.Count > 0
+                || _pendingPolicies is not null || _pendingGatewayClears.Count > 0;
+            if (!_disposed && !changeWaiting && _failedWrites <= MaxTimedRetries)
+            {
+                ArmTimerLocked(FirstRetryDelay * (1 << (_failedWrites - 1)));
+            }
+
+            if (_removalFailureReported || !changes.WithdrawsTrust)
+            {
+                return false;
+            }
+
+            _removalFailureReported = true;
+            return true;
         }
     }
 
@@ -457,4 +510,55 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
     private sealed record PendingPolicySnapshot(
         List<KnownHostsPolicyRuleDto> CertAuthorities,
         List<KnownHostsPolicyRuleDto> RevokedKeys);
+
+    /// <summary>The changes of one write.</summary>
+    private sealed record ChangeSet(
+        Dictionary<string, PendingChange> Keys,
+        Dictionary<string, PendingAdditionalChange> Additional,
+        PendingPolicySnapshot? Policies,
+        HashSet<string> GatewayClears)
+    {
+        public bool IsEmpty => Keys.Count == 0 && Additional.Count == 0 && Policies is null && GatewayClears.Count == 0;
+
+        public bool WithdrawsTrust => Keys.Values.Any(static change => change.Remove)
+            || Additional.Values.Any(static change => change.Remove)
+            || Policies is { RevokedKeys.Count: > 0 }
+            || GatewayClears.Count > 0;
+
+        /// <summary>These changes with <paramref name="newer"/> laid over them, last change per key winning.</summary>
+        public ChangeSet Under(ChangeSet newer)
+        {
+            Dictionary<string, PendingChange> keys = new(Keys, StringComparer.Ordinal);
+            Dictionary<string, PendingAdditionalChange> additional = new(Additional, StringComparer.Ordinal);
+            foreach (KeyValuePair<string, PendingChange> item in newer.Keys)
+            {
+                if (item.Value.Remove)
+                {
+                    // The removal of a key takes its other algorithms with it.
+                    string prefix = item.Key + "|";
+                    foreach (string compositeKey in additional.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+                    {
+                        additional.Remove(compositeKey);
+                    }
+                }
+                else if (item.Value.Entry is null
+                    && keys.TryGetValue(item.Key, out PendingChange? older) && older.Entry is not null)
+                {
+                    // A fingerprint-only trust never overwrites an entry.
+                    continue;
+                }
+
+                keys[item.Key] = item.Value;
+            }
+
+            foreach (KeyValuePair<string, PendingAdditionalChange> item in newer.Additional)
+            {
+                additional[item.Key] = item.Value;
+            }
+
+            HashSet<string> clears = new(GatewayClears, StringComparer.OrdinalIgnoreCase);
+            clears.UnionWith(newer.GatewayClears);
+            return new ChangeSet(keys, additional, newer.Policies ?? Policies, clears);
+        }
+    }
 }

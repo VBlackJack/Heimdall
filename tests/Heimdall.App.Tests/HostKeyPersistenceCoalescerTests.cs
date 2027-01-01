@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Ssh;
@@ -195,6 +196,81 @@ public sealed class HostKeyPersistenceCoalescerTests
         new(fingerprint, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "ssh-ed25519", HostKeySource.ImportedKnownHosts);
 
     /// <summary>Counts the merges an in-memory config manager receives.</summary>
+    // A removal that could not be saved must not be forgotten: the removed key would be trusted
+    // again at the next start.
+    [Fact]
+    public async Task ARemovalThatCouldNotBeSaved_IsWrittenByTheExitFlush()
+    {
+        CountingConfigManager config = new();
+        config.SetTrustedHostKey("gone:22", "SHA256:old");
+        config.BeforeMerge = () => throw new IOException("held");
+        FakeTimeProvider clock = new();
+        using HostKeyPersistenceCoalescer coalescer = new(config, clock, QuietWindow);
+
+        coalescer.Remove("gone:22");
+        clock.Advance(QuietWindow);
+        await coalescer.LastFlush;
+        config.BeforeMerge = null;
+        await coalescer.FlushAsync();
+
+        Assert.False((await config.LoadSettingsAsync()).TrustedHostKeys.ContainsKey("gone:22"));
+    }
+
+    [Fact]
+    public async Task AFailedWrite_IsRetriedOnATimer_UnderTheNewerChanges_AndSaidOnce()
+    {
+        CountingConfigManager config = new();
+        config.SetTrustedHostKey("gone:22", "SHA256:old");
+        config.BeforeMerge = () => throw new IOException("held");
+        FakeTimeProvider clock = new();
+        using HostKeyPersistenceCoalescer coalescer = new(config, clock, QuietWindow);
+        int told = 0;
+        coalescer.RemovalNotSaved += () => told++;
+
+        coalescer.Remove("gone:22");
+        coalescer.Upsert("back:22", Entry("SHA256:first"));
+        clock.Advance(QuietWindow);
+        await coalescer.LastFlush;
+        clock.Advance(HostKeyPersistenceCoalescer.FirstRetryDelay);
+        await coalescer.LastFlush;
+        Assert.Equal(1, told);
+
+        config.BeforeMerge = null;
+        coalescer.Remove("back:22");
+        clock.Advance(QuietWindow);
+        await coalescer.LastFlush;
+
+        AppSettings settings = await config.LoadSettingsAsync();
+        Assert.False(settings.TrustedHostKeys.ContainsKey("gone:22"));
+        Assert.False(settings.TrustedHostKeysV2.ContainsKey("back:22"));
+        Assert.Equal(1, config.MergeCount);
+    }
+
+    [Fact]
+    public async Task AWriteThatKeepsFailing_StopsBeingRetriedOnATimer()
+    {
+        CountingConfigManager config = new();
+        int attempts = 0;
+        config.BeforeMerge = () =>
+        {
+            attempts++;
+            throw new IOException("held");
+        };
+        FakeTimeProvider clock = new();
+        using HostKeyPersistenceCoalescer coalescer = new(config, clock, QuietWindow);
+
+        coalescer.Remove("gone:22");
+        clock.Advance(QuietWindow);
+        for (int retry = 0; retry <= HostKeyPersistenceCoalescer.MaxTimedRetries; retry++)
+        {
+            await coalescer.LastFlush;
+            clock.Advance(HostKeyPersistenceCoalescer.FirstRetryDelay * (1 << retry));
+        }
+
+        await coalescer.LastFlush;
+        Assert.Equal(1 + HostKeyPersistenceCoalescer.MaxTimedRetries, attempts);
+    }
+
     private sealed class CountingConfigManager : IConfigManager
     {
         private readonly InMemoryConfigManager _inner = new();
