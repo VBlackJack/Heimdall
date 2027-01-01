@@ -45,6 +45,9 @@ public partial class LocalFileBrowserView : UserControl
     /// <summary>Entry point of the shell "Open with" dialog inside rundll32.</summary>
     private const string OpenAsRunDllEntryPoint = "shell32.dll,OpenAs_RunDLL";
 
+    /// <summary>Clipboard format in which the shell says whether files were cut or copied.</summary>
+    private const string PreferredDropEffectFormat = "Preferred DropEffect";
+
     /// <summary>File-manager image; it sits in the Windows directory, not in System32.</summary>
     internal const string ExplorerExecutableName = "explorer.exe";
 
@@ -107,7 +110,7 @@ public partial class LocalFileBrowserView : UserControl
     public LocalFileBrowserView(string startPath, LocalizationManager? localizer = null, string? editorPath = null)
     {
         _localizer = localizer;
-        _viewModel = new LocalFileBrowserViewModel(startPath, localizer, editorPath);
+        _viewModel = new LocalFileBrowserViewModel(startPath, localizer, editorPath, LocalCopyRegistry.Shared);
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -518,13 +521,17 @@ public partial class LocalFileBrowserView : UserControl
         try
         {
             Clipboard.SetFileDropList(fileList);
+            _viewModel.ReportCopyFilesResult(copied: true);
         }
         catch (ExternalException ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
                 "[LocalFileBrowser] copy handler failed", ex);
+            _viewModel.ReportCopyFilesResult(copied: false);
         }
     }
+
+    private void OnCancelPasteClick(object sender, RoutedEventArgs e) => _viewModel.CancelPaste();
 
     private async void OnCtxPaste(object sender, RoutedEventArgs e)
     {
@@ -541,13 +548,27 @@ public partial class LocalFileBrowserView : UserControl
                 return;
             }
 
-            await _viewModel.PasteFilesAsync(fileList.Cast<string>().ToList());
+            bool moveRequested = RequestsMove(Clipboard.GetDataObject());
+            await _viewModel.PasteFilesAsync(fileList.Cast<string>().ToList(), moveRequested: moveRequested);
         }
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
                 "[LocalFileBrowser] paste handler failed", ex);
         }
+    }
+
+    /// <summary>Whether the clipboard holds files that were cut, which asks the paste for a move.</summary>
+    internal static bool RequestsMove(System.Windows.IDataObject? data)
+    {
+        if (data?.GetData(PreferredDropEffectFormat) is not System.IO.MemoryStream stream)
+        {
+            return false;
+        }
+
+        byte[] bytes = stream.ToArray();
+        return bytes.Length >= sizeof(int)
+            && (BitConverter.ToInt32(bytes, 0) & (int)System.Windows.DragDropEffects.Move) != 0;
     }
 
     /// <summary>

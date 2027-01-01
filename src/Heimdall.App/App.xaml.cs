@@ -1213,6 +1213,7 @@ public partial class App : System.Windows.Application
         // Registered before the split service that consumes it. One instance for the whole app:
         // clearance obtained in a gesture must be visible to every close path that gesture reaches.
         services.AddSingleton<IPaneCloseArbiter, PaneCloseArbiter>();
+        services.AddSingleton(LocalCopyRegistry.Shared);
         services.AddSingleton<ISplitService, SplitService>();
         services.AddSingleton<SplitService>(sp =>
             (SplitService)sp.GetRequiredService<ISplitService>());

@@ -54,7 +54,11 @@ public static class AtomicLocalFile
     /// violation, so both are retried; a real permission failure still propagates after the
     /// last attempt.
     /// </remarks>
-    public static void Commit(string tempPath, string finalPath, bool overwrite = true)
+    public static void Commit(
+        string tempPath,
+        string finalPath,
+        bool overwrite = true,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tempPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(finalPath);
@@ -72,9 +76,82 @@ public static class AtomicLocalFile
             }
             catch (Exception ex) when (IsTransientMoveFailure(ex) && attempt < CommitRetryDelays.Length)
             {
-                Thread.Sleep(CommitRetryDelays[attempt]);
+                WaitBeforeRetry(attempt, cancellationToken);
             }
         }
+    }
+
+    /// <summary>
+    /// Publishes the completed temporary file over an existing one, which keeps its own access
+    /// rights: a plain move would give it those the folder hands to a new file.
+    /// </summary>
+    /// <remarks>
+    /// Retried like <see cref="Commit"/>; on failure the existing file is left as it was. Windows
+    /// can fail a replacement after it has already moved the existing file out of the way, so that
+    /// file is given a set-aside name to be restored from, and removed only once the swap is done.
+    /// </remarks>
+    public static void Replace(string tempPath, string finalPath, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tempPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(finalPath);
+
+        string backupPath = Path.Combine(
+            Path.GetDirectoryName(finalPath) ?? string.Empty,
+            StagingFileName.Build(Path.GetFileName(finalPath), ".bak"));
+
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Replace(tempPath, finalPath, backupPath);
+                Rollback(backupPath);
+                return;
+            }
+            catch (Exception ex) when (IsTransientMoveFailure(ex))
+            {
+                if (!File.Exists(finalPath) && FillMissingTarget(tempPath, finalPath, backupPath))
+                {
+                    return;
+                }
+
+                if (attempt >= CommitRetryDelays.Length)
+                {
+                    throw;
+                }
+
+                WaitBeforeRetry(attempt, cancellationToken);
+            }
+        }
+    }
+
+    // Puts the previous version back when it was set aside; with none to put back, the complete new
+    // content takes the empty place, since the caller would otherwise discard the only copy there.
+    // True when the new content is in place.
+    private static bool FillMissingTarget(string tempPath, string finalPath, string backupPath)
+    {
+        try
+        {
+            if (File.Exists(backupPath))
+            {
+                File.Move(backupPath, finalPath);
+                return false;
+            }
+
+            File.Move(tempPath, finalPath);
+            return true;
+        }
+        catch (Exception ex) when (IsTransientMoveFailure(ex))
+        {
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"AtomicLocalFile could not fill a missing target ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+            return false;
+        }
+    }
+
+    private static void WaitBeforeRetry(int attempt, CancellationToken cancellationToken)
+    {
+        cancellationToken.WaitHandle.WaitOne(CommitRetryDelays[attempt]);
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private static bool IsTransientMoveFailure(Exception exception) =>

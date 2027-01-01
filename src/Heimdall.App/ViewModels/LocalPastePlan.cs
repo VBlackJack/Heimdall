@@ -29,4 +29,5 @@ internal sealed record LocalPastePlan(
     List<string> RefusedSelfTargets,
     List<string> RefusedLinks,
     List<(string SourceName, string Message)> Errors,
-    List<string> SkippedLinks);
+    List<string> SkippedLinks,
+    List<string> MissingSources);

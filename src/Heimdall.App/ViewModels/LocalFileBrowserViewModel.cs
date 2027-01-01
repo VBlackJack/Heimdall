@@ -81,6 +81,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     private IDialogService? _dialogService;
     private IFileConflictDialogPresenter? _fileConflictDialogPresenter;
     private int _loadGeneration;
+    private readonly LocalCopyRegistry _copies;
+    private LocalCopyOperation? _runningCopy;
 
     [ObservableProperty]
     private string _currentPath = "";
@@ -89,7 +91,13 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     private bool _canGoBack;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBusy))]
     private bool _isLoading;
+
+    /// <summary>Whether a paste started by this pane is still copying.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBusy))]
+    private bool _isPasteRunning;
 
     [ObservableProperty]
     private string _statusText = "";
@@ -124,12 +132,15 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     /// <param name="startPath">The initial directory path for the browser.</param>
     /// <param name="localizer">Optional localization manager for UI strings.</param>
     /// <param name="editorPath">Optional external editor path used by the view.</param>
+    /// <param name="copies">Where running copies are recorded for the application's exit.</param>
     public LocalFileBrowserViewModel(
         string startPath,
         LocalizationManager? localizer = null,
-        string? editorPath = null)
+        string? editorPath = null,
+        LocalCopyRegistry? copies = null)
     {
         _localizer = localizer;
+        _copies = copies ?? new LocalCopyRegistry();
 
         var validatedPath = Directory.Exists(startPath)
             ? startPath
@@ -393,8 +404,11 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
 
         foreach (var entry in entries)
         {
+            bool isRealFolder = false;
             try
             {
+                // Read before the delete: a link is removed alone, so its content is never at stake.
+                isRealFolder = entry.IsDirectory && await Task.Run(() => IsRealFolder(entry.FullPath));
                 await Task.Run(() =>
                 {
                     if (entry.IsDirectory)
@@ -409,13 +423,18 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                var errorMessage = string.Format(L10n("FileBrowserDeleteError"), entry.Name, ex.Message);
+                // A folder is emptied as it is walked, so a failure can leave it with content already gone.
+                string key = isRealFolder ? "FileBrowserDeleteFolderPartialError" : "FileBrowserDeleteError";
+                var errorMessage = string.Format(L10n(key), entry.Name, ex.Message);
                 dialogService.ShowError(title, errorMessage);
             }
         }
 
         await Refresh();
     }
+
+    private static bool IsRealFolder(string path) =>
+        (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
 
     /// <summary>
     /// Prompts the user for a new name and renames the selected entry.
@@ -563,13 +582,25 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     /// </summary>
     /// <param name="sourcePaths">The clipboard or dropped file paths provided by the view.</param>
     /// <param name="targetDirectoryOverride">Optional target folder override when dropping onto a directory row.</param>
-    public async Task PasteFilesAsync(IReadOnlyList<string> sourcePaths, string? targetDirectoryOverride = null)
+    /// <param name="moveRequested">Whether the clipboard asked for a move; the paste still copies, and says so.</param>
+    public async Task PasteFilesAsync(
+        IReadOnlyList<string> sourcePaths,
+        string? targetDirectoryOverride = null,
+        bool moveRequested = false)
     {
         if (sourcePaths.Count == 0 || !TryGetDialogService(out IDialogService dialogService))
         {
             return;
         }
 
+        if (IsPasteRunning)
+        {
+            StatusText = L10n("FileBrowserPasteAlreadyRunning");
+            IsErrorStatus = true;
+            return;
+        }
+
+        using PasteRun run = BeginPaste();
         string title = L10n("FileBrowserPasteOverwriteTitle");
         string targetDirectory = PasteTarget(CurrentPath, targetDirectoryOverride);
 
@@ -578,6 +609,12 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         LocalPastePlan plan = await Task.Run(() => PlanPasteRoots(sourcePaths, targetDirectory, File.GetAttributes));
         List<(string SourcePath, IReadOnlyList<LocalPasteOp> Operations)> plannedRoots = plan.Roots;
         List<LocalPasteOp> operations = [.. plannedRoots.SelectMany(root => root.Operations)];
+
+        // Stopped by the exit: no dialog, which could open over a locked workspace.
+        if (run.CancelledByExit)
+        {
+            return;
+        }
 
         foreach ((string sourceName, string message) in plan.Errors)
         {
@@ -599,11 +636,26 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             dialogService.ShowError(title, errorMessage);
         }
 
+        if (plan.MissingSources.Count > 0)
+        {
+            string missingNames = string.Join(", ", plan.MissingSources);
+            string errorMessage = string.Format(L10n("FileBrowserPasteSourceMissing"), missingNames);
+            dialogService.ShowError(title, errorMessage);
+        }
+
         // Both planner passes probe every target, so they stay off the UI thread like the source walk.
         IReadOnlyList<FileConflictAnalysisItem> analysis = await Task.Run(() => AnalyzeTargets(operations));
         IReadOnlyList<FileConflictAnalysisItem> conflicts = analysis
             .Where(item => item.HasConflict)
             .ToList();
+
+        // Cancelled while the sources were being listed: no question about a paste that will not happen.
+        if (run.Token.IsCancellationRequested)
+        {
+            run.Dispose();
+            ReportPasteCancelled(0, operations.Count(operation => operation.Kind == LocalPasteOpKind.CopyFile));
+            return;
+        }
 
         IReadOnlyList<FileConflictDecision> decisions = [];
         if (conflicts.Count > 0)
@@ -623,20 +675,99 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         IReadOnlyList<FileConflictResolvedItem> resolvedOperations = await Task.Run(() => ResolveTargets(analysis, decisions));
 
         PasteCopyReport report = new();
-        await Task.Run(() => CopyPlannedOperations(operations, analysis, resolvedOperations, report));
+        await Task.Run(() => CopyPlannedOperations(operations, analysis, resolvedOperations, report, run.Token));
+        bool cancelled = run.Token.IsCancellationRequested;
+
+        // Over before the dialog and the refresh: neither is part of the copy.
+        run.Dispose();
         if (report.Failures.Count > 0)
         {
             FileLogger.Warn($"[LocalFileBrowser] paste could not copy {report.Failures.Count} item(s)");
+        }
+
+        // Stopped by the exit: the failures are only logged, and the pane is on its way out.
+        if (run.CancelledByExit)
+        {
+            return;
+        }
+
+        if (report.Failures.Count > 0)
+        {
             dialogService.ShowError(title, BuildPasteIncompleteText(report));
         }
 
         await Refresh();
 
         // Said after the refresh, which writes the item count over the status line.
-        ReportSkippedLinks(plan.SkippedLinks.Count);
+        if (cancelled)
+        {
+            ReportPasteCancelled(report.CopiedFiles, report.TotalFiles);
+        }
+
+        ReportSkippedLinks(plan.SkippedLinks.Count, keepCurrent: cancelled);
+        if (moveRequested && report.CopiedFiles > 0)
+        {
+            AppendStatus(
+                L10n("FileBrowserPasteCutKeptOriginals"),
+                cancelled || plan.SkippedLinks.Count > 0);
+        }
     }
 
-    private void ReportSkippedLinks(int count)
+    /// <summary>Stops the running paste, inside the file being copied.</summary>
+    internal void CancelPaste() => _runningCopy?.Cancel();
+
+    /// <summary>Whether the pane is loading a folder or copying into one.</summary>
+    public bool IsBusy => IsLoading || IsPasteRunning;
+
+    private PasteRun BeginPaste()
+    {
+        LocalCopyOperation copy = _copies.Begin();
+        _runningCopy = copy;
+        IsPasteRunning = true;
+        StatusText = L10n("FileBrowserPasteRunning");
+        IsErrorStatus = false;
+        return new PasteRun(this, copy);
+    }
+
+    private void EndPaste(LocalCopyOperation copy)
+    {
+        if (!ReferenceEquals(_runningCopy, copy))
+        {
+            return;
+        }
+
+        _runningCopy = null;
+        IsPasteRunning = false;
+        copy.Dispose();
+
+        // A paste given up before it copied anything leaves nothing else to take the line back.
+        if (string.Equals(StatusText, L10n("FileBrowserPasteRunning"), StringComparison.Ordinal))
+        {
+            UpdateStatusText();
+        }
+    }
+
+    /// <summary>Says how far a cancelled paste got. The user asked for it, so it is not an error.</summary>
+    private void ReportPasteCancelled(int copiedFiles, int totalFiles)
+    {
+        StatusText = string.Format(L10n("FileBrowserPasteCancelled"), copiedFiles, totalFiles);
+        IsErrorStatus = false;
+    }
+
+    private sealed class PasteRun(LocalFileBrowserViewModel owner, LocalCopyOperation copy) : IDisposable
+    {
+        public CancellationToken Token => copy.Token;
+
+        public bool CancelledByExit => copy.CancelledByExit;
+
+        public void Dispose() => owner.EndPaste(copy);
+    }
+
+    /// <summary>Writes a sentence on the status line, after the one this paste already put there.</summary>
+    private void AppendStatus(string text, bool keepCurrent) =>
+        StatusText = keepCurrent ? $"{StatusText} {text}" : text;
+
+    private void ReportSkippedLinks(int count, bool keepCurrent)
     {
         if (count == 0)
         {
@@ -644,12 +775,13 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         }
 
         FileLogger.Warn($"[LocalFileBrowser] paste left out {count} link(s) found inside the pasted folders");
-        StatusText = _localizer?.FormatCount(
+        string text = _localizer?.FormatCount(
                 count,
                 "FileBrowserPasteSkippedLinksOne",
                 "FileBrowserPasteSkippedLinks",
                 count)
             ?? string.Format(L10n("FileBrowserPasteSkippedLinks"), count);
+        AppendStatus(text, keepCurrent);
         IsErrorStatus = true;
     }
 
@@ -662,7 +794,8 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         IReadOnlyList<LocalPasteOp> operations,
         IReadOnlyList<FileConflictAnalysisItem> analysis,
         IReadOnlyList<FileConflictResolvedItem> resolvedOperations,
-        PasteCopyReport report)
+        PasteCopyReport report,
+        CancellationToken cancellationToken)
     {
         List<string> failedDirectories = [];
         for (int index = 0; index < operations.Count; index++)
@@ -680,7 +813,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                 report.TotalFiles++;
             }
 
-            if (report.IsStopped || failedDirectories.Any(
+            if (report.IsStopped || cancellationToken.IsCancellationRequested || failedDirectories.Any(
                     failed => LocalPasteTreePlanner.IsSameOrDescendantPath(failed, operation.SourcePath)))
             {
                 continue;
@@ -694,10 +827,11 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                         Directory.CreateDirectory(resolved.EffectiveTargetPath);
                         break;
                     case LocalPasteOpKind.CopyFile:
-                        File.Copy(
+                        LocalFileCopy.Copy(
                             operation.SourcePath,
                             resolved.EffectiveTargetPath,
-                            ShouldOverwriteOnCopy(analysis[index], resolved.Action));
+                            ShouldOverwriteOnCopy(analysis[index], resolved.Action),
+                            cancellationToken);
                         report.CopiedFiles++;
                         break;
                     default:
@@ -706,6 +840,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                             operation.Kind,
                             "Unknown paste operation.");
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Asked for: the file in hand is not a failure.
             }
             catch (Exception ex)
             {
@@ -826,6 +964,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         List<string> refusedLinks = [];
         List<(string SourceName, string Message)> errors = [];
         List<string> skippedLinks = [];
+        List<string> missingSources = [];
 
         foreach (string sourcePath in sourcePaths)
         {
@@ -847,6 +986,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                 }
                 else
                 {
+                    // Both probes also answer false when a share or a drive cannot be reached.
+                    missingSources.Add(Path.GetFileName(Path.TrimEndingDirectorySeparator(sourcePath)) is { Length: > 0 } leaf
+                        ? leaf
+                        : sourcePath);
                     continue;
                 }
 
@@ -901,7 +1044,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
         }
 
-        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors, skippedLinks);
+        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors, skippedLinks, missingSources);
     }
 
     private static bool IsDirectChild(string sourcePath, string targetDirectory) =>
@@ -1133,9 +1276,19 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     /// Says that the clipboard could not take a copied path, and takes that message back when a
     /// later copy works.
     /// </summary>
-    internal void ReportCopyPathResult(bool copied)
+    internal void ReportCopyPathResult(bool copied) =>
+        ReportClipboardResult(copied, "PropertiesCopyFailed");
+
+    /// <summary>
+    /// Says that the clipboard could not take the copied files, which would leave the next paste on
+    /// whatever it held before, and takes that message back when a later copy works.
+    /// </summary>
+    internal void ReportCopyFilesResult(bool copied) =>
+        ReportClipboardResult(copied, "FileBrowserCopyFilesFailed");
+
+    private void ReportClipboardResult(bool copied, string failureKey)
     {
-        string failure = L10n("PropertiesCopyFailed");
+        string failure = L10n(failureKey);
         if (!copied)
         {
             StatusText = failure;
@@ -1150,6 +1303,12 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     private void UpdateStatusText()
     {
         IsErrorStatus = false;
+        if (IsPasteRunning)
+        {
+            StatusText = L10n("FileBrowserPasteRunning");
+            return;
+        }
+
         StatusText = _localizer?.FormatCount(Files.Count, "FileBrowserStatusItemsOne", "FileBrowserStatusItems", Files.Count)
             ?? string.Format(L10n("FileBrowserStatusItems"), Files.Count);
     }
