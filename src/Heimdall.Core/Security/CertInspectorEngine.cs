@@ -172,11 +172,14 @@ public static class CertInspectorEngine
     }
 
     /// <summary>
-    /// Whole days left before <paramref name="notAfterUtc"/>, rounded down: a certificate that
-    /// ended an hour ago has -1 day left, never 0.
+    /// Whole days left before <paramref name="notAfterUtc"/>, or since it when negative. A
+    /// certificate that has ended has at most -1 day left, never 0, so it reads as expired.
     /// </summary>
-    public static int DaysRemaining(DateTime notAfterUtc, DateTime nowUtc) =>
-        (int)Math.Floor((notAfterUtc - nowUtc).TotalDays);
+    public static int DaysRemaining(DateTime notAfterUtc, DateTime nowUtc)
+    {
+        var left = notAfterUtc - nowUtc;
+        return left > TimeSpan.Zero ? left.Days : Math.Min(-1, left.Days);
+    }
 
     /// <summary>
     /// Determines the expiration status based on days remaining.
