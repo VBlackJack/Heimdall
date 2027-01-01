@@ -129,9 +129,7 @@ public static class RdcManImporter
 
             if (!string.IsNullOrWhiteSpace(user))
             {
-                dto.RdpUsername = !string.IsNullOrWhiteSpace(domain)
-                    ? $"{user}@{domain}"
-                    : user;
+                ImportedRdpLogin.Apply(dto, user, domain);
             }
         }
 

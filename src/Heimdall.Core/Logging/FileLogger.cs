@@ -97,7 +97,9 @@ public sealed class FileLogger : IDisposable
     private readonly int _maxQueued;
     private int _queuedCount;
     private long _dropped;
-    private readonly string _logPath;
+    private readonly string _logDirectory;
+    private readonly int _retentionDays;
+    private string _logPath;
     private readonly long _maxFileBytes;
     private int _overflowIndex;
     private string? _aclAppliedPath;
@@ -121,10 +123,32 @@ public sealed class FileLogger : IDisposable
         _maxQueued = maxQueuedEntries;
         _flushIntervalMs = flushIntervalMs;
         _earlyFlush = earlyFlush;
-        _logPath = Path.Combine(logDirectory, $"{LogFilePrefix}{DateTime.Now.ToString(LogFileDateFormat, System.Globalization.CultureInfo.InvariantCulture)}{LogFileExtension}");
+        _logDirectory = logDirectory;
+        _retentionDays = retentionDays;
+        _logPath = DayFilePath(DateTime.Now);
         PurgeExpiredLogs(logDirectory, retentionDays, DateTime.UtcNow, _logPath);
         var interval = TimeSpan.FromMilliseconds(flushIntervalMs);
         _flushTimer = new Timer(_ => OnTimerTick(), null, TimeSpan.FromMilliseconds(initialFlushDelayMs), interval);
+    }
+
+    private string DayFilePath(DateTime day)
+        => Path.Combine(_logDirectory, $"{LogFilePrefix}{day.ToString(LogFileDateFormat, System.Globalization.CultureInfo.InvariantCulture)}{LogFileExtension}");
+
+    /// <summary>
+    /// Moves to the file of the current day when the application has been left running past
+    /// midnight, and purges the expired files then. Called with the write lock held.
+    /// </summary>
+    private void RollOverToToday()
+    {
+        var today = DayFilePath(DateTime.Now);
+        if (string.Equals(today, _logPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _logPath = today;
+        _overflowIndex = 0;
+        PurgeExpiredLogs(_logDirectory, _retentionDays, DateTime.UtcNow, _logPath);
     }
 
     /// <summary>
@@ -390,6 +414,8 @@ public sealed class FileLogger : IDisposable
         }
 
         if (sb.Length == 0) return;
+
+        RollOverToToday();
 
         var dropped = Interlocked.Exchange(ref _dropped, 0);
         if (dropped > 0)

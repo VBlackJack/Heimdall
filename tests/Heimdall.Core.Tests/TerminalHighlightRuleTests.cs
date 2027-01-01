@@ -30,6 +30,16 @@ public sealed class TerminalHighlightRuleTests
     }
 
     [Fact]
+    public void AnEmptiedList_MeansNoRule_AndAListWithRulesWinsOverTheFlag()
+    {
+        Assert.Equal("[]", TerminalHighlightRuleDefaults.SerializeForTerminalJs([], emptiedByUser: true));
+        Assert.Equal(4, TerminalHighlightRuleDefaults.ResolveEffectiveRules([], emptiedByUser: false).Count);
+
+        TerminalHighlightRuleDto rule = new() { Pattern = "TODO" };
+        Assert.Single(TerminalHighlightRuleDefaults.ResolveEffectiveRules([rule], emptiedByUser: true));
+    }
+
+    [Fact]
     public void TryValidateRule_RejectsEmptyOversizedAndInvalidRegex()
     {
         Assert.False(TerminalHighlightRuleDefaults.TryValidateRule("", out _));

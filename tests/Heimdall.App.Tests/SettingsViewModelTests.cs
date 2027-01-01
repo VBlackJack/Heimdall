@@ -5645,6 +5645,43 @@ public sealed partial class SettingsViewModelTests : IDisposable
             sessionHealthMonitorPolicy: sessionHealthMonitorPolicy);
     }
 
+    [Fact]
+    public async Task SaveAsync_EveryHighlightRuleRemoved_StaysRemovedAfterAReload()
+    {
+        var config = new FakeConfigManager();
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        foreach (TerminalHighlightRuleDto rule in viewModel.TerminalHighlightRules.ToList())
+        {
+            viewModel.RemoveHighlightRuleCommand.Execute(rule);
+        }
+
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        AppSettings saved = Assert.IsType<AppSettings>(config.SavedSettings);
+        SettingsViewModel reloaded = CreateViewModel(config);
+        reloaded.LoadFromSettings(saved);
+
+        Assert.Empty(reloaded.TerminalHighlightRules);
+    }
+
+    [Theory]
+    [InlineData("", "Un motif est requis.")]
+    [InlineData("(a+)+", "quantificateurs")]
+    public async Task AddHighlightRule_RefusedPattern_GivesTheReasonInTheInterfaceLanguage(
+        string pattern,
+        string expected)
+    {
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(System.IO.Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+        SettingsViewModel viewModel = CreateViewModel(new FakeConfigManager(), localizer: localizer);
+        viewModel.NewHighlightRulePattern = pattern;
+
+        viewModel.AddHighlightRuleCommand.Execute(null);
+
+        Assert.Contains(expected, viewModel.HighlightRuleValidationError, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pattern", viewModel.HighlightRuleValidationError, StringComparison.Ordinal);
+    }
+
     // ── Git sync author prefill (D-03) ────────────────────────────
 
     /// <summary>

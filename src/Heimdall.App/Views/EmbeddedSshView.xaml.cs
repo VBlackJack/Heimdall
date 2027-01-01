@@ -2841,7 +2841,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             StringComparison.Ordinal);
         html = html.Replace(
             "/*{{TERMINAL_HIGHLIGHT_RULES}}*/",
-            TerminalHighlightRuleDefaults.SerializeForTerminalJs(TerminalSettings?.TerminalHighlightRules),
+            TerminalHighlightRuleDefaults.SerializeForTerminalJs(
+                TerminalSettings?.TerminalHighlightRules,
+                TerminalSettings?.TerminalHighlightRulesEmptied ?? false),
             StringComparison.Ordinal);
         html = html.Replace(
             "/*{{TERMINAL_COPY_ON_SELECT}}*/",

@@ -105,6 +105,12 @@ internal static class ShutdownDecisions
     public static bool ShouldShowUnhandledExceptionDialog(bool isShuttingDown) => !isShuttingDown;
 
     /// <summary>
+    /// Whether the warning about a host key removal that could not be saved may be shown. The
+    /// exit flush can be the write that fails: during shutdown the log alone records it.
+    /// </summary>
+    public static bool ShouldShowHostKeyNotSavedWarning(bool isShuttingDown) => !isShuttingDown;
+
+    /// <summary>
     /// How an exception that reached the AppDomain handler is surfaced, on whatever thread
     /// it crashed. The dialog rule is <see cref="ShouldShowUnhandledExceptionDialog"/>, the
     /// one the dispatcher hook applies: the AppDomain handler showed its dialog with no such
