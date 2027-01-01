@@ -338,6 +338,17 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         view.CloseRequested += () => RequestHostClose(sessionTab, view.OwningPane);
         view.RunningChanged += (running) =>
         {
+            // Running again after an end (the application window appeared after the sign-in window
+            // closed): Disconnected only leads back through Initializing. Only a tracked session
+            // walks, so a torn-down one is not brought back.
+            string serverId = view.OwningPane?.ServerId ?? sessionTab.ServerId;
+            if (running && _connectionSm.GetStateData(serverId)?.CurrentState == ConnectionState.Disconnected)
+            {
+                _connectionSm.TryTransition(serverId, ConnectionState.Initializing);
+                _connectionSm.TryTransition(serverId, ConnectionState.ValidatingConfig);
+                _connectionSm.TryTransition(serverId, ConnectionState.LaunchingCitrix);
+            }
+
             _connectionSm.TryTransition(
                 view.OwningPane?.ServerId ?? sessionTab.ServerId,
                 running ? ConnectionState.Connected : ConnectionState.Disconnected);
