@@ -312,7 +312,7 @@ public sealed class CartographyScanner : ICartographyScanner
             var hostResult = new HostScanResult(
                 ip,
                 hostname,
-                true,
+                answeredHosts.Contains(ip) || openServices.Count > 0,
                 0,
                 openServices,
                 roles.FirstOrDefault(),

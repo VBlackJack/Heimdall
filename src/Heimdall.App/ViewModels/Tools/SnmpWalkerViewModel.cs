@@ -29,6 +29,9 @@ namespace Heimdall.App.ViewModels.Tools;
 /// </summary>
 public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
 {
+    /// <summary>The exit status a shell gives for a command it does not have.</summary>
+    private const int ShellCommandNotFoundStatus = 127;
+
     private readonly ISnmpWalkerService _service;
     private readonly List<SnmpEntry> _entries = [];
     private readonly List<CommunityResult> _communityResults = [];
@@ -38,12 +41,14 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
     private bool _hasGateway;
     private LocalizedText? _statusRecipe;
     private LocalizedText? _errorRecipe;
+    private LocalizedText? _communityOutcomeRecipe;
 
     [ObservableProperty] private bool _isWalking;
     [ObservableProperty] private string _statusText = string.Empty;
     [ObservableProperty] private bool _showError;
     [ObservableProperty] private string _errorText = string.Empty;
     [ObservableProperty] private bool _showResults;
+    [ObservableProperty] private string _communityOutcomeText = string.Empty;
 
     public SnmpWalkerViewModel(ISnmpWalkerService? service = null)
     {
@@ -113,6 +118,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
             _entries.Clear();
         }
 
+        SetCommunityOutcome(null);
         IsWalking = true;
         ShowResults = true;
         ShowError = false;
@@ -157,6 +163,16 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 SetErrorText(timeoutText);
                 SetStatus(timeoutText);
             }
+        }
+        catch (SnmpWalkFailedException failure)
+        {
+            lock (_lock)
+            {
+                _entries.Clear();
+                _entries.AddRange(failure.Entries);
+            }
+
+            ShowWalkFailure(failure);
         }
         catch (OperationCanceledException)
         {
@@ -204,6 +220,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
 
         ShowError = false;
         ErrorText = string.Empty;
+        SetCommunityOutcome(null);
         IsWalking = true;
 
         try
@@ -217,6 +234,22 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _communityResults.AddRange(results.Select(
                     result => result with { Status = Lk("ToolSnmpCommunityAccepted") }));
             }
+
+            SetCommunityOutcome(results.Count == 0 ? "ToolSnmpCommunityNoAnswer" : "ToolSnmpCommunityFound");
+        }
+        catch (SnmpCommunityNotTestedException notTested)
+        {
+            if (notTested.InnerException is { } cause)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"SNMP community test not run: {cause.GetType().Name} 0x{cause.HResult:X8}");
+                string reason = cause.Message;
+                ShowCommunityOutcome(() => string.Format(Lk("ToolSnmpCommunityNotTestedReason"), reason));
+            }
+            else
+            {
+                SetCommunityOutcome("ToolSnmpCommunityNotTested");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -225,6 +258,12 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         catch (HostResolutionException)
         {
             SetError(() => Lk("ErrorInvalidHost"));
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SNMP community test failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string reason = ex.Message;
+            SetError(() => string.Format(Lk("ToolSnmpErrorConnection"), reason));
         }
         finally
         {
@@ -299,6 +338,20 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         {
             SetErrorText(error);
         }
+
+        if (_communityOutcomeRecipe is { } outcome)
+        {
+            CommunityOutcomeText = outcome.Value;
+        }
+    }
+
+    private void SetCommunityOutcome(string? key)
+        => ShowCommunityOutcome(key is null ? null : () => Lk(key));
+
+    private void ShowCommunityOutcome(Func<string>? render)
+    {
+        _communityOutcomeRecipe = render is null ? null : new LocalizedText(render);
+        CommunityOutcomeText = _communityOutcomeRecipe?.Value ?? string.Empty;
     }
 
     // A text written from outside, a route notice for one, has no recipe: it must not be replaced
@@ -317,6 +370,27 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
     {
         ErrorText = error.Value;
         _errorRecipe = error;
+    }
+
+    // A walk that failed with rows keeps them and says it is not complete.
+    private void ShowWalkFailure(SnmpWalkFailedException failure)
+    {
+        string Reason() => failure.ExitStatus == ShellCommandNotFoundStatus
+            ? Lk("ToolSnmpErrorNoSnmpwalk")
+            : failure.Detail.Length > 0
+                ? failure.Detail
+                : string.Format(Lk("ToolSnmpErrorExitStatus"), failure.ExitStatus);
+
+        if (failure.Entries.Count == 0)
+        {
+            SetError(() => string.Format(Lk("ToolSnmpErrorConnection"), Reason()));
+            return;
+        }
+
+        var text = new LocalizedText(() => string.Format(Lk("ToolSnmpErrorIncomplete"), Reason()));
+        ShowError = true;
+        SetErrorText(text);
+        SetStatus(text);
     }
 
     private void SetProgressStatus(int count)

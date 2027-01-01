@@ -46,4 +46,10 @@ internal sealed class InMemoryNetworkKnowledgeBaseStore : INetworkKnowledgeBaseS
         _knowledgeBase = knowledgeBase;
         return Task.CompletedTask;
     }
+
+    public Task<NetworkKnowledgeBase> UpdateAsync(Func<NetworkKnowledgeBase, NetworkKnowledgeBase> change)
+    {
+        _knowledgeBase = change(_knowledgeBase);
+        return Task.FromResult(_knowledgeBase);
+    }
 }

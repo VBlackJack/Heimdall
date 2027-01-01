@@ -22,6 +22,9 @@ namespace Heimdall.Core.Discovery;
 /// </summary>
 public sealed class FileNetworkKnowledgeBaseStore : INetworkKnowledgeBaseStore
 {
+    // One for every instance: each Cartography tab has a store of its own over the same file.
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
     private readonly string _path;
 
     /// <summary>
@@ -35,9 +38,40 @@ public sealed class FileNetworkKnowledgeBaseStore : INetworkKnowledgeBaseStore
     }
 
     /// <inheritdoc />
-    public Task<NetworkKnowledgeBase> LoadAsync() => KnowledgeBaseManager.LoadAsync(_path);
+    public Task<NetworkKnowledgeBase> LoadAsync() =>
+        LockedAsync(() => KnowledgeBaseManager.LoadAsync(_path));
 
     /// <inheritdoc />
-    public Task SaveAsync(NetworkKnowledgeBase knowledgeBase) =>
-        KnowledgeBaseManager.SaveAsync(knowledgeBase, _path);
+    public Task SaveAsync(NetworkKnowledgeBase knowledgeBase) => LockedAsync(async () =>
+    {
+        await KnowledgeBaseManager.SaveAsync(knowledgeBase, _path).ConfigureAwait(false);
+        return knowledgeBase;
+    });
+
+    /// <inheritdoc />
+    public Task<NetworkKnowledgeBase> UpdateAsync(Func<NetworkKnowledgeBase, NetworkKnowledgeBase> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        return LockedAsync(async () =>
+        {
+            var current = await KnowledgeBaseManager.LoadAsync(_path).ConfigureAwait(false);
+            var updated = change(current);
+            await KnowledgeBaseManager.SaveAsync(updated, _path).ConfigureAwait(false);
+            return updated;
+        });
+    }
+
+    private static async Task<NetworkKnowledgeBase> LockedAsync(Func<Task<NetworkKnowledgeBase>> action)
+    {
+        await Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
 }

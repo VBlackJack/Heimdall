@@ -15,6 +15,7 @@
  */
 
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Network;
@@ -29,6 +30,13 @@ public sealed class FwProbeProgress
     public required int Completed { get; init; }
     public required int Total { get; init; }
     public FwProbeResult? LatestResult { get; init; }
+}
+
+/// <summary>Names that do not resolve, so the matrix they are part of was not probed.</summary>
+public sealed class FirewallUnresolvedHostsException(IReadOnlyList<string> hosts)
+    : Exception("A host name could not be resolved.")
+{
+    public IReadOnlyList<string> Hosts { get; } = hosts;
 }
 
 public interface IFirewallTesterService
@@ -54,6 +62,8 @@ public interface IFirewallTesterService
 /// </summary>
 public sealed class FirewallTesterService : IFirewallTesterService
 {
+    private const int TunnelCommandTimeoutSeconds = 5;
+
     private SshGatewayDto? _gateway;
 
     public FirewallTesterService(SshGatewayDto? gateway = null)
@@ -90,6 +100,8 @@ public sealed class FirewallTesterService : IFirewallTesterService
 
         try
         {
+            await EnsureHostsResolveAsync(hosts, tunnelClient, semaphore, ct).ConfigureAwait(false);
+
             var tasks = new List<Task>(total);
 
             foreach (var host in hosts)
@@ -161,6 +173,79 @@ public sealed class FirewallTesterService : IFirewallTesterService
         return results;
     }
 
+    /// <summary>The state a failed direct connection says the port is in.</summary>
+    internal static ProbeStatus ReadConnectError(SocketError error) =>
+        error == SocketError.ConnectionRefused ? ProbeStatus.Closed : ProbeStatus.Timeout;
+
+    // Before the matrix: a name that does not resolve has no port to be open or blocked.
+    private static async Task EnsureHostsResolveAsync(
+        IReadOnlyList<string> hosts, SshClient? tunnelClient, SemaphoreSlim tunnelSlots, CancellationToken ct)
+    {
+        var resolved = await Task.WhenAll(hosts.Select(async host =>
+            tunnelClient is null
+                ? await ResolvesLocallyAsync(host, ct).ConfigureAwait(false)
+                : await ResolvesOnGatewayAsync(tunnelClient, host, tunnelSlots, ct).ConfigureAwait(false)))
+            .ConfigureAwait(false);
+
+        List<string> unresolved = [.. hosts.Where((_, index) => !resolved[index])];
+        if (unresolved.Count > 0)
+        {
+            throw new FirewallUnresolvedHostsException(unresolved);
+        }
+    }
+
+    private static async Task<bool> ResolvesLocallyAsync(string host, CancellationToken ct)
+    {
+        try
+        {
+            await HostResolver.ResolveFirstAsync(host, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (HostResolutionException)
+        {
+            return false;
+        }
+    }
+
+    // A lookup is a command like a probe: it takes one of the same slots on the gateway.
+    private static async Task<bool> ResolvesOnGatewayAsync(
+        SshClient sshClient, string host, SemaphoreSlim tunnelSlots, CancellationToken ct)
+    {
+        await tunnelSlots.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => ResolvesOnGateway(sshClient, host), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            tunnelSlots.Release();
+        }
+    }
+
+    // A lookup that timed out or could not run says nothing about the name: it is not checked,
+    // as on a gateway without getent, and the probes answer for themselves.
+    private static bool ResolvesOnGateway(SshClient sshClient, string host)
+    {
+        if (IPAddress.TryParse(host, out _) || !InputValidator.Validate(host, "Address"))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var command = sshClient.CreateCommand(TunnelProbeCommands.BuildResolveCommand(host));
+            command.CommandTimeout = TimeSpan.FromSeconds(TunnelCommandTimeoutSeconds);
+            command.Execute();
+            return TunnelProbeCommands.ReadResolveResult(command.ExitStatus);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"Gateway name lookup not run: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return true;
+        }
+    }
+
     private static async Task<FwProbeResult> ProbeDirectAsync(string host, int port, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -184,20 +269,15 @@ public sealed class FirewallTesterService : IFirewallTesterService
             stopwatch.Stop();
             return new FwProbeResult(host, port, ProbeStatus.Timeout, stopwatch.ElapsedMilliseconds);
         }
-        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
+        catch (SocketException ex)
         {
             stopwatch.Stop();
-            return new FwProbeResult(host, port, ProbeStatus.Timeout, stopwatch.ElapsedMilliseconds);
-        }
-        catch (SocketException)
-        {
-            stopwatch.Stop();
-            return new FwProbeResult(host, port, ProbeStatus.Closed, stopwatch.ElapsedMilliseconds);
+            return new FwProbeResult(host, port, ReadConnectError(ex.SocketErrorCode), stopwatch.ElapsedMilliseconds);
         }
         catch
         {
             stopwatch.Stop();
-            return new FwProbeResult(host, port, ProbeStatus.Closed, stopwatch.ElapsedMilliseconds);
+            return new FwProbeResult(host, port, ProbeStatus.Timeout, stopwatch.ElapsedMilliseconds);
         }
     }
 
@@ -220,7 +300,7 @@ public sealed class FirewallTesterService : IFirewallTesterService
             exitStatus = await Task.Run(() =>
             {
                 using var command = sshClient.CreateCommand(TunnelProbeCommands.BuildFirewallProbeCommand(host, port));
-                command.CommandTimeout = TimeSpan.FromSeconds(5);
+                command.CommandTimeout = TimeSpan.FromSeconds(TunnelCommandTimeoutSeconds);
                 command.Execute();
                 return command.ExitStatus;
             }, ct).ConfigureAwait(false);

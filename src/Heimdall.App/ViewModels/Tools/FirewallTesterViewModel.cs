@@ -180,6 +180,16 @@ public sealed partial class FirewallTesterViewModel : ObservableObject, IDisposa
                 UpdateCountsAndSummary();
             }
         }
+        catch (FirewallUnresolvedHostsException failure)
+        {
+            lock (_lock)
+            {
+                MarkFinished(run);
+            }
+
+            string names = string.Join(", ", failure.Hosts);
+            SetError(() => Format("ToolFwErrorUnresolved", names));
+        }
         catch (TunnelProbeToolMissingException)
         {
             lock (_lock)
