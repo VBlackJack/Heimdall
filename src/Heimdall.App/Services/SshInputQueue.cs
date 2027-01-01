@@ -28,9 +28,15 @@ internal sealed class SshInputQueue
     internal const int MaxPendingBytes = 4 * 1024 * 1024;
 
     private readonly object _gate = new();
-    private readonly Queue<(Func<bool> Send, int Bytes)> _pending = new();
+    private readonly Action? _sendLost;
+    private Queue<Entry> _pending = new();
     private int _pendingBytes;
     private bool _draining;
+
+    /// <param name="sendLost">
+    /// Raised on the background task, once for each send that was lost.
+    /// </param>
+    public SshInputQueue(Action? sendLost = null) => _sendLost = sendLost;
 
     /// <summary>Whether something is being sent or waiting to be sent.</summary>
     public bool IsBusy
@@ -46,11 +52,16 @@ internal sealed class SshInputQueue
 
     /// <summary>
     /// Queues one send. <paramref name="send"/> returns <see langword="false"/> when its input was
-    /// lost, which also drops everything queued behind it: input that followed text the server
+    /// lost, which also drops the input queued behind it: input that followed text the server
     /// never got must not run without it.
     /// </summary>
+    /// <param name="send">The send to run.</param>
+    /// <param name="byteCount">What the send holds against the bound.</param>
+    /// <param name="keptOnLoss">
+    /// For a send that is not input, such as a window size, which still applies after a loss.
+    /// </param>
     /// <returns><see langword="false"/> when the queue is too full to take it.</returns>
-    public bool TryPost(Func<bool> send, int byteCount)
+    public bool TryPost(Func<bool> send, int byteCount, bool keptOnLoss = false)
     {
         ArgumentNullException.ThrowIfNull(send);
 
@@ -61,7 +72,7 @@ internal sealed class SshInputQueue
                 return false;
             }
 
-            _pending.Enqueue((send, byteCount));
+            _pending.Enqueue(new Entry(send, byteCount, keptOnLoss));
             _pendingBytes += byteCount;
             if (!_draining)
             {
@@ -78,23 +89,33 @@ internal sealed class SshInputQueue
     {
         lock (_gate)
         {
-            ClearPending();
+            DropPending(static _ => false);
         }
     }
 
-    private void ClearPending()
+    private void DropPending(Func<Entry, bool> keep)
     {
-        while (_pending.TryDequeue(out (Func<bool> Send, int Bytes) dropped))
+        Queue<Entry> kept = new();
+        while (_pending.TryDequeue(out Entry entry))
         {
-            _pendingBytes -= dropped.Bytes;
+            if (keep(entry))
+            {
+                kept.Enqueue(entry);
+            }
+            else
+            {
+                _pendingBytes -= entry.Bytes;
+            }
         }
+
+        _pending = kept;
     }
 
     private void Drain()
     {
         while (true)
         {
-            (Func<bool> Send, int Bytes) next;
+            Entry next;
             lock (_gate)
             {
                 if (!_pending.TryDequeue(out next))
@@ -121,9 +142,16 @@ internal sealed class SshInputQueue
                 _pendingBytes -= next.Bytes;
                 if (!delivered)
                 {
-                    ClearPending();
+                    DropPending(static entry => entry.KeptOnLoss);
                 }
+            }
+
+            if (!delivered)
+            {
+                _sendLost?.Invoke();
             }
         }
     }
+
+    private readonly record struct Entry(Func<bool> Send, int Bytes, bool KeptOnLoss);
 }

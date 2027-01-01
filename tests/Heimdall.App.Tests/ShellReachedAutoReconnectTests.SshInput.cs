@@ -16,12 +16,15 @@
 
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Text;
+using System.Windows.Threading;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels;
 using Heimdall.App.Views;
 using Heimdall.Core.Ssh;
 using Heimdall.Core.StateMachine;
 using Heimdall.Ssh;
+using Renci.SshNet.Common;
 
 namespace Heimdall.App.Tests;
 
@@ -78,6 +81,54 @@ public sealed partial class ShellReachedAutoReconnectTests
         });
     }
 
+    // A write the server never took is gone, and so is what waited behind it: say it once.
+    [Fact]
+    public void AWriteThatTimesOut_IsSaidOnScreen_Once()
+    {
+        RunWithApplication(() =>
+        {
+            using StallingShellStream stream = new() { FailWrites = true };
+            using EmbeddedSshView view = MountStalling("input-lost", stream);
+
+            view.WriteBytes([(byte)'a']);
+            Assert.True(stream.Entered.Wait(StallBound));
+            view.WriteText("b");
+            view.WriteBytes([(byte)'c']);
+
+            stream.Release();
+            WaitForInputQueue(view);
+
+            string marker = (string)typeof(EmbeddedSshView)
+                .GetMethod("L", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(view, ["SshTerminalInputNotSent"])!;
+            Assert.Equal(1, ScreenText(view).Split(marker).Length - 1);
+            Assert.Empty(stream.Written);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AResizeBehindAStalledWrite_ReachesTheServer(bool writeFails)
+    {
+        RunWithApplication(() =>
+        {
+            using StallingShellStream stream = new() { FailWrites = writeFails };
+            using EmbeddedSshView view = MountStalling("input-resize", stream);
+
+            view.WriteBytes([(byte)'a']);
+            Assert.True(stream.Entered.Wait(StallBound));
+            typeof(EmbeddedSshView)
+                .GetMethod("ResizeSession", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(view, [100, 40]);
+
+            stream.Release();
+            WaitForInputQueue(view);
+
+            Assert.Contains((100u, 40u), stream.Sizes);
+        });
+    }
+
     // A lost send drops what waits behind it, and a send that does not fit is refused whole.
     [Fact]
     public void TheQueue_IsBounded_AndDropsWhatFollowedALostSend()
@@ -95,6 +146,38 @@ public sealed partial class ShellReachedAutoReconnectTests
 
         Assert.Equal(0, followers);
         Assert.True(queue.TryPost(() => true, SshInputQueue.MaxPendingBytes));
+    }
+
+    private static void WaitForInputQueue(EmbeddedSshView view)
+    {
+        SshInputQueue queue = (SshInputQueue)typeof(EmbeddedSshView)
+            .GetField("_sshInput", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(view)!;
+        Assert.True(SpinWait.SpinUntil(() => !queue.IsBusy, StallBound));
+    }
+
+    /// <summary>What the view holds for a page that is not ready yet, as text.</summary>
+    private static string ScreenText(EmbeddedSshView view)
+    {
+        // Twice: the first pass runs what the input queue posted, the second the output it wrote.
+        for (int round = 0; round < 2; round++)
+        {
+            Dispatcher.CurrentDispatcher.Invoke(static () => { }, DispatcherPriority.ContextIdle);
+        }
+
+        PendingTerminalMessageBuffer pending = (PendingTerminalMessageBuffer)typeof(EmbeddedSshView)
+            .GetField("_pendingTerminalMessages", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(view)!;
+        StringBuilder text = new();
+        while (pending.TryDequeue(out string? message))
+        {
+            if (message.StartsWith("data:", StringComparison.Ordinal))
+            {
+                text.Append(Encoding.UTF8.GetString(Convert.FromBase64String(message["data:".Length..])));
+            }
+        }
+
+        return text.ToString();
     }
 
     private static EmbeddedSshView MountStalling(string sessionId, ISshShellStream stream)
@@ -137,6 +220,11 @@ public sealed partial class ShellReachedAutoReconnectTests
 
         public ConcurrentQueue<string> Written { get; } = new();
 
+        public ConcurrentQueue<(uint Columns, uint Rows)> Sizes { get; } = new();
+
+        /// <summary>Makes a write end, once released, as SSH.NET ends one the server never took.</summary>
+        public bool FailWrites { get; init; }
+
         public void Release() => _open.Set();
 
         public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken)
@@ -149,6 +237,11 @@ public sealed partial class ShellReachedAutoReconnectTests
         {
             Entered.Set();
             _open.Wait(StallBound);
+            if (FailWrites)
+            {
+                throw new SshOperationTimeoutException("The server did not take the data.");
+            }
+
             Written.Enqueue(System.Text.Encoding.UTF8.GetString(data, offset, count));
         }
 
@@ -156,9 +249,8 @@ public sealed partial class ShellReachedAutoReconnectTests
         {
         }
 
-        public void ChangeWindowSize(uint columns, uint rows, uint width, uint height)
-        {
-        }
+        public void ChangeWindowSize(uint columns, uint rows, uint width, uint height) =>
+            Sizes.Enqueue((columns, rows));
 
         public void Close() => Closed.Set();
 

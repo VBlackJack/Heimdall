@@ -323,7 +323,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             Core.Logging.FileLogger.Debug(
                 "EmbeddedSSH pending terminal output exceeded the pre-ready buffer limit; oldest buffered output was dropped."));
     private readonly TerminalOutputCoalescer _outputCoalescer;
-    private readonly Services.SshInputQueue _sshInput = new();
+    private readonly Services.SshInputQueue _sshInput;
     private bool _holdOutputForReadyFlush;
     private int _outputCountersLogged;
     private long _dataChunksIn;
@@ -577,6 +577,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     public EmbeddedSshView()
     {
+        _sshInput = new Services.SshInputQueue(OnSshInputLost);
         _outputCoalescer = new TerminalOutputCoalescer(
             action => BeginInvokeIfAvailable(action),
             PostDataMessage);
@@ -2374,7 +2375,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                             TryTransportWrite(() => session.Resize(clampedColumns, clampedRows), "ssh");
                             return true;
                         },
-                        0);
+                        0,
+                        keptOnLoss: true);
                 }
                 else
                 {
@@ -2631,9 +2633,21 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         }
 
         Core.Logging.FileLogger.Warn("EmbeddedSSH input refused: the server is not reading");
+        ShowInputNotSent();
+    }
+
+    // Input the queue had accepted was lost. A session that ended says so with its own marker.
+    private void OnSshInputLost() => BeginInvokeIfAvailable(() =>
+    {
+        if (!_disposed && _session is { IsConnected: true })
+        {
+            ShowInputNotSent();
+        }
+    });
+
+    private void ShowInputNotSent() =>
         QueueOutput(Encoding.UTF8.GetBytes(
             $"\r\n{TerminalHostMarkerColor}{L("SshTerminalInputNotSent")}{TerminalColorReset}\r\n"));
-    }
 
     /// <summary>
     /// Closes the SSH session. Behind a write that waits on the server, closing waits too, so it
