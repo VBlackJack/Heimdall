@@ -7440,6 +7440,8 @@
                              AutomationProperties.Name="{loc:Translate PaletteSearchPlaceholder}"/>
                     <Border Height="1" Background="{DynamicResource BorderBrush}"/>
                     <ListBox x:Name="PaletteResultsList"
+                             VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                             VirtualizingPanel.ScrollUnit="Pixel"
                              ItemsSource="{Binding Source={StaticResource PaletteResultsView}}"
                              SelectedItem="{Binding CommandPalette.SelectedItem}"
                              MaxHeight="450"
