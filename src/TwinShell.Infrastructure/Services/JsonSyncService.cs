@@ -2258,8 +2258,10 @@ public sealed class JsonSyncService : SyncServiceBase
 
         /// <summary>
         /// True when the parameter refuses a value starting with a dash or holding two dots in a
-        /// row; false for every parameter of a file written before the field existed.
+        /// row; false for every parameter of a file written before the field existed. Written only
+        /// when true: the builds before the field refuse a template carrying it at all.
         /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool RefuseOptionOrTraversal { get; set; }
     }
 
