@@ -17,6 +17,34 @@
 namespace Heimdall.Sftp;
 
 /// <summary>
+/// A replacement that ended with nothing at the target. Both files named here are left on disk.
+/// </summary>
+public sealed class LocalReplaceStrandedException : IOException
+{
+    /// <summary>Creates the exception, keeping the failure code of what stopped the replacement.</summary>
+    public LocalReplaceStrandedException(string finalPath, string? previousPath, string? stagedPath, Exception innerException)
+        : base(
+            $"The file could not be replaced and is no longer at its place: {finalPath}. "
+            + $"Previous version: {previousPath ?? "none"}. New content: {stagedPath ?? "none"}.",
+            innerException)
+    {
+        FinalPath = finalPath;
+        PreviousPath = previousPath;
+        StagedPath = stagedPath;
+        HResult = innerException.HResult;
+    }
+
+    /// <summary>The target that is now missing.</summary>
+    public string FinalPath { get; }
+
+    /// <summary>Where the previous version is, when one was set aside.</summary>
+    public string? PreviousPath { get; }
+
+    /// <summary>Where the new content is, when it is still there.</summary>
+    public string? StagedPath { get; }
+}
+
+/// <summary>
 /// Provides same-directory temp-file writes for atomic local file replacement.
 /// </summary>
 public static class AtomicLocalFile
@@ -89,8 +117,23 @@ public static class AtomicLocalFile
     /// Retried like <see cref="Commit"/>; on failure the existing file is left as it was. Windows
     /// can fail a replacement after it has already moved the existing file out of the way, so that
     /// file is given a set-aside name to be restored from, and removed only once the swap is done.
+    /// While the target is missing a cancellation waits: the file is put back first, or failing
+    /// that the complete new content takes its place.
     /// </remarks>
-    public static void Replace(string tempPath, string finalPath, CancellationToken cancellationToken = default)
+    /// <returns>
+    /// The set-aside file that is still on disk, which the caller has to report; null when none is.
+    /// </returns>
+    /// <exception cref="LocalReplaceStrandedException">Nothing could be put at the target.</exception>
+    public static string? Replace(string tempPath, string finalPath, CancellationToken cancellationToken = default) =>
+        Replace(tempPath, finalPath, cancellationToken, File.Replace, File.Move, File.Delete);
+
+    internal static string? Replace(
+        string tempPath,
+        string finalPath,
+        CancellationToken cancellationToken,
+        Action<string, string, string> swap,
+        Action<string, string> move,
+        Action<string> delete)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tempPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(finalPath);
@@ -103,15 +146,14 @@ public static class AtomicLocalFile
         {
             try
             {
-                File.Replace(tempPath, finalPath, backupPath);
-                Rollback(backupPath);
-                return;
+                swap(tempPath, finalPath, backupPath);
+                return RemoveSetAside(backupPath, delete);
             }
             catch (Exception ex) when (IsTransientMoveFailure(ex))
             {
-                if (!File.Exists(finalPath) && FillMissingTarget(tempPath, finalPath, backupPath))
+                if (!File.Exists(finalPath) && FillMissingTarget(tempPath, finalPath, backupPath, move, ex))
                 {
-                    return;
+                    return File.Exists(backupPath) ? backupPath : null;
                 }
 
                 if (attempt >= CommitRetryDelays.Length)
@@ -126,18 +168,64 @@ public static class AtomicLocalFile
 
     // Puts the previous version back when it was set aside; with none to put back, the complete new
     // content takes the empty place, since the caller would otherwise discard the only copy there.
-    // True when the new content is in place.
-    private static bool FillMissingTarget(string tempPath, string finalPath, string backupPath)
+    // The waits ignore cancellation: stopping here would leave nothing at the target. True when the
+    // new content is in place; false when the target is as it was, or when no file of this
+    // replacement can be seen any more and the failure that led here says more.
+    private static bool FillMissingTarget(
+        string tempPath,
+        string finalPath,
+        string backupPath,
+        Action<string, string> move,
+        Exception failure)
     {
-        try
+        bool setAside = false;
+        for (int attempt = 0; ; attempt++)
         {
-            if (File.Exists(backupPath))
+            if (File.Exists(finalPath))
             {
-                File.Move(backupPath, finalPath);
                 return false;
             }
 
-            File.Move(tempPath, finalPath);
+            if (File.Exists(backupPath))
+            {
+                setAside = true;
+                if (TryMove(move, backupPath, finalPath))
+                {
+                    return false;
+                }
+            }
+            else if (TryMove(move, tempPath, finalPath))
+            {
+                return true;
+            }
+
+            if (attempt >= CommitRetryDelays.Length)
+            {
+                break;
+            }
+
+            Thread.Sleep(CommitRetryDelays[attempt]);
+        }
+
+        if (setAside && TryMove(move, tempPath, finalPath))
+        {
+            return true;
+        }
+
+        string? staged = File.Exists(tempPath) ? tempPath : null;
+        if (!setAside && staged is null)
+        {
+            return false;
+        }
+
+        throw new LocalReplaceStrandedException(finalPath, setAside ? backupPath : null, staged, failure);
+    }
+
+    private static bool TryMove(Action<string, string> move, string source, string destination)
+    {
+        try
+        {
+            move(source, destination);
             return true;
         }
         catch (Exception ex) when (IsTransientMoveFailure(ex))
@@ -145,6 +233,35 @@ public static class AtomicLocalFile
             Heimdall.Core.Logging.FileLogger.Warn(
                 $"AtomicLocalFile could not fill a missing target ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
             return false;
+        }
+    }
+
+    // The replacement is done, so a cancellation has nothing left to stop. A running program or a
+    // loaded library can be renamed but not deleted: the path comes back for the caller to say so.
+    private static string? RemoveSetAside(string backupPath, Action<string> delete)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(backupPath))
+                {
+                    delete(backupPath);
+                }
+
+                return null;
+            }
+            catch (Exception ex) when (IsTransientMoveFailure(ex))
+            {
+                if (attempt >= CommitRetryDelays.Length)
+                {
+                    Heimdall.Core.Logging.FileLogger.Warn(
+                        $"AtomicLocalFile kept a set-aside file ({ex.GetType().Name}, HResult 0x{ex.HResult:X8}).");
+                    return backupPath;
+                }
+
+                Thread.Sleep(CommitRetryDelays[attempt]);
+            }
         }
     }
 

@@ -44,7 +44,16 @@ internal static class LocalFileCopy
     /// Copies a file, replacing an existing target only when asked to. A cancellation stops the
     /// copy inside the file and leaves the target as it was.
     /// </summary>
-    public static void Copy(string sourcePath, string targetPath, bool overwrite, CancellationToken cancellationToken)
+    /// <returns>The previous version that could not be removed and is still on disk, or null.</returns>
+    public static string? Copy(string sourcePath, string targetPath, bool overwrite, CancellationToken cancellationToken) =>
+        Copy(sourcePath, targetPath, overwrite, cancellationToken, AtomicLocalFile.Replace);
+
+    internal static string? Copy(
+        string sourcePath,
+        string targetPath,
+        bool overwrite,
+        CancellationToken cancellationToken,
+        Func<string, string, CancellationToken, string?> replace)
     {
         // Refused before the source is copied: the swap would only refuse it afterwards.
         if (overwrite && File.Exists(targetPath) && File.GetAttributes(targetPath).HasFlag(FileAttributes.ReadOnly))
@@ -58,16 +67,22 @@ internal static class LocalFileCopy
             CopyInterruptibly(sourcePath, tempPath, cancellationToken);
             if (overwrite && File.Exists(targetPath))
             {
-                AtomicLocalFile.Replace(tempPath, targetPath, cancellationToken);
+                return replace(tempPath, targetPath, cancellationToken);
             }
             else
             {
                 AtomicLocalFile.Commit(tempPath, targetPath, overwrite: false, cancellationToken);
+                return null;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            Discard(tempPath);
+            // With nothing at the target, the staged copy is what the user is told to pick up.
+            if (ex is not LocalReplaceStrandedException)
+            {
+                Discard(tempPath);
+            }
+
             throw;
         }
     }
