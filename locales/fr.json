@@ -3639,6 +3639,7 @@
   "VaultUnlockTitle": "Heimdall - Coffre",
   "VaultUnlockPrompt": "Entrez votre mot de passe ma\u00eetre",
   "VaultUnlockError": "Mot de passe ma\u00eetre incorrect ou coffre corrompu.",
+  "VaultUnlockFileError": "Heimdall n'a pas pu lire ou mettre \u00e0 jour ses fichiers de donn\u00e9es, le coffre reste donc verrouill\u00e9. Cela ne signifie pas que le mot de passe est faux. V\u00e9rifiez l'espace disque et qu'aucun autre programme ne retient les fichiers, puis r\u00e9essayez.",
   "VaultUnlockLockedOut": "Trop de tentatives incorrectes. R\u00e9essayez dans {0} minutes.",
   "VaultUnlockLockedOutOne": "Trop de tentatives incorrectes. R\u00e9essayez dans {0} minute.",
   "VaultUnlockBusy": "D\u00e9verrouillage du coffre",

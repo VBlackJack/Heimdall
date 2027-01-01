@@ -3639,6 +3639,7 @@
   "VaultUnlockTitle": "Heimdall - Almac\u00e9n",
   "VaultUnlockPrompt": "Introduce tu contrase\u00f1a maestra",
   "VaultUnlockError": "Contrase\u00f1a maestra incorrecta o almac\u00e9n da\u00f1ado.",
+  "VaultUnlockFileError": "Heimdall no pudo leer o actualizar sus archivos de datos, por lo que el almac\u00e9n sigue bloqueado. Esto no significa que la contrase\u00f1a sea incorrecta. Comprueba el espacio en disco y que ning\u00fan otro programa retenga los archivos, y vuelve a intentarlo.",
   "VaultUnlockLockedOut": "Demasiados intentos incorrectos. Int\u00e9ntalo de nuevo en {0} minutos.",
   "VaultUnlockLockedOutOne": "Demasiados intentos incorrectos. Int\u00e9ntalo de nuevo en {0} minuto.",
   "VaultUnlockBusy": "Desbloqueando el almac\u00e9n",

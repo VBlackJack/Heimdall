@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Security;
@@ -200,9 +202,18 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
                     ErrorMessage = _localizer.GetString("VaultUnlockError");
                 }
             }
+            catch (Exception ex) when (ex is IOException
+                or UnauthorizedAccessException
+                or ConfigurationSchemaVersionException)
+            {
+                // A data file could not be read or rewritten, before or after the password was
+                // checked: say neither that it was right nor that it was wrong.
+                FileLogger.Error($"Vault unlock could not access its data files: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                ErrorMessage = _localizer.GetString("VaultUnlockFileError");
+            }
             catch (Exception ex)
             {
-                // Unexpected failure (e.g. migration resume I/O). Stay on the gate,
+                // Unexpected failure. Stay on the gate,
                 // fail-closed. Never log password material.
                 FileLogger.Error($"Vault unlock encountered an unexpected error: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.GetString("VaultUnlockError");
