@@ -309,7 +309,7 @@
                             <Button x:Name="Mw_UpdateBannerDownloadInstall" Content="{loc:Translate SettingsBtnDownloadInstall}" Command="{Binding Update.DownloadAndInstallCommand}"
                                     Style="{DynamicResource PrimaryButtonStyle}" Margin="0,0,8,0"
                                     AutomationProperties.Name="{loc:Translate SettingsBtnDownloadInstall}"
-                                    Visibility="{Binding Update.IsUpdateOffer, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                    Visibility="{Binding Update.IsInstallOffered, Converter={StaticResource BoolToVisibilityConverter}}"/>
                             <Button x:Name="Mw_UpdateBannerLater" Content="{loc:Translate UpdateBannerLaterBtn}" Command="{Binding Update.LaterCommand}"
                                     Style="{DynamicResource SecondaryButtonStyle}" Margin="0,0,8,0"
                                     AutomationProperties.Name="{loc:Translate UpdateBannerLaterBtn}"
