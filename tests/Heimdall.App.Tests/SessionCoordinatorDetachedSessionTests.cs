@@ -197,6 +197,56 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.NotNull(await harness.DialogService.ServerDialogShown.Task.WaitAsync(TestTimeout));
     }
 
+    [Fact]
+    public async Task CloseQuestion_NamesTheTabAsTheUserRenamedIt()
+    {
+        using TestHarness harness = TestHarness.Create();
+        SessionTabViewModel tab = harness.Main.Connection.AddSession("renamed", "Profile name", "SSH");
+        tab.Status = SessionStatusTokens.Connected;
+        tab.CustomTitle = "Renamed by me";
+        harness.DialogService.ConfirmResult = false;
+
+        await harness.Main.Connection.CloseSessionAsync(tab, DisconnectReason.TabClose);
+
+        Assert.Contains("Renamed by me", harness.DialogService.LastConfirmMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SplitPalette_ListsAMergeSourceUnderTheNameOfItsTab()
+    {
+        using TestHarness harness = TestHarness.Create();
+        SessionTabViewModel source = harness.Main.Connection.AddSession("source", "Profile name", "SSH");
+        source.HostControl = new object();
+        source.CustomTitle = "Renamed by me";
+        SessionTabViewModel target = harness.Main.Connection.AddSession("target", "Profile name", "SSH");
+
+        harness.Main.CommandPalette.OpenSplit(target, SplitOrientation.Vertical);
+
+        Assert.Contains(
+            harness.Main.CommandPalette.Results,
+            item => item.Id == "session-source"
+                && item.DisplayName.Contains("Renamed by me", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SplitPalette_TellsApartTwoTabsOfOneName()
+    {
+        using TestHarness harness = TestHarness.Create();
+        SessionTabViewModel first = harness.Main.Connection.AddSession("first", "Profile name", "SSH");
+        first.HostControl = new object();
+        SessionTabViewModel second = harness.Main.Connection.AddSession("second", "Profile name", "SSH");
+        second.HostControl = new object();
+        SessionTabViewModel target = harness.Main.Connection.AddSession("target", "Target", "SSH");
+
+        harness.Main.CommandPalette.OpenSplit(target, SplitOrientation.Vertical);
+
+        string[] merges = harness.Main.CommandPalette.Results
+            .Where(item => item.Id.StartsWith("session-", StringComparison.Ordinal))
+            .Select(item => item.DisplayName)
+            .ToArray();
+        Assert.Equal(2, merges.Distinct().Count());
+    }
+
     private static SessionWindowService DetachedWindows(List<SessionTabViewModel> detached)
         => new(static (_, _) => { }, () => detached);
 

@@ -208,7 +208,7 @@ public partial class FloatingSessionWindow : Window
         {
             vm.DialogService.ShowInfo(
                 _localizer[CloseGuardLocaleKeys.BlockedTitle],
-                _localizer.Format(reasonKey ?? CloseGuardLocaleKeys.BlockedGeneric, _session.Title));
+                _localizer.Format(reasonKey ?? CloseGuardLocaleKeys.BlockedGeneric, _session.DisplayTitle));
         }
     }
 
@@ -308,7 +308,8 @@ public partial class FloatingSessionWindow : Window
         }
 
         if (!string.IsNullOrEmpty(e.PropertyName)
-            && e.PropertyName != nameof(SessionTabViewModel.Title))
+            && e.PropertyName != nameof(SessionTabViewModel.Title)
+            && e.PropertyName != nameof(SessionTabViewModel.DisplayTitle))
         {
             return;
         }
@@ -340,7 +341,7 @@ public partial class FloatingSessionWindow : Window
 
     private void ApplyWindowTitle()
     {
-        Title = string.Format(_localizer["SessionDetachTitle"], _session.Title);
+        Title = string.Format(_localizer["SessionDetachTitle"], _session.DisplayTitle);
     }
 
     private void OnLocaleChanged(string _)

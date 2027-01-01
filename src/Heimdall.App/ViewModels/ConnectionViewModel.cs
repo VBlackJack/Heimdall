@@ -261,6 +261,16 @@ public partial class ConnectionViewModel : ObservableObject
         session.CloseAccessibleName = _localizer.Format("A11yCloseSessionTabNamed", name);
     }
 
+    /// <summary>
+    /// The name a list of tabs to pick from shows for <paramref name="session"/>: its title, or
+    /// the numbered name when another tab of the strip carries the same one.
+    /// </summary>
+    internal string PickListNameFor(SessionTabViewModel session)
+        => !string.IsNullOrEmpty(session.AccessibleName)
+            && ActiveSessions.Count(tab => string.Equals(tab.DisplayTitle, session.DisplayTitle, StringComparison.Ordinal)) > 1
+                ? session.AccessibleName
+                : session.DisplayTitle;
+
     /// <summary>The service that owns the floating session windows.</summary>
     internal ISessionWindowService SessionWindows => _sessionWindows;
 
@@ -518,7 +528,7 @@ public partial class ConnectionViewModel : ObservableObject
         if (confirm && anyConnected)
         {
             string title = _localizer["ConfirmCloseSessionTitle"];
-            string message = _localizer.Format("ConfirmCloseSessionMessage", session.Title);
+            string message = _localizer.Format("ConfirmCloseSessionMessage", session.DisplayTitle);
 
             // The confirmation is a modal that pumps messages: a second click on the tab's close
             // button lands while the first question is still open. One tab asks one question.
@@ -717,7 +727,7 @@ public partial class ConnectionViewModel : ObservableObject
 
         _dialogService.ShowInfo(
             _localizer[CloseGuardLocaleKeys.BlockedTitle],
-            _localizer.Format(result.ReasonKey, session.Title));
+            _localizer.Format(result.ReasonKey, session.DisplayTitle));
     }
 
     /// <summary>
