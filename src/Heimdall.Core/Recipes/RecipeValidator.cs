@@ -78,6 +78,9 @@ public static class RecipeValidator
 
         private readonly HashSet<string> _mentioned = new(StringComparer.Ordinal);
 
+        // A pattern may take its whole time limit on a value, and a field can stand in many places.
+        private readonly Dictionary<(RecipeInput Input, string Value, bool StartsToken), RecipeValueRefusal> _verdicts = [];
+
         private int _tokenCount;
 
         public Run(Recipe recipe, Func<string, RecipePosition?>? positionOf, IRecipeCharacterConverter? converter)
@@ -459,7 +462,7 @@ public static class RecipeValidator
             if (input.Type == RecipeInputType.Choice && (input.Choices is null || input.Choices.Count == 0))
                 return;
 
-            RecipeValueRefusal refusal = RecipeValueRule.Check(input, value, placeholderStartsToken: false, _converter);
+            RecipeValueRefusal refusal = CheckValue(input, value, startsToken: false);
             if (refusal == RecipeValueRefusal.None)
                 return;
 
@@ -658,10 +661,10 @@ public static class RecipeValidator
             foreach (string value in fixedValues.Distinct(StringComparer.Ordinal))
             {
                 // A value that is wrong for its own type is reported as an invalid default or choice.
-                if (RecipeValueRule.Check(input, value, placeholderStartsToken: false, _converter) != RecipeValueRefusal.None)
+                if (CheckValue(input, value, startsToken: false) != RecipeValueRefusal.None)
                     continue;
 
-                RecipeValueRefusal verdict = RecipeValueRule.Check(input, value, startsToken, _converter);
+                RecipeValueRefusal verdict = CheckValue(input, value, startsToken);
                 if (verdict is RecipeValueRefusal.LeadingDash or RecipeValueRefusal.LeadingSlash or RecipeValueRefusal.LeadingAt)
                 {
                     Add(RecipeErrorCode.FixedValueStartsWithOptionCharacter, path, name: RecipeText.MakeSafe(input.Name), fragment: RecipeText.MakeSafe(value));
@@ -675,6 +678,17 @@ public static class RecipeValidator
                 if (refused)
                     Add(RecipeErrorCode.FixedValueRefusedAtRun, path, name: RecipeText.MakeSafe(input.Name), fragment: RecipeText.MakeSafe(value));
             }
+        }
+
+        private RecipeValueRefusal CheckValue(RecipeInput input, string value, bool startsToken)
+        {
+            if (!_verdicts.TryGetValue((input, value, startsToken), out RecipeValueRefusal verdict))
+            {
+                verdict = RecipeValueRule.Check(input, value, startsToken, _converter);
+                _verdicts.Add((input, value, startsToken), verdict);
+            }
+
+            return verdict;
         }
 
         /// <summary>The first or last character of the literal text next to a placeholder; null when the neighbour is not literal text.</summary>
