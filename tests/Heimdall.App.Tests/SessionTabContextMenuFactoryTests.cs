@@ -95,6 +95,33 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(harness.Main.Localize("MacroSaveFailed"), harness.Main.StatusText);
     }
 
+    [Theory]
+    [InlineData(0, "MacroRecordingEmpty")]
+    [InlineData(1, "MacroRecordingDiscarded")]
+    public async Task FinishRecordingAsync_WhenNothingIsSaved_SaysWhy(int capturedCount, string statusKey)
+    {
+        using TestHarness harness = TestHarness.Create();
+        harness.Main.StatusText = harness.Main.Localize("MacroRecordingStarted");
+        List<MacroEntry> entries = Enumerable.Range(0, capturedCount)
+            .Select(static _ => new MacroEntry { Input = "ls\n", DelayMs = 10 })
+            .ToList();
+        int saved = 0;
+
+        // The name dialog of the fake returns nothing, as a cancelled one does.
+        await SessionTabContextMenuFactory.FinishRecordingAsync(
+            harness.Main,
+            entries,
+            _ =>
+            {
+                saved++;
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal(0, saved);
+        Assert.NotEqual(statusKey, harness.Main.Localize(statusKey));
+        Assert.Equal(harness.Main.Localize(statusKey), harness.Main.StatusText);
+    }
+
     [Fact]
     public void SessionTabContextMenu_ResolvedProfile_AddsProfileActions()
     {

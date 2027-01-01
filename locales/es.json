@@ -3084,6 +3084,8 @@
   "MacroNameTitle": "Guardar macro",
   "MacroRecordingStarted": "Grabando macro...",
   "MacroRecordingStopped": "Macro guardada: {0}",
+  "MacroRecordingEmpty": "No se grab\u00f3 nada: solo se graba lo que se escribe despu\u00e9s de un s\u00edmbolo del sistema que Heimdall reconozca.",
+  "MacroRecordingDiscarded": "Grabaci\u00f3n descartada: no se dio ning\u00fan nombre.",
   "MacroSaveFailed": "No se pudo guardar la macro.",
   "MacroPlaying": "Reproduciendo macro: {0}",
   "MacroNoMacros": "No hay macros guardadas",

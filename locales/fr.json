@@ -3082,6 +3082,8 @@
   "MacroNameTitle": "Enregistrer la macro",
   "MacroRecordingStarted": "Enregistrement de la macro...",
   "MacroRecordingStopped": "Macro enregistr\u00e9e : {0}",
+  "MacroRecordingEmpty": "Rien n'a \u00e9t\u00e9 enregistr\u00e9 : la saisie n'est enregistr\u00e9e qu'apr\u00e8s une invite de commande que Heimdall reconna\u00eet.",
+  "MacroRecordingDiscarded": "Enregistrement abandonn\u00e9 : aucun nom n'a \u00e9t\u00e9 donn\u00e9.",
   "MacroSaveFailed": "Impossible d'enregistrer la macro.",
   "MacroPlaying": "Lecture de la macro : {0}",
   "MacroNoMacros": "Aucune macro enregistr\u00e9e",

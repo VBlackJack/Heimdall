@@ -3084,6 +3084,8 @@
   "MacroNameTitle": "Save macro",
   "MacroRecordingStarted": "Recording macro...",
   "MacroRecordingStopped": "Macro saved: {0}",
+  "MacroRecordingEmpty": "Nothing was recorded: typing is recorded only after a command prompt that Heimdall recognizes.",
+  "MacroRecordingDiscarded": "Recording discarded: no name was given.",
   "MacroSaveFailed": "Could not save the macro.",
   "MacroPlaying": "Playing macro: {0}",
   "MacroNoMacros": "No saved macros",
