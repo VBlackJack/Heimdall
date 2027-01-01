@@ -1796,6 +1796,66 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     }
 
     /// <summary>
+    /// Fills a split or reconnected pane's connection copy with the passwords a tab connect would
+    /// have found, asking nothing. The caller has passed the Windows Hello gate.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ServerProfileDto.AllowCredentialPrompt"/> stays false: a pane adds no password
+    /// question of its own. A vault failure goes to the status line and is handed back, so the
+    /// caller can say it again after the connect error.
+    /// </remarks>
+    internal async Task<PaneCredentials> PreparePaneCredentialsAsync(
+        ServerProfileDto serverDto,
+        AppSettings settings,
+        CancellationToken cancellationToken)
+    {
+        // Before the lookup: an inherited user name is part of what the vault entry is found by.
+        Core.Configuration.GroupDefaultsDto.ApplyInherited(serverDto, settings.GroupDefaults);
+
+        string? vaultFailure = null;
+        _ = await TryResolveExternalCredentialsAsync(
+            serverDto,
+            settings,
+            cancellationToken,
+            skipOnFailure: true,
+            reportQuietly: message =>
+            {
+                vaultFailure = message;
+                StatusMessageRequested?.Invoke(message);
+            },
+            announceLookup: true);
+
+        SharedCredentialApplier.SharedCredentialPlan? sharedCredentials = null;
+        if (_sharedCredentials is not null && SharedSessionIds.IsSharedProfile(serverDto))
+        {
+            sharedCredentials = await _sharedCredentials.ApplyAsync(
+                serverDto,
+                settings,
+                allowPrompt: false,
+                cancellationToken);
+        }
+
+        return new PaneCredentials(
+            vaultFailure,
+            result => sharedCredentials is null
+                ? Task.CompletedTask
+                : SettleSharedCredentialsAsync(sharedCredentials, PaneConnectOutcome(result)));
+    }
+
+    private static BulkConnectOutcome PaneConnectOutcome(ConnectionResult result)
+        => result.Success
+            ? new BulkConnectOutcome(
+                BulkConnectOutcomeStatus.Success,
+                null,
+                Authenticated: result.Session is SshSessionResult or SftpSessionBundle,
+                FallbackFrom: result.FallbackFrom)
+            : new BulkConnectOutcome(
+                BulkConnectOutcomeStatus.ConnectionFailed,
+                result.ErrorMessage,
+                result.Failure,
+                FallbackFrom: result.FallbackFrom);
+
+    /// <summary>
     /// Says on the status line that a connection was not made because the user declined the trust
     /// question. No modal: declining is a choice, not an error. A command too long to be listed
     /// was refused with its own error before any question, so it adds nothing.

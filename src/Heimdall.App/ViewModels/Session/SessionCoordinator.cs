@@ -249,6 +249,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // reconnect leave the size of the terminal they replace in it, the size relay reads it.
         _main.Split.SizeHints = _sizeHints;
         _main.Split.EnsureWindowsHello = (settings, ct) => _main.ServerList.EnsureWindowsHelloAsync(settings, ct);
+        _main.Split.PreparePaneCredentials = (server, settings, ct) =>
+            _main.ServerList.PreparePaneCredentialsAsync(server, settings, ct);
         _main.Split.DeferReconnectWhileLocked = (tab, pane) =>
             DeferPaneReconnectWhileLocked(tab, pane, automatic: false, seedAttempt: 0, maxAttempts: 0);
         _main.Split.SshPaneConnected = (tab, serverId, displayName, sshSession, automatic) =>

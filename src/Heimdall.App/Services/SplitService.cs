@@ -32,6 +32,13 @@ using Heimdall.Ssh;
 namespace Heimdall.App.Services;
 
 /// <summary>
+/// What preparing the credentials of a pane connection leaves to be done once it has ended.
+/// </summary>
+/// <param name="VaultFailure">What the credential provider's failure said, to repeat after a failed connection.</param>
+/// <param name="SettleAsync">Keeps or drops the remembered shared passwords from how the connection ended.</param>
+internal sealed record PaneCredentials(string? VaultFailure, Func<ConnectionResult, Task> SettleAsync);
+
+/// <summary>
 /// Manages split/merge operations for session tabs. Handles tree mutations,
 /// per-session cancellation, tunnel lifecycle, and layout persistence.
 /// </summary>
@@ -92,6 +99,12 @@ public sealed class SplitService : ISplitService
     /// Returns false to refuse the connection.
     /// </summary>
     internal Func<AppSettings, CancellationToken, Task<bool>>? EnsureWindowsHello { get; set; }
+
+    /// <summary>
+    /// Fills a pane's connection copy with the passwords a tab connect would have found (credential
+    /// provider, remembered shared passwords) without asking anything, wired by the session coordinator.
+    /// </summary>
+    internal Func<ServerProfileDto, AppSettings, CancellationToken, Task<PaneCredentials>>? PreparePaneCredentials { get; set; }
 
     /// <summary>
     /// Raised when an SSH pane has connected or reconnected: tab, profile id, display name,
@@ -227,6 +240,8 @@ public sealed class SplitService : ISplitService
         CancellationToken ct = GetSessionToken(session);
         string? pendingPaneSessionId = null;
         bool connectionDispatchCompleted = false;
+        SessionPaneModel? insertedPane = null;
+        string? vaultFailure = null;
         try
         {
             var targetPane = ResolvePaneOrPrimary(session, paneId);
@@ -311,6 +326,11 @@ public sealed class SplitService : ISplitService
             };
             session.SetRootContent(SplitTreeHelper.ReplacePane(
                 session.RootContent, targetPane.PaneId, container));
+            insertedPane = newPane;
+
+            PaneCredentials? credentials = await PreparePaneCredentialsIfWiredAsync(
+                paneScopedServerDto, settings, ct);
+            vaultFailure = credentials?.VaultFailure;
 
             // Async connection - can be cancelled or session can be closed while waiting
             ConnectionResult result = await ConnectByProtocolAsync(
@@ -319,6 +339,10 @@ public sealed class SplitService : ISplitService
                 ct,
                 newPane.ConnectionType);
             connectionDispatchCompleted = true;
+            if (credentials is not null)
+            {
+                await credentials.SettleAsync(result);
+            }
 
             if (!result.Success || result.Session is null)
             {
@@ -329,6 +353,7 @@ public sealed class SplitService : ISplitService
                     session.RootContent, newPane.PaneId) ?? session.PrimaryPane);
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
+                RepeatVaultFailure(vaultFailure);
                 Core.Logging.FileLogger.Warn(
                     $"Split connection failed for pane '{newPane.PaneId}'.");
                 return;
@@ -390,6 +415,7 @@ public sealed class SplitService : ISplitService
                 TeardownFailedConnectionState(pendingPaneSessionId);
             }
 
+            MarkAbandonedSplitPane(insertedPane);
             Core.Logging.FileLogger.Info(
                 $"Split cancelled for session {Core.Logging.LogIdentity.Session(session.ServerId)} - tab closed during connection.");
         }
@@ -400,8 +426,39 @@ public sealed class SplitService : ISplitService
                 TeardownFailedConnectionState(pendingPaneSessionId);
             }
 
+            MarkAbandonedSplitPane(insertedPane);
             Core.Logging.FileLogger.Error($"Split session error: {SshDialogFailureText.LogDetail(ex)}");
             SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
+            RepeatVaultFailure(vaultFailure);
+        }
+    }
+
+    // Called once the Windows Hello gate has passed, on the pane-scoped copy.
+    private async Task<PaneCredentials?> PreparePaneCredentialsIfWiredAsync(
+        ServerProfileDto paneScopedServerDto,
+        AppSettings settings,
+        CancellationToken ct)
+        => PreparePaneCredentials is { } prepare
+            ? await prepare(paneScopedServerDto, settings, ct)
+            : null;
+
+    // The connect error replaced the vault's on the status line; the vault failure is the cause.
+    private void RepeatVaultFailure(string? vaultFailure)
+    {
+        if (vaultFailure is not null)
+        {
+            SetStatusText?.Invoke(vaultFailure);
+        }
+    }
+
+    // A pane left with no host and no failure reads as still connecting: its overlay has neither
+    // Reconnect nor Close. A pane that already got its host is left alone.
+    private void MarkAbandonedSplitPane(SessionPaneModel? pane)
+    {
+        if (pane is { HostControl: null })
+        {
+            MarkPaneReconnectFailed(
+                pane, "ErrorSplitSessionFailed", SshDialogFailureText.Fixed(_localizer, connectionFailed: false));
         }
     }
 
@@ -852,6 +909,7 @@ public sealed class SplitService : ISplitService
         }
 
         _paneReconnects.GetOrCreateValue(pane).Value++;
+        string? vaultFailure = null;
 
         try
         {
@@ -905,12 +963,20 @@ public sealed class SplitService : ISplitService
                 NotifyForcedEmbeddedMode(paneScopedServerDto);
             }
 
+            PaneCredentials? credentials = await PreparePaneCredentialsIfWiredAsync(
+                paneScopedServerDto, settings, ct);
+            vaultFailure = credentials?.VaultFailure;
+
             pendingDispatchKey = paneScopedServerDto.Id;
             var result = await ConnectByProtocolAsync(
                 paneScopedServerDto,
                 settings,
                 ct,
                 effectiveConnectionType);
+            if (credentials is not null)
+            {
+                await credentials.SettleAsync(result);
+            }
 
             if (!result.Success || result.Session is null)
             {
@@ -929,6 +995,7 @@ public sealed class SplitService : ISplitService
                     pane.Status = needMessage;
                     pane.FailureDetails = BackgroundPrompts.Diagnose(backgroundPrompts, needMessage);
                     SetStatusText?.Invoke(needMessage);
+                    RepeatVaultFailure(vaultFailure);
                     Core.Logging.FileLogger.Info(
                         $"ReconnectPane stopped on a question for server {Core.Logging.LogIdentity.Profile(paneScopedServerDto.InventoryProfileId)}.");
                     return;
@@ -945,6 +1012,7 @@ public sealed class SplitService : ISplitService
                 }
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
+                RepeatVaultFailure(vaultFailure);
                 Core.Logging.FileLogger.Warn(
                     $"ReconnectPane failed for server {Core.Logging.LogIdentity.Profile(paneScopedServerDto.InventoryProfileId)}.");
                 return;
@@ -1034,6 +1102,7 @@ public sealed class SplitService : ISplitService
             ReleaseOldConnectionStateOnce("ReconnectPane exception");
             Core.Logging.FileLogger.Error($"ReconnectPane error: {SshDialogFailureText.LogDetail(ex)}");
             SetStatusText?.Invoke(_localizer["ErrorSplitSessionFailed"]);
+            RepeatVaultFailure(vaultFailure);
         }
         finally
         {
