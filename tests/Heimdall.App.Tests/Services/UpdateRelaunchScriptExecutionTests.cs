@@ -722,13 +722,6 @@ public sealed class UpdateRelaunchScriptExecutionTests
     }
 
     /// <summary>
-    /// The bootstrap's SHA-256 refusal is correct and must stay; what it used to cost
-    /// was the application. A script changed on disk after the application pinned its
-    /// digest is refused, recorded as a preparation failure, and the application comes
-    /// back.
-    /// </summary>
-    [Trait("Category", "CIUnstable")]
-    /// <summary>
     /// All three relaunch forms hand the data directory to the application as one argument,
     /// through a name with a space, an ampersand and an apostrophe.
     /// </summary>
@@ -763,6 +756,13 @@ public sealed class UpdateRelaunchScriptExecutionTests
         }
     }
 
+    /// <summary>
+    /// The bootstrap's SHA-256 refusal is correct and must stay; what it used to cost
+    /// was the application. A script changed on disk after the application pinned its
+    /// digest is refused, recorded as a preparation failure, and the application comes
+    /// back.
+    /// </summary>
+    [Trait("Category", "CIUnstable")]
     [Theory]
     [MemberData(nameof(PowerShellHosts))]
     public async Task Bootstrap_ScriptChangedAfterHashing_RefusesAndStillRelaunches(string powerShellHost)
