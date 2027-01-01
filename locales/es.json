@@ -3438,6 +3438,7 @@
   "ToolsSharingHelpTitle": "Servidor r\u00e1pido de archivos",
   "ToolsSharingHelp": "Compartiendo carpeta: {0}\n\nURL del servidor: {1}\n\nUsa estos comandos en el servidor remoto para descargar archivos:\n\n  wget {2}\n  curl {3}\n  tftp {4}\n\nLa URL se ha copiado a tu portapapeles.\nP\u00e9gala en tu terminal SSH para descargar archivos.\n\nHaz clic en \"Detener servidor de archivos\" para dejar de compartir.",
   "ToolsSharingStartFailed": "El servidor de archivos no se inici\u00f3.\n\nHTTP no pudo iniciarse en el puerto {0}: {1}\n\nLibera ese puerto o cambia la clave ephemeralHttpPort del archivo de configuraci\u00f3n.",
+  "ToolsSharingStartFailedStatus": "El servidor de archivos no se inici\u00f3: HTTP no pudo iniciarse en el puerto {0} (ephemeralHttpPort): {1}",
   "ToolsSharingTftpOnlyStatus": "Solo TFTP: HTTP no pudo iniciarse en el puerto {0}: {1}",
   "ToolsSharingTftpOnlyHelp": "Carpeta compartida: {0}\n\nHTTP no pudo iniciarse en el puerto {1}: {2}\nPara usar HTTP, libera ese puerto o cambia la clave ephemeralHttpPort del archivo de configuraci\u00f3n y vuelve a compartir.\n\nSolo TFTP est\u00e1 disponible:\n\n  {3}\n\nHaz clic en 'Detener servidor de archivos' para dejar de compartir.",
   "ToolsSharingLocalOnlyStatus": "Solo este PC puede acceder al recurso HTTP. Para abrirlo a la red, ejecuta como administrador: {0}",

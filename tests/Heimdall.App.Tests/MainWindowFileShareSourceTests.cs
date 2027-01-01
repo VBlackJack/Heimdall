@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
+using Heimdall.Core.Localization;
 
 namespace Heimdall.App.Tests;
 
@@ -54,6 +56,33 @@ public sealed class MainWindowFileShareSourceTests
             restart.IndexOf("await _fileShareService.StopAsync();", StringComparison.Ordinal)
                 < restart.IndexOf("vm.StatusText = DescribeFileShareStartFailure(vm);", StringComparison.Ordinal),
             "the stop writes its own status, so the failure must come after it");
+    }
+
+    [Fact]
+    public void ARestartFailure_UsesTheStatusLineText()
+    {
+        string describe = Method("private string DescribeFileShareStartFailure(");
+
+        SourceStatements.AssertStatementChain(
+            describe,
+            "return FormatFileShareStartFailure(vm, FileShareStartFailedStatusKey);");
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    [InlineData("es")]
+    public async Task TheStartFailureStatus_IsOneLineNamingThePortTheReasonAndTheSetting(string locale)
+    {
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), locale);
+
+        string status = localizer["ToolsSharingStartFailedStatus"];
+
+        Assert.DoesNotContain("\n", status, StringComparison.Ordinal);
+        Assert.Contains("{0}", status, StringComparison.Ordinal);
+        Assert.Contains("{1}", status, StringComparison.Ordinal);
+        Assert.Contains("ephemeralHttpPort", status, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -3438,6 +3438,7 @@
   "ToolsSharingHelpTitle": "Quick File Server",
   "ToolsSharingHelp": "Sharing folder: {0}\n\nServer URL: {1}\n\nUse these commands on the remote server to download files:\n\n  wget {2}\n  curl {3}\n  tftp {4}\n\nThe URL has been copied to your clipboard.\nPaste it in your SSH terminal to download files.\n\nClick 'Stop File Server' to stop sharing.",
   "ToolsSharingStartFailed": "The file server did not start.\n\nHTTP could not start on port {0}: {1}\n\nFree that port, or change the ephemeralHttpPort key in the settings file.",
+  "ToolsSharingStartFailedStatus": "The file server did not start: HTTP could not start on port {0} (ephemeralHttpPort): {1}",
   "ToolsSharingTftpOnlyStatus": "TFTP only: HTTP could not start on port {0}: {1}",
   "ToolsSharingTftpOnlyHelp": "Sharing folder: {0}\n\nHTTP could not start on port {1}: {2}\nTo use HTTP, free that port or change the ephemeralHttpPort key in the settings file, then share again.\n\nOnly TFTP is available:\n\n  {3}\n\nClick 'Stop File Server' to stop sharing.",
   "ToolsSharingLocalOnlyStatus": "Only this PC can reach the HTTP share. To open it to the network, run as administrator: {0}",

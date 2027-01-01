@@ -98,6 +98,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     private DispatcherTimer? _rdpImportDragLeaveTimer;
     private bool _suppressFileShareStartDialog;
     private const string TftpProtocolName = "TFTP";
+    private const string FileShareStartFailedStatusKey = "ToolsSharingStartFailedStatus";
     private bool _settingsRuntimeBridgeInitialized;
     private OnboardingFlowViewModel? _onboardingVm;
     private bool _threadPreprocessMessageHooked;
@@ -4466,13 +4467,21 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
         if (!await _fileShareService.StartAsync(dialog.SelectedPath, vm.CurrentSettings))
         {
-            _dialogService.ShowError(vm.Localize("ToolsSharingHelpTitle"), DescribeFileShareStartFailure(vm));
+            _dialogService.ShowError(
+                vm.Localize("ToolsSharingHelpTitle"),
+                FormatFileShareStartFailure(vm, "ToolsSharingStartFailed"));
         }
     }
 
-    private string DescribeFileShareStartFailure(MainViewModel vm) =>
+    /// <summary>The status bar neither wraps nor limits its height, so its text is one line.</summary>
+    private string DescribeFileShareStartFailure(MainViewModel vm)
+    {
+        return FormatFileShareStartFailure(vm, FileShareStartFailedStatusKey);
+    }
+
+    private string FormatFileShareStartFailure(MainViewModel vm, string messageKey) =>
         _fileShareService.LastHttpFailure is { } failure
-            ? string.Format(vm.Localize("ToolsSharingStartFailed"), failure.Port, failure.Reason)
+            ? string.Format(vm.Localize(messageKey), failure.Port, failure.Reason)
             : vm.Localize("ToolsSharingStopped");
 
     /// <summary>
