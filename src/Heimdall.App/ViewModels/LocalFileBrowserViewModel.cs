@@ -607,6 +607,13 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             dialogService.ShowError(title, errorMessage);
         }
 
+        if (plan.MissingSources.Count > 0)
+        {
+            string missingNames = string.Join(", ", plan.MissingSources);
+            string errorMessage = string.Format(L10n("FileBrowserPasteSourceMissing"), missingNames);
+            dialogService.ShowError(title, errorMessage);
+        }
+
         // Both planner passes probe every target, so they stay off the UI thread like the source walk.
         IReadOnlyList<FileConflictAnalysisItem> analysis = await Task.Run(() => AnalyzeTargets(operations));
         IReadOnlyList<FileConflictAnalysisItem> conflicts = analysis
@@ -834,6 +841,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         List<string> refusedLinks = [];
         List<(string SourceName, string Message)> errors = [];
         List<string> skippedLinks = [];
+        List<string> missingSources = [];
 
         foreach (string sourcePath in sourcePaths)
         {
@@ -855,6 +863,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                 }
                 else
                 {
+                    // Both probes also answer false when a share or a drive cannot be reached.
+                    missingSources.Add(Path.GetFileName(Path.TrimEndingDirectorySeparator(sourcePath)) is { Length: > 0 } leaf
+                        ? leaf
+                        : sourcePath);
                     continue;
                 }
 
@@ -909,7 +921,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
         }
 
-        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors, skippedLinks);
+        return new LocalPastePlan(roots, refusedSelfTargets, refusedLinks, errors, skippedLinks, missingSources);
     }
 
     private static bool IsDirectChild(string sourcePath, string targetDirectory) =>

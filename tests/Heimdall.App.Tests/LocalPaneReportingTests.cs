@@ -137,6 +137,21 @@ public sealed class LocalPaneReportingTests
         Assert.Contains("_viewModel.ReportCopyFilesResult(copied: false)", handler, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ASourceThatCanNoLongerBeReached_IsNamed_AndTheOthersAreCopied()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        string there = Path.Combine(source.Path, "there.txt");
+        File.WriteAllText(there, "x");
+
+        await pane.ViewModel.PasteFilesAsync([there, Path.Combine(source.Path, "gone.txt")]);
+
+        Assert.True(File.Exists(Path.Combine(pane.Folder, "there.txt")));
+        string error = Assert.Single(pane.Dialogs.Errors);
+        Assert.Contains("gone.txt", error, StringComparison.Ordinal);
+    }
+
     private const int LargeFileLength = 8 * 1024 * 1024;
 
     private static string ViewLogic() => ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(

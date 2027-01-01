@@ -2049,6 +2049,7 @@
   "FileBrowserPasteStopped": "El pegado se detuvo ah\u00ed: el disco est\u00e1 lleno, o ya no se puede acceder a una unidad o ubicaci\u00f3n de red.",
   "FileBrowserPasteRefusedSelfTarget": "No se puede pegar {0} dentro de s\u00ed mismo o de su propia subcarpeta.",
   "FileBrowserPasteRefusedLinks": "No se puede pegar {0}: los enlaces y uniones no se copian directamente. Pega en su lugar aquello a lo que apuntan.",
+  "FileBrowserPasteSourceMissing": "No se encontr\u00f3 o no se puede acceder, por lo que no se peg\u00f3: {0}",
   "FileBrowserPasteSkippedLinksOne": "No se ha copiado {0} enlace o uni\u00f3n de las carpetas pegadas.",
   "FileBrowserPasteSkippedLinks": "No se han copiado {0} enlaces o uniones de las carpetas pegadas.",
   "FileBrowserPropertiesTitle": "Propiedades",

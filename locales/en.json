@@ -2049,6 +2049,7 @@
   "FileBrowserPasteStopped": "The paste stopped there: the disk is full, or a drive or network location can no longer be reached.",
   "FileBrowserPasteRefusedSelfTarget": "Cannot paste {0} into itself or its own subfolder.",
   "FileBrowserPasteRefusedLinks": "Cannot paste {0}: links and junctions are not copied through. Paste what they point at instead.",
+  "FileBrowserPasteSourceMissing": "Not found or not reachable, so not pasted: {0}",
   "FileBrowserPasteSkippedLinksOne": "{0} link or junction inside the pasted folders was not copied.",
   "FileBrowserPasteSkippedLinks": "{0} links or junctions inside the pasted folders were not copied.",
   "FileBrowserPropertiesTitle": "Properties",
