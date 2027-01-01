@@ -45,6 +45,8 @@ namespace Heimdall.App.ViewModels.Scheduled;
 /// </remarks>
 public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposable
 {
+    private const string FailedTaskSeparator = ", ";
+
     private readonly MainViewModel _main;
     private readonly LocalizationManager _localizer;
     private readonly IDialogService _dialogService;
@@ -461,7 +463,7 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
         try
         {
             int ran = 0;
-            bool allConnected = true;
+            List<string> failed = [];
             while (_deferredTaskIds.Count > 0
                 && !VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
             {
@@ -469,20 +471,31 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
                 _deferredTaskIds.RemoveAt(0);
                 if (Tasks.FirstOrDefault(t => t.Id == id) is { Enabled: true } task)
                 {
-                    allConnected &= await RunDeferredTaskAsync(task);
+                    if (!await RunDeferredTaskAsync(task))
+                    {
+                        failed.Add(task.ServerName);
+                    }
+
                     ran++;
                 }
             }
 
-            // Said last, and only when nothing failed: it must not cover the line that says why
-            // one of them did not connect.
-            if (ran > 0 && allConnected)
+            if (ran > 0 && failed.Count == 0)
             {
                 _main.StatusText = _localizer.FormatCount(
                     ran,
                     "StatusScheduledTasksResumedOne",
                     "StatusScheduledTasksResumed",
                     ran);
+            }
+            else if (ran > 1)
+            {
+                // Each task's lines overwrite those of the one before, so the failures are named
+                // again at the end. A task that ran alone keeps its own line, which says why.
+                _main.StatusText = _localizer.Format(
+                    "StatusScheduledTasksResumedWithFailures",
+                    ran,
+                    string.Join(FailedTaskSeparator, failed));
             }
         }
         finally

@@ -415,6 +415,7 @@
   "StatusScheduledConnectFailed": "\u00c9chec de la connexion planifi\u00e9e vers \"{0}\" : {1}",
   "StatusScheduledTasksResumedOne": "{0} connexion planifi\u00e9e arriv\u00e9e \u00e0 \u00e9ch\u00e9ance pendant le verrouillage a \u00e9t\u00e9 lanc\u00e9e.",
   "StatusScheduledTasksResumed": "{0} connexions planifi\u00e9es arriv\u00e9es \u00e0 \u00e9ch\u00e9ance pendant le verrouillage ont \u00e9t\u00e9 lanc\u00e9es.",
+  "StatusScheduledTasksResumedWithFailures": "Connexions planifi\u00e9es lanc\u00e9es apr\u00e8s le d\u00e9verrouillage : {0}. En \u00e9chec : {1}.",
   "ConfirmDeleteScheduledTaskTitle": "Confirmation",
   "ConfirmDeleteScheduledTaskMessage": "Voulez-vous vraiment supprimer la t\u00e2che planifi\u00e9e \"{0}\" ?",
   "ScheduledTaskFieldServerLabel": "Session :",

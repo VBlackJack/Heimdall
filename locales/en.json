@@ -415,6 +415,7 @@
   "StatusScheduledConnectFailed": "Scheduled connection to \"{0}\" failed: {1}",
   "StatusScheduledTasksResumedOne": "Ran {0} scheduled connection that came due while the workspace was locked.",
   "StatusScheduledTasksResumed": "Ran {0} scheduled connections that came due while the workspace was locked.",
+  "StatusScheduledTasksResumedWithFailures": "Scheduled connections run after the unlock: {0}. Failed: {1}.",
   "ConfirmDeleteScheduledTaskTitle": "Confirmation",
   "ConfirmDeleteScheduledTaskMessage": "Are you sure you want to delete the scheduled task \"{0}\"?",
   "ScheduledTaskFieldServerLabel": "Session:",

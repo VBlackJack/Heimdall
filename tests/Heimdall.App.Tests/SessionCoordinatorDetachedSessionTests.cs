@@ -362,6 +362,48 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(0, harness.DialogService.ErrorCallCount);
     }
 
+    // The next task's own lines overwrite the failure of the one before it, and a failure with no
+    // structured cause leaves no failed tab either.
+    [Fact]
+    public async Task ScheduledTasks_WhenOneFailsAndTheNextConnects_TheLastLineNamesTheFailedOne()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        ScheduledTaskDto first = await SeedScheduledTaskAsync(harness);
+        ServerProfileDto other = harness.CreateServer("SSH");
+        other.Id = "second-profile";
+        other.DisplayName = "Second server";
+        await harness.PersistServerAsync(other);
+        ScheduledTaskDto second = new()
+        {
+            Id = "second-task",
+            ServerId = other.Id,
+            ServerName = other.DisplayName,
+            ConnectionType = "SSH",
+            Enabled = true,
+        };
+        harness.Main.Scheduled.Tasks = new ObservableCollection<ScheduledTaskDto> { first, second };
+        harness.Main.IsWorkspaceLocked = true;
+        await RunDueTaskAsync(harness, first);
+        await RunDueTaskAsync(harness, second);
+
+        harness.Main.IsWorkspaceLocked = false;
+        Task resume = harness.Main.Scheduled.ResumeTasksDeferredWhileLockedAsync();
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        TaskCompletionSource<ConnectionResult> refused = handler.Result;
+        handler.Reset();
+        refused.SetResult(new ConnectionResult(false, "refused by the server", null));
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        handler.Result.SetResult(SuccessWithTerminalSession());
+        await resume.WaitAsync(TestTimeout);
+
+        Assert.Equal(2, handler.ConnectCount);
+        Assert.Equal(
+            harness.Main.GetLocalizer().Format("StatusScheduledTasksResumedWithFailures", 2, first.ServerName),
+            harness.Main.StatusText);
+        Assert.Contains(first.ServerName, harness.Main.StatusText, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TheWorkspaceUnlock_ResumesTheDeferredScheduledTasks()
     {
