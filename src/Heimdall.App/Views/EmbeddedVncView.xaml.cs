@@ -77,6 +77,9 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     // The process behind the page is gone: nothing more can be sent to it or shown in it.
     private bool _viewerLost;
 
+    // Whether an attempt is still under way, neither connected nor ended: a view starts with one.
+    private bool _attemptPending = true;
+
     /// <summary>Raised when the VNC session connects successfully. Parameter: ServerId.</summary>
     public event Action<string>? SessionConnected;
 
@@ -468,6 +471,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
 
         if (message == "connected:")
         {
+            _attemptPending = false;
             _attemptEndedText = null;
             Dispatcher.Invoke(() =>
             {
@@ -652,6 +656,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     {
         if (_disposed) return;
 
+        _attemptPending = false;
         _attemptEndedText = text;
 
         Dispatcher.Invoke(() =>
@@ -849,6 +854,14 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         ReleaseProxy();
 
         string text = L10n("ErrorVncViewerStopped");
+
+        // Still connecting: the attempt failed, and the connection state only accepts Error there.
+        if (_attemptPending)
+        {
+            EndAttempt(text, offerEntry: false);
+            return;
+        }
+
         _attemptEndedText = text;
         _offerPasswordEntry = false;
         StatusTextBlock.Text = text;
@@ -998,7 +1011,10 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         ShowReconnectOverlay();
     }
 
-    private void OnReconnectClick(object sender, RoutedEventArgs e)
+    private void OnReconnectClick(object sender, RoutedEventArgs e) => LeaveOverlayAndReconnect();
+
+    // Shared by the header's Reconnect and the overlay's: a dead viewer stays hidden under both.
+    private void LeaveOverlayAndReconnect()
     {
         ReconnectOverlay.Visibility = Visibility.Collapsed;
         ReconnectButton.Visibility = Visibility.Collapsed;
@@ -1033,7 +1049,8 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
             return;
         }
 
-        if (!answered || _disposed)
+        // A viewer that died while the question was open keeps its overlay: nothing can sign in.
+        if (!answered || _disposed || _viewerLost)
         {
             return;
         }
@@ -1073,6 +1090,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         // The words that asked for the password would outlive it: an attempt that then fails for
         // another reason shows the overlay again without the entry, and must not still say to use it.
         _offerPasswordEntry = false;
+        _attemptPending = true;
         ReconnectMessageText.Text = L10n("VncDisconnectedOverlay");
         ReconnectOverlay.Visibility = Visibility.Collapsed;
         ReconnectButton.Visibility = Visibility.Collapsed;
@@ -1091,13 +1109,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         EditProfileRequested?.Invoke();
     }
 
-    private void OnOverlayReconnectClick(object sender, RoutedEventArgs e)
-    {
-        ReconnectOverlay.Visibility = Visibility.Collapsed;
-        ReconnectButton.Visibility = Visibility.Collapsed;
-        VncWebView.Visibility = Visibility.Visible;
-        RequestReconnect?.Invoke(_session?.ServerId ?? "");
-    }
+    private void OnOverlayReconnectClick(object sender, RoutedEventArgs e) => LeaveOverlayAndReconnect();
 
     private void OnOverlayCloseClick(object sender, RoutedEventArgs e)
     {

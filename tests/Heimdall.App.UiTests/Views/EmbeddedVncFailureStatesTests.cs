@@ -285,6 +285,103 @@ public sealed class EmbeddedVncFailureStatesTests
         Assert.Equal(Visibility.Collapsed, overlay);
     }
 
+    // The attempt is still connecting, where the connection state machine takes Error and refuses
+    // Disconnected. Kills: a crash before the connection reported as a clean end.
+    [StaFact]
+    public void AViewerProcessThatDiesBeforeTheConnection_FailsTheAttempt()
+    {
+        List<string> disconnected = [];
+        List<string> errors = [];
+        Visibility overlay = Visibility.Collapsed;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            view.SessionDisconnected += disconnected.Add;
+            view.SessionError += (_, text) => errors.Add(text);
+
+            FailViewerProcess(view, "BrowserProcessExited");
+
+            overlay = view.ReconnectOverlay.Visibility;
+        });
+
+        Assert.Equal(["ErrorVncViewerStopped"], errors);
+        Assert.Empty(disconnected);
+        Assert.Equal(Visibility.Visible, overlay);
+    }
+
+    // The overlay's own Reconnect is the button the message points at. Kills: the dead viewer
+    // uncovered by the reconnect press.
+    [StaTheory]
+    [InlineData("OnOverlayReconnectClick")]
+    [InlineData("OnReconnectClick")]
+    public void ReconnectAfterTheViewerDied_KeepsTheDeadViewerHidden(string handler)
+    {
+        Visibility viewer = Visibility.Visible;
+        int asked = 0;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            view.RequestReconnect += _ => asked++;
+            view.HandlePageMessage("connected:");
+            FailViewerProcess(view, "BrowserProcessExited");
+
+            InvokePrivate(view, handler, view, new RoutedEventArgs());
+
+            viewer = ((UIElement)view.FindName("VncWebView")).Visibility;
+        });
+
+        Assert.Equal(1, asked);
+        Assert.Equal(Visibility.Collapsed, viewer);
+    }
+
+    // The viewer can die while the password question is open. Kills: the answer taking the
+    // overlay, and its Reconnect, off a dead viewer.
+    [StaFact]
+    public void APasswordAnsweredAfterTheViewerDied_LeavesTheOverlayUp()
+    {
+        Visibility overlay = Visibility.Collapsed;
+        Visibility viewer = Visibility.Visible;
+        List<string> retried = [];
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            DyingKeeper keeper = new(() => FailViewerProcess(view, "BrowserProcessExited"));
+            SetPrivateField(view, "_passwordFlow", new VncPasswordFlow(null, keeper));
+            view.SessionRetrying += retried.Add;
+            view.HandlePageMessage("credentials-required:[\"password\"]");
+
+            InvokePrivate(view, "OnOverlayEnterPasswordClick", view, new RoutedEventArgs());
+
+            overlay = view.ReconnectOverlay.Visibility;
+            viewer = ((UIElement)view.FindName("VncWebView")).Visibility;
+        });
+
+        Assert.Empty(retried);
+        Assert.Equal(Visibility.Visible, overlay);
+        Assert.Equal(Visibility.Collapsed, viewer);
+    }
+
+    /// <summary>Runs an action while the question is open, then answers it.</summary>
+    private sealed class DyingKeeper(Action whileAsking) : IVncPasswordKeeper
+    {
+        public Task<PasswordPromptResult?> AskAsync(CancellationToken cancellationToken)
+        {
+            whileAsking();
+            return Task.FromResult<PasswordPromptResult?>(new PasswordPromptResult("typed", false));
+        }
+
+        public Task RememberAsync(string password) => Task.CompletedTask;
+
+        public Task ForgetAsync() => Task.CompletedTask;
+    }
+
+    private static void InvokePrivate(object target, string methodName, params object[] args)
+        => (target.GetType().GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException($"Method {methodName} not found.")).Invoke(target, args);
+
     /// <summary>A view as InitializeSessionAsync leaves it, without the WebView2 it starts.</summary>
     private static EmbeddedVncView Build()
     {
