@@ -479,6 +479,28 @@ public sealed class WorkflowTriggerGuardTests
         Assert.Contains("-- RunConfiguration.TreatNoTestsAsError=true", yaml[start..end], StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The facts that need a real POSIX host run on Linux, in a workflow of their own: a job
+    /// of ci.yml would hold every release on it, since the preflight reads the whole run.
+    /// </summary>
+    [Fact]
+    public void PosixFacts_RunOnLinuxAndAreCounted()
+    {
+        (string Name, string Yaml) workflow = Assert.Single(
+            ReadWorkflows(),
+            candidate => candidate.Yaml.Contains("PosixFactCoverage.ps1 -TrxPath", StringComparison.Ordinal));
+
+        Assert.NotEqual("ci.yml", workflow.Name);
+        Assert.Equal(PullRequestTrigger.Unfiltered, WorkflowTrigger.DescribePullRequest(workflow.Yaml));
+        Assert.Contains("runs-on: ubuntu-", workflow.Yaml, StringComparison.Ordinal);
+        Assert.Contains("install --yes acl", workflow.Yaml, StringComparison.Ordinal);
+        Assert.Contains("--locked-mode", workflow.Yaml, StringComparison.Ordinal);
+        Assert.Contains("NUGET_PACKAGES=$HOME/", workflow.Yaml, StringComparison.Ordinal);
+        Assert.Contains("./scripts/Test-PosixFactCoverage.ps1", workflow.Yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("continue-on-error", workflow.Yaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("--filter", workflow.Yaml, StringComparison.Ordinal);
+    }
+
     // The longest the test job's own steps can add up to, with the restore and the
     // builds on top: a job bound below this would cut a healthy run short.
     private const int MinimumTestJobTimeoutMinutes = 90;
