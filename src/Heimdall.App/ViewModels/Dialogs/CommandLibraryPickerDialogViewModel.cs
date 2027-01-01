@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-using Heimdall.App.Services;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Heimdall.App.Services;
 using Heimdall.App.Services.PostConnect;
 using Heimdall.App.ViewModels.CommandLibrary;
 using Heimdall.Core.Configuration;
