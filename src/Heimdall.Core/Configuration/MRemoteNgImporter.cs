@@ -166,28 +166,26 @@ public static class MRemoteNgImporter
         var username = ResolveInherited(node, "Username", "InheritUsername")?.Trim();
         var domain = ResolveInherited(node, "Domain", "InheritDomain")?.Trim();
 
+        // The domain is a Windows one: mRemoteNG hands it to RDP only, so the other protocols
+        // take the user name alone.
         if (!string.IsNullOrWhiteSpace(username))
         {
-            var fullUser = !string.IsNullOrWhiteSpace(domain)
-                ? $"{username}@{domain}"
-                : username;
-
             switch (connectionType)
             {
                 case "RDP":
-                    dto.RdpUsername = fullUser;
+                    ImportedRdpLogin.Apply(dto, username, domain);
                     break;
                 case "SSH":
                 case "SFTP":
-                    dto.SshUsername = fullUser;
+                    dto.SshUsername = username;
                     break;
                 case "VNC":
                     break; // VNC doesn't use usernames
                 case "Telnet":
-                    dto.TelnetUsername = fullUser;
+                    dto.TelnetUsername = username;
                     break;
                 case "WEB":
-                    dto.WebUsername = fullUser;
+                    dto.WebUsername = username;
                     break;
             }
         }

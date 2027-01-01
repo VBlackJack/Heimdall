@@ -27,6 +27,7 @@ internal static class TerminalHtmlLocalizer
     internal const string FallbackLoadingLabel = "Initializing terminal\u2026";
     internal const string FallbackSearchPlaceholder = "Search...";
     internal const string FallbackSessionEnded = "--- Session ended ---";
+    internal const string FallbackOutputDropped = "--- Output was dropped: it arrived faster than it could be shown ---";
     internal const string FallbackSearchPrevious = "Previous match";
     internal const string FallbackSearchNext = "Next match";
     internal const string FallbackSearchClose = "Close search";
@@ -43,6 +44,7 @@ internal static class TerminalHtmlLocalizer
     internal const string KeyLoadingLabel = "TerminalLoadingLabel";
     internal const string KeySearchPlaceholder = "TerminalSearchPlaceholder";
     internal const string KeySessionEnded = "TerminalSessionEnded";
+    internal const string KeyOutputDropped = "TerminalOutputDropped";
     internal const string KeySearchPrevious = "TerminalSearchPrevious";
     internal const string KeySearchNext = "TerminalSearchNext";
     internal const string KeySearchClose = "TerminalSearchClose";
@@ -59,6 +61,7 @@ internal static class TerminalHtmlLocalizer
     internal const string MarkerLoadingLabel = "Initializing terminal&#x2026;";
     internal const string MarkerSearchPlaceholder = "Search...";
     internal const string MarkerSessionEndedLiteral = "/*{{TERMINAL_SESSION_ENDED_LITERAL}}*/";
+    internal const string MarkerOutputDroppedLiteral = "/*{{TERMINAL_OUTPUT_DROPPED_LITERAL}}*/";
     internal const string MarkerSearchPrevious = "{{TERMINAL_SEARCH_PREVIOUS_LABEL}}";
     internal const string MarkerSearchNext = "{{TERMINAL_SEARCH_NEXT_LABEL}}";
     internal const string MarkerSearchClose = "{{TERMINAL_SEARCH_CLOSE_LABEL}}";
@@ -94,6 +97,10 @@ internal static class TerminalHtmlLocalizer
             JsonSerializer.Serialize(sessionEnded),
             StringComparison.Ordinal);
 
+        localizedHtml = localizedHtml.Replace(
+            MarkerOutputDroppedLiteral,
+            JsonSerializer.Serialize(ResolveOrFallback(localize, KeyOutputDropped, FallbackOutputDropped)),
+            StringComparison.Ordinal);
         localizedHtml = localizedHtml.Replace(
             MarkerSearchPrevious,
             WebUtility.HtmlEncode(ResolveOrFallback(localize, KeySearchPrevious, FallbackSearchPrevious)),
@@ -166,6 +173,7 @@ internal static class TerminalHtmlLocalizer
             ["countFormat"] = ResolveOrFallback(localize, KeySearchCountFormat, FallbackSearchCountFormat),
             ["invalidRegex"] = ResolveOrFallback(localize, KeySearchInvalidRegex, FallbackSearchInvalidRegex),
             ["sessionEnded"] = ResolveOrFallback(localize, KeySessionEnded, FallbackSessionEnded),
+            ["outputDropped"] = ResolveOrFallback(localize, KeyOutputDropped, FallbackOutputDropped),
             ["copied"] = ResolveOrFallback(localize, KeyCopied, FallbackCopied),
             ["copyFailed"] = ResolveOrFallback(localize, KeyCopyFailed, FallbackCopyFailed),
             ["linkHint"] = ResolveOrFallback(localize, KeyLinkHint, FallbackLinkHint),

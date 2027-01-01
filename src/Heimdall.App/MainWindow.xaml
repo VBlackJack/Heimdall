@@ -309,7 +309,7 @@
                             <Button x:Name="Mw_UpdateBannerDownloadInstall" Content="{loc:Translate SettingsBtnDownloadInstall}" Command="{Binding Update.DownloadAndInstallCommand}"
                                     Style="{DynamicResource PrimaryButtonStyle}" Margin="0,0,8,0"
                                     AutomationProperties.Name="{loc:Translate SettingsBtnDownloadInstall}"
-                                    Visibility="{Binding Update.IsUpdateOffer, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                    Visibility="{Binding Update.IsInstallOffered, Converter={StaticResource BoolToVisibilityConverter}}"/>
                             <Button x:Name="Mw_UpdateBannerLater" Content="{loc:Translate UpdateBannerLaterBtn}" Command="{Binding Update.LaterCommand}"
                                     Style="{DynamicResource SecondaryButtonStyle}" Margin="0,0,8,0"
                                     AutomationProperties.Name="{loc:Translate UpdateBannerLaterBtn}"
@@ -2670,17 +2670,17 @@
                                                                 <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
-                                                                        <Setter Property="Text" Value="~"/>
-                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                                        <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                                        <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                                    </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                                         <Setter Property="Text" Value="&#x2716;"/>
                                                                         <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                                                         <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusInterrupted}"/>
                                                                         <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                                        <Setter Property="Text" Value="~"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                                        <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                                        <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
@@ -2898,17 +2898,17 @@
                                                     <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
-                                                            <Setter Property="Text" Value="~"/>
-                                                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                            <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                            <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                        </DataTrigger>
                                                         <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                             <Setter Property="Text" Value="&#x2716;"/>
                                                             <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                                             <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusInterrupted}"/>
                                                             <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                            <Setter Property="Text" Value="~"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                            <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                            <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
@@ -2922,7 +2922,46 @@
                             <DataGridTextColumn x:Name="Mw_TunnelsColLocalPort" Header="{loc:Translate TunnelsColLocalPort}" Binding="{Binding LocalDisplay}" SortMemberPath="LocalPort" Width="130"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemoteHost" Header="{loc:Translate TunnelsColRemoteHost}" Binding="{Binding RemoteHost}" Width="*"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColRemotePort" Header="{loc:Translate TunnelsColRemotePort}" Binding="{Binding RemotePort}" Width="90"/>
-                            <DataGridTextColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" Binding="{Binding State}" Width="96"/>
+                            <!-- The state is an enum with English names: the words are the row's status mark's. -->
+                            <DataGridTemplateColumn x:Name="Mw_TunnelsColState" Header="{loc:Translate TunnelsColState}" SortMemberPath="State" ClipboardContentBinding="{Binding State}" Width="96">
+                                <!-- A template cell has no text for UI Automation: the cell is named here. -->
+                                <DataGridTemplateColumn.CellStyle>
+                                    <Style TargetType="{x:Type DataGridCell}" BasedOn="{StaticResource ThemedDataGridCellStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Active}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTemplateColumn.CellStyle>
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock>
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Active}">
+                                                            <Setter Property="Text" Value="{loc:Translate TunnelStatusActive}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                            <Setter Property="Text" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Degraded}">
+                                                            <Setter Property="Text" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn x:Name="Mw_TunnelsColConnections" Header="{loc:Translate TunnelsColConnections}" Binding="{Binding TotalConnections}" Width="88"/>
                             <DataGridTextColumn x:Name="Mw_TunnelsColStarted" Header="{loc:Translate TunnelsColStarted}" Binding="{Binding StartedAt, StringFormat=HH:mm:ss}" Width="80"/>
                             <DataGridTemplateColumn Header="" Width="28">
@@ -5740,7 +5779,9 @@
                                         <!-- Windows Hello wrapper (only meaningful when the master-password vault is enabled) -->
                                         <StackPanel Margin="0,16,0,0"
                                                     Visibility="{Binding Settings.VaultHelloSectionVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <TextBlock Text="{Binding Settings.VaultHelloStatusText}"
+                                            <TextBlock Text="{Binding Settings.VaultHelloStatusText, NotifyOnTargetUpdated=True}"
+                                                       AutomationProperties.LiveSetting="Polite"
+                                                       behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        TextWrapping="Wrap"
@@ -6523,6 +6564,7 @@
                                         <TextBlock x:Name="Mw_SettingsRecipesPolicy" Text="{Binding Settings.Recipes.PolicyText}" Visibility="{Binding Settings.Recipes.HasPolicyText, Converter={StaticResource BoolToVisibilityConverter}}" Foreground="{DynamicResource WarningTextBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
                                         <Button x:Name="Mw_SettingsRecipeImportButton" Content="{loc:Translate SettingsRecipeImportButton}" Command="{Binding Settings.Recipes.ImportCommand}" HorizontalAlignment="Left" Style="{DynamicResource SecondaryButtonStyle}" Padding="8,3" FontSize="{StaticResource FontSizeCaption}"/>
                                         <TextBlock x:Name="Mw_SettingsRecipeListEmpty" Text="{loc:Translate SettingsRecipeListEmpty}" Visibility="{Binding Settings.Recipes.IsEmpty, Converter={StaticResource BoolToVisibilityConverter}}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,8,0,0"/>
+                                        <TextBlock x:Name="Mw_SettingsRecipeListUnreadable" Text="{Binding Settings.Recipes.IndexWarningText}" Visibility="{Binding Settings.Recipes.HasIndexWarning, Converter={StaticResource BoolToVisibilityConverter}}" Foreground="{DynamicResource WarningTextBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                                         <ItemsControl x:Name="Mw_SettingsRecipeList" ItemsSource="{Binding Settings.Recipes.Items}" IsTabStop="False" Margin="0,4,0,0">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -6866,8 +6908,9 @@
                                         <StackPanel Style="{StaticResource SettingsDependentPanelStyle}" IsEnabled="{Binding Settings.CmdLibGitSyncEnabled}" Margin="0,4,0,0">
                                             <StackPanel Margin="0,0,0,8">
                                                 <TextBlock x:Name="Mw_SettingsCmdLibSyncLblUrl" Text="{loc:Translate SettingsCmdLibSyncUrl}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
-                                                <TextBox AutomationProperties.LabeledBy="{x:Reference Mw_SettingsCmdLibSyncLblUrl}" Text="{Binding Settings.CmdLibGitSyncUrl, UpdateSourceTrigger=LostFocus}" FontSize="{StaticResource FontSizeBody}"/>
+                                                <TextBox AutomationProperties.LabeledBy="{x:Reference Mw_SettingsCmdLibSyncLblUrl}" Text="{Binding Settings.CmdLibGitSyncUrl, UpdateSourceTrigger=LostFocus}" FontSize="{StaticResource FontSizeBody}" AutomationProperties.HelpText="{loc:Translate SettingsCmdLibSyncUrlHint}"/>
                                                 <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[CmdLibGitSyncUrl]}"/>
+                                                <TextBlock Text="{loc:Translate SettingsCmdLibSyncUrlHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                             </StackPanel>
                                             <StackPanel Margin="0,0,0,8">
                                                 <TextBlock x:Name="Mw_SettingsCmdLibSyncLblBranch" Text="{loc:Translate SettingsCmdLibSyncBranch}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
@@ -7399,7 +7442,7 @@
                     <CollectionViewSource x:Key="PaletteResultsView"
                                           Source="{Binding CommandPalette.Results}">
                         <CollectionViewSource.GroupDescriptions>
-                            <PropertyGroupDescription PropertyName="Group"
+                            <PropertyGroupDescription PropertyName="PaletteGroup"
                                                       Converter="{StaticResource PaletteGroupHeaderConverter}"/>
                         </CollectionViewSource.GroupDescriptions>
                     </CollectionViewSource>
@@ -7439,6 +7482,8 @@
                              AutomationProperties.Name="{loc:Translate PaletteSearchPlaceholder}"/>
                     <Border Height="1" Background="{DynamicResource BorderBrush}"/>
                     <ListBox x:Name="PaletteResultsList"
+                             VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                             VirtualizingPanel.ScrollUnit="Pixel"
                              ItemsSource="{Binding Source={StaticResource PaletteResultsView}}"
                              SelectedItem="{Binding CommandPalette.SelectedItem}"
                              MaxHeight="450"
@@ -8055,78 +8100,8 @@
         <!-- Covers the whole window when the master-password workspace is locked. The
              session host (Mw_SessionsGrid) is collapsed separately so no Win32/WebView2
              HWND leaks through; this WPF overlay then blocks all other interaction. -->
-        <Border x:Name="Mw_LockOverlay"
-                Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="1000"
-                Background="{DynamicResource BackgroundBrush}"
-                KeyboardNavigation.TabNavigation="Cycle"
-                KeyboardNavigation.DirectionalNavigation="Cycle"
-                Visibility="{Binding IsWorkspaceLocked, Converter={StaticResource BoolToVisibilityConverter}}">
-            <Border Width="400" VerticalAlignment="Center" HorizontalAlignment="Center"
-                    Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                    BorderThickness="1" CornerRadius="{StaticResource CornerRadiusLg}"
-                    Padding="{StaticResource SpacingXl}"
-                    DataContext="{Binding LockOverlayViewModel}">
-                <StackPanel>
-                    <TextBlock Text="{loc:Translate VaultLockOverlayTitle}"
-                               FontSize="{StaticResource FontSizeTitle}" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               HorizontalAlignment="Center" Margin="0,0,0,4"/>
-                    <TextBlock Text="{loc:Translate VaultLockOverlayPrompt}"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               HorizontalAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,14"/>
-                    <PasswordBox x:Name="Mw_LockOverlayPasswordBox"
-                                 AutomationProperties.Name="{loc:Translate VaultFieldMasterPassword}"
-                                 IsEnabled="{Binding CanSubmit, FallbackValue=True}"
-                                 FontSize="{StaticResource FontSizeBody}"
-                                 Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
-                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="8,6"
-                                 CaretBrush="{DynamicResource TextPrimaryBrush}"
-                                 IsVisibleChanged="OnLockOverlayVisibleChanged"
-                                 KeyDown="OnLockOverlayPasswordKeyDown"/>
-                    <TextBlock Text="{Binding ErrorMessage, NotifyOnTargetUpdated=True}"
-                               Foreground="{DynamicResource ErrorTextBrush}"
-                               FontSize="{StaticResource FontSizeBody}" HorizontalAlignment="Center"
-                               Margin="0,8,0,0" TextWrapping="Wrap"
-                               AutomationProperties.LiveSetting="Assertive"
-                               behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
-                    <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="{StaticResource CornerRadiusSm}"
-                            Padding="12,8" Margin="0,12,0,0"
-                            Visibility="{Binding IsLockedOut, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <TextBlock Text="{Binding LockoutMessage, NotifyOnTargetUpdated=True}" Foreground="{DynamicResource WarningTextBrush}"
-                                   FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" HorizontalAlignment="Center"
-                                   AutomationProperties.LiveSetting="Assertive"
-                                   behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
-                    </Border>
-                    <Button x:Name="Mw_LockOverlayUnlockBtn"
-                            Content="{loc:Translate BtnUnlock}"
-                            AutomationProperties.Name="{loc:Translate BtnUnlock}"
-                            HorizontalAlignment="Right" MinWidth="80" Margin="0,16,0,0"
-                            IsEnabled="{Binding CanSubmit, FallbackValue=True}"
-                            Style="{DynamicResource PrimaryButtonStyle}"
-                            Click="OnLockOverlayUnlockClick"/>
-                    <Button x:Name="Mw_LockOverlayHelloUnlockBtn"
-                            AutomationProperties.Name="{loc:Translate VaultHelloUnlockButton}"
-                            ToolTip="{loc:Translate VaultHelloUnlockButton}"
-                            HorizontalAlignment="Right" MinWidth="80" Height="35" Margin="0,8,0,0"
-                            Command="{Binding UnlockWithHelloCommand}"
-                            IsEnabled="{Binding CanUnlockWithHello}"
-                            Visibility="{Binding ShowHelloUnlock, Converter={StaticResource BoolToVisibilityConverter}}"
-                            Style="{DynamicResource SecondaryButtonStyle}">
-                        <Viewbox Width="20" Height="20" Stretch="Uniform">
-                            <Canvas Width="20" Height="20">
-                                <Path Data="{StaticResource Geo.Security.Fingerprint}"
-                                      Stroke="{DynamicResource TextPrimaryBrush}"
-                                      StrokeThickness="1.5"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"
-                                      StrokeLineJoin="Round"/>
-                            </Canvas>
-                        </Viewbox>
-                    </Button>
-                </StackPanel>
-            </Border>
-        </Border>
+        <controls:WorkspaceLockPanel x:Name="Mw_LockOverlay"
+                                     Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="1000"/>
 
     </Grid>
 </Window>

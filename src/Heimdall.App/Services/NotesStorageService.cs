@@ -159,6 +159,10 @@ public sealed class NoteTreeNode
 
 public sealed class NotesStorageService : INotesStorageService
 {
+    private const string HeadingPrefix = "# ";
+    private const int MinimumFenceLength = 3;
+    private const int IndentedCodeColumns = 4;
+
     private const string TemporaryRenameExtension = ".rename.tmp";
     private const string FallbackConflictSuffix = "conflict";
     private const string EscapableBracket = "[";
@@ -456,6 +460,13 @@ public sealed class NotesStorageService : INotesStorageService
         }
 
         return await File.ReadAllTextAsync(filePath, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+    }
+
+    public bool NoteExists(string filePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        ValidatePathWithinRoot(filePath);
+        return File.Exists(filePath);
     }
 
     public Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default)
@@ -1005,18 +1016,63 @@ public sealed class NotesStorageService : INotesStorageService
         return kept is null ? content : kept.Append(content, copied, content.Length - copied).ToString();
     }
 
-    private static string ExtractTitle(string filePath, string content)
+    /// <summary>The first level 1 heading of the note, else its file name.</summary>
+    internal static string ExtractTitle(string filePath, string content)
     {
-        foreach (var rawLine in content.Split('\n'))
+        string[] lines = content.Split('\n');
+        int index = FindPrimaryHeadingLine(lines);
+        return index < 0
+            ? Path.GetFileNameWithoutExtension(filePath)
+            : lines[index].Trim()[HeadingPrefix.Length..].Trim();
+    }
+
+    /// <summary>
+    /// The index of the first level 1 heading outside a fenced code block, or -1: a comment of a
+    /// script is not the title of the note, and must never be rewritten as one.
+    /// </summary>
+    private static int FindPrimaryHeadingLine(string[] lines)
+    {
+        char fence = default;
+        int fenceLength = 0;
+
+        for (int i = 0; i < lines.Length; i++)
         {
-            var line = rawLine.Trim();
-            if (line.StartsWith("# ", StringComparison.Ordinal))
+            // Code by its indentation alone: neither a heading nor a fence.
+            if (IsIndentedCode(lines[i]))
             {
-                return line[2..].Trim();
+                continue;
+            }
+
+            string line = lines[i].Trim();
+            char first = line.Length > 0 ? line[0] : default;
+            int run = first is '`' or '~' ? line.Length - line.TrimStart(first).Length : 0;
+
+            if (fenceLength > 0)
+            {
+                // A fence closes on its own character, at least as long, with nothing after it.
+                if (first == fence && run >= fenceLength && run == line.Length)
+                {
+                    fenceLength = 0;
+                }
+            }
+            else if (run >= MinimumFenceLength && (first == '~' || line.IndexOf(first, run) < 0))
+            {
+                fence = first;
+                fenceLength = run;
+            }
+            else if (line.StartsWith(HeadingPrefix, StringComparison.Ordinal))
+            {
+                return i;
             }
         }
 
-        return Path.GetFileNameWithoutExtension(filePath);
+        return -1;
+    }
+
+    private static bool IsIndentedCode(string line)
+    {
+        int spaces = line.Length - line.TrimStart(' ').Length;
+        return spaces >= IndentedCodeColumns || (spaces < line.Length && line[spaces] == '\t');
     }
 
     private static string BuildDuplicatedTitle(string title, string duplicateLabel)
@@ -1034,34 +1090,23 @@ public sealed class NotesStorageService : INotesStorageService
 
         var newline = content.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal);
-        var hasTrailingNewline = normalized.EndsWith('\n');
         var lines = normalized.Split('\n');
 
-        for (var i = 0; i < lines.Length; i++)
+        var index = FindPrimaryHeadingLine(lines);
+        if (index < 0)
         {
-            var rawLine = lines[i];
-            var trimmed = rawLine.TrimStart();
-            if (!trimmed.StartsWith("# ", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var indentLength = rawLine.Length - trimmed.Length;
-            var indentation = indentLength > 0 ? rawLine[..indentLength] : string.Empty;
-            lines[i] = $"{indentation}# {newTitle}";
-
-            var updated = string.Join('\n', lines);
-            if (hasTrailingNewline)
-            {
-                updated += "\n";
-            }
-
-            return newline == "\r\n"
-                ? updated.Replace("\n", "\r\n", StringComparison.Ordinal)
-                : updated;
+            return content;
         }
 
-        return content;
+        var rawLine = lines[index];
+        var indentation = rawLine[..(rawLine.Length - rawLine.TrimStart().Length)];
+        lines[index] = $"{indentation}{HeadingPrefix}{newTitle}";
+
+        // A final newline is the last, empty element of the split: the join restores it.
+        var updated = string.Join('\n', lines);
+        return newline == "\r\n"
+            ? updated.Replace("\n", "\r\n", StringComparison.Ordinal)
+            : updated;
     }
 
     private static string ExtractSummary(string content)

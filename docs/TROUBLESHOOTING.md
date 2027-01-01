@@ -198,6 +198,8 @@ When autofill silently fails, enable Debug-level logging for `CredentialAutofill
 
 **External mode on Windows 11**: the prompt of mstsc.exe is drawn by `CredentialUIBroker` and its title is always "Windows Security", without the name of the machine. Heimdall cannot tell which machine the prompt is for (it can also be the RD Gateway), so it leaves it to you: the log says `host-title-mismatch`, or `host-name-not-whole` when the name of the machine is only a part of the title. `owner-unknown` and `owned-by-another-process` mean that the title named the machine but the prompt could not be tied to this mstsc.exe. The stored password still reaches mstsc.exe through the Windows entry, except where Credential Guard forbids its use.
 
+**Profile with an RD Gateway**: Heimdall does not watch for the prompt of this session, embedded or external, because it can be the gateway's while the saved password is the server's. None of the reasons above is logged for it; the log says `RDP prompts left to the user`. Type the gateway password yourself. The security guide states the one limit of this rule.
+
 **Files**: `CredentialAutofill.cs` - `GetVisibleWindows()`, `InjectPassword()`
 
 ---
@@ -704,7 +706,7 @@ Before troubleshooting connectivity, ensure TFTP is enabled in Settings > Securi
 
 **Solution**:
 1. Run Heimdall as Administrator if TFTP is needed
-2. The HTTP server (port 8080) starts without elevation, but then listens on localhost only: Windows grants the all-interfaces prefix only to an elevated process or to a user holding a URL ACL (`netsh http add urlacl url=http://+:8080/ user=<user>`, run once as Administrator). The share log says "localhost-only fallback" in that case
+2. The HTTP server (port 8080) starts without elevation, but then listens on localhost only: Windows grants the all-interfaces prefix only to an elevated process or to a user holding a URL ACL (`netsh http add urlacl url=http://+:8080/ user=<user>`, run once as Administrator). Heimdall then says that only this PC can reach the share and shows the command for the port in use; the share log says "localhost-only fallback"
 3. For non-elevated usage, TFTP is not available (this is a Windows security restriction)
 
 **Files**: `Services/EphemeralFileServer.cs`

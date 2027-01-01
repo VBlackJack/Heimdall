@@ -17,6 +17,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:loc="clr-namespace:Heimdall.App.Localization"
+             xmlns:behaviors="clr-namespace:Heimdall.App.Behaviors"
              Background="{DynamicResource BackgroundBrush}">
     <Grid Margin="0">
         <Grid.RowDefinitions>
@@ -237,6 +238,11 @@
                 BorderBrush="{DynamicResource BorderBrush}"
                 BorderThickness="0,1,0,0">
             <DockPanel>
+                <TextBlock x:Name="TxtCommunityOutcome" DockPanel.Dock="Bottom" Visibility="Collapsed"
+                           FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextSecondaryBrush}"
+                           behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"
+                           AutomationProperties.LiveSetting="Polite"/>
                 <Button x:Name="BtnTestCommunities" DockPanel.Dock="Left"
                         Click="OnTestCommunitiesClick"
                         Style="{DynamicResource SecondaryButtonStyle}"

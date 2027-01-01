@@ -78,6 +78,16 @@ public interface IEmbeddedSessionManager
     Action<SessionTabViewModel>? CloseRequestedCallback { get; set; }
 
     /// <summary>
+    /// Resolves the tab a host's pane sits in now, for what follows a terminal from its pane.
+    /// Ignored by an implementation that hosts no view.
+    /// </summary>
+    Func<SessionTabViewModel, SessionPaneModel?, SessionTabViewModel>? HostOwnerResolver
+    {
+        get => null;
+        set { }
+    }
+
+    /// <summary>
     /// Optional callback invoked when the user drops local files onto a connected SSH terminal.
     /// </summary>
     Action<SessionTabViewModel, EmbeddedSshView, IReadOnlyList<string>, string?>? TerminalFilesDroppedCallback

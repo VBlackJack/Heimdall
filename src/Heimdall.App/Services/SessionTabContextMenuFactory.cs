@@ -831,18 +831,7 @@ public sealed class SessionTabContextMenuFactory
             {
                 if (sshView.IsRecordingMacro)
                 {
-                    var entries = sshView.StopRecording();
-                    if (entries.Count > 0)
-                    {
-                        var name = await vm.DialogService.ShowInputAsync(
-                            vm.Localize("MacroNameTitle"),
-                            vm.Localize("MacroNamePrompt"));
-
-                        if (!string.IsNullOrWhiteSpace(name))
-                        {
-                            await SaveRecordedMacroAsync(vm, name, entries, MacroService.SaveMacroAsync);
-                        }
-                    }
+                    await FinishRecordingAsync(vm, sshView.StopRecording(), MacroService.SaveMacroAsync);
                 }
                 else
                 {
@@ -1043,7 +1032,7 @@ public sealed class SessionTabContextMenuFactory
                 {
                     var sourceTab = other;
                     var sessionMenu = new MenuItem();
-                    LiteralAccessText.SetLiteral(sessionMenu, sourceTab.Title);
+                    LiteralAccessText.SetLiteral(sessionMenu, vm.Connection.PickListNameFor(sourceTab));
 
                     // Merge resolution is session-scoped; profile IDs are shared by duplicate tabs.
                     string mergeId = sourceTab.ServerId;
@@ -1090,6 +1079,32 @@ public sealed class SessionTabContextMenuFactory
             closeSecItem.Click += (_, _) => vm.CloseSecondaryPaneCommand.Execute(session);
             menu.Items.Add(closeSecItem);
         }
+    }
+
+    /// <summary>Names and saves what a stopped recording captured.</summary>
+    internal static async Task FinishRecordingAsync(
+        MainViewModel vm,
+        List<MacroEntry> entries,
+        Func<TerminalMacro, Task> save)
+    {
+        // The status bar still says that recording runs: every way out replaces it.
+        if (entries.Count == 0)
+        {
+            vm.StatusText = vm.Localize("MacroRecordingEmpty");
+            return;
+        }
+
+        string? name = await vm.DialogService.ShowInputAsync(
+            vm.Localize("MacroNameTitle"),
+            vm.Localize("MacroNamePrompt"));
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            vm.StatusText = vm.Localize("MacroRecordingDiscarded");
+            return;
+        }
+
+        await SaveRecordedMacroAsync(vm, name, entries, save);
     }
 
     internal static async Task SaveRecordedMacroAsync(

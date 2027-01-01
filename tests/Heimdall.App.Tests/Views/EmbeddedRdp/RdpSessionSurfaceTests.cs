@@ -101,6 +101,51 @@ public sealed class RdpSessionSurfaceTests
         });
     }
 
+    // The prompt of a gateway profile can be the gateway's, and the saved secret is the
+    // target's: nothing watches for it. The longer stage is armed by the connect attempt, once,
+    // so the starter leaves the watchdog alone.
+    [Fact]
+    public void AGatewayProfileStartsNoPromptWatcher()
+    {
+        WithView(view =>
+        {
+            Set(view, "_server", new ServerProfileDto
+            {
+                RemoteServer = "gateway.invalid",
+                RdpGateway = "gateway.invalid"
+            });
+            CancellationTokenSource earlier = new CancellationTokenSource();
+            CancellationToken earlierToken = earlier.Token;
+            Set(view, "_autofillCts", earlier);
+            FieldInfo state = Field("_autofillState");
+            state.SetValue(view, Enum.Parse(state.FieldType, "TimedOut"));
+
+            try
+            {
+                Invoke(view, "StartCredentialAutofill", "placeholder", "gateway.invalid");
+
+                Assert.True(earlierToken.IsCancellationRequested);
+                Assert.Null(Field("_autofillCts").GetValue(view));
+                Assert.Null(Field("_autofillRetryContext").GetValue(view));
+                Assert.Equal(false, Field("_autofillAttemptInFlight").GetValue(view));
+                Assert.Equal(false, Field("_watchdogCredentialWaitActive").GetValue(view));
+                Assert.Equal("None", state.GetValue(view)?.ToString());
+            }
+            finally
+            {
+                // A watcher started by mistake must not outlive the test.
+                Invoke(view, "CancelAutofill");
+            }
+        });
+    }
+
+    private static FieldInfo Field(string name)
+    {
+        FieldInfo? field = typeof(EmbeddedRdpView).GetField(name, PrivateInstance);
+        Assert.NotNull(field);
+        return field;
+    }
+
     private static FrameworkElement Element(EmbeddedRdpView view, string name)
         => Assert.IsAssignableFrom<FrameworkElement>(view.FindName(name));
 

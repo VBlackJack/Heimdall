@@ -98,7 +98,7 @@ public sealed class RemoteFileEditorKeeperTests
         Assert.Equal(FakeIdentity, EditorTempPaths.TryReadIdentity(directory));
     }
 
-    [Theory]
+    [WindowsTheory]
     [InlineData(false)]
     [InlineData(true)]
     public void ACleanCloseWhoseEditorMayStillRun_MarksTheCopyWithItsIdentity_AndStoresNothing(bool liveProcess)
@@ -142,7 +142,7 @@ public sealed class RemoteFileEditorKeeperTests
         }
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task AReopenSwap_MarksTheOldCopyOfAHandOffEditor_EvenWithNothingUnsent()
     {
         string launcherDirectory = Path.Combine(Path.GetTempPath(), $"heimdall-keeper-launcher-{Guid.NewGuid():N}");
@@ -193,7 +193,7 @@ public sealed class RemoteFileEditorKeeperTests
         Assert.Null(rig.Keeper.Calls[2].Request.ReplaceEntryId);
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task PreserveUnsentNow_StoresOnlyTheUnsentCopy_EndsNothing_AndLinksTheLaterKeep()
     {
         using Rig rig = new();
@@ -304,7 +304,7 @@ public sealed class RemoteFileEditorKeeperTests
         Assert.Equal(ExternalKeepTrigger.Released, rig.Keeper.Calls[1].Request.Trigger);
     }
 
-    [Theory]
+    [WindowsTheory]
     [InlineData("NOTEPAD.EXE", true)]
     [InlineData("C:\\Windows\\System32\\notepad.exe", true)]
     [InlineData("notepad++.exe", true)]
@@ -547,7 +547,7 @@ public sealed class RemoteFileEditorKeeperLogTests : IDisposable
         }
     }
 
-    [Fact]
+    [WindowsFact]
     public void ACleanupThatCannotDeleteALockedCopy_LogsTheTypeAndTheHResultOnly()
     {
         using RemoteFileEditorKeeperTests.Rig rig = new();
@@ -568,7 +568,7 @@ public sealed class RemoteFileEditorKeeperLogTests : IDisposable
         Assert.DoesNotContain(message, text, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task AnUploadTaskThatFaults_LogsTheTypeAndTheHResultOnly()
     {
         using RemoteFileEditorKeeperTests.Rig rig = new();

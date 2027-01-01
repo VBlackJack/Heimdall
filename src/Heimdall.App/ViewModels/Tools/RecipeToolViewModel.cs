@@ -62,6 +62,7 @@ public sealed partial class RecipeToolViewModel : ObservableObject, IDisposable
     private LocalizationManager? _localizer;
     private string? _sessionHost;
     private int? _sessionPort;
+    private bool _isSavedEntry;
     private CancellationTokenSource? _runCancellation;
     private Task? _runnerTask;
     private string? _workFolder;
@@ -257,6 +258,7 @@ public sealed partial class RecipeToolViewModel : ObservableObject, IDisposable
         string? host = context?.TargetHost?.Trim();
         _sessionHost = string.IsNullOrEmpty(host) ? null : host;
         _sessionPort = context?.TargetPort is > 0 ? context.TargetPort : null;
+        _isSavedEntry = context?.IsSavedToolEntry == true;
 
         RefreshTexts();
     }
@@ -563,11 +565,15 @@ public sealed partial class RecipeToolViewModel : ObservableObject, IDisposable
         bool missing = (_sessionUse.UsesHost && _sessionHost is null) || (_sessionUse.UsesPort && _sessionPort is null);
         if (missing)
         {
-            SetGeneralError(() => T("RecipeRunNoSession"));
+            SetGeneralError(() => T(_isSavedEntry ? SavedEntryRefusalKey() : "RecipeRunNoSession"));
         }
 
         return !missing;
     }
+
+    // A saved entry never holds a port, so a recipe that needs one is only run from the Tools tab.
+    private string SavedEntryRefusalKey()
+        => _sessionUse.UsesPort && _sessionPort is null ? "RecipeSessionEntryNeedsPort" : "RecipeSessionEntryNoHost";
 
     private RecipeExpansion? ExpandValues()
     {
@@ -795,7 +801,7 @@ public sealed partial class RecipeToolViewModel : ObservableObject, IDisposable
         bool portMissing = _sessionUse.UsesPort && _sessionPort is null;
         if (hostMissing || portMissing)
         {
-            return T("RecipeSessionTargetNone");
+            return T(_isSavedEntry ? SavedEntryRefusalKey() : "RecipeSessionTargetNone");
         }
 
         string? port = _sessionPort?.ToString(CultureInfo.InvariantCulture);

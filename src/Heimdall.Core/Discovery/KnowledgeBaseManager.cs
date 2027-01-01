@@ -209,7 +209,9 @@ public static class KnowledgeBaseManager
         var scanTime = snapshot.Timestamp;
         var source = snapshot.GatewayName ?? "local";
 
-        foreach (var scanned in snapshot.Hosts)
+        // A host served from this knowledge base was not observed: merging it back would date old
+        // data as new, and keep a host that is gone for as long as the subnet is scanned.
+        foreach (var scanned in snapshot.Hosts.Where(h => !h.FromKnowledgeBase))
         {
             var key = StorageKey(scanned.IpAddress, snapshot.NetworkKey);
 

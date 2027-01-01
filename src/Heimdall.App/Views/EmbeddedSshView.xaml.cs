@@ -323,6 +323,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             Core.Logging.FileLogger.Debug(
                 "EmbeddedSSH pending terminal output exceeded the pre-ready buffer limit; oldest buffered output was dropped."));
     private readonly TerminalOutputCoalescer _outputCoalescer;
+    private readonly Services.SshInputQueue _sshInput;
     private bool _holdOutputForReadyFlush;
     private int _outputCountersLogged;
     private long _dataChunksIn;
@@ -335,6 +336,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private string _sessionLogDisplayName = string.Empty;
     private string _sessionLogEndpoint = string.Empty;
     private string? _lastKnownCwd;
+    // Built in the constructor: the remote program's clipboard writes, paced and gated.
+    private readonly Services.Osc52ClipboardWriter _osc52Writer;
     private Heimdall.Terminal.Logging.AsciinemaCastRecorder? _castRecorder;
     private SshShellSession? _session;
     private Heimdall.Terminal.ITerminalSession? _terminalSession;
@@ -406,6 +409,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// only once the shell is reached, not when the session or process starts.
     /// </summary>
     private int _autoReconnectAttempt;
+
+    // Kept apart from the attempt count, which goes back to zero once the shell is reached.
+    private bool _createdByAutoReconnect;
     private int _autoReconnectMaxAttempts;
     private int _autoReconnectSecondsRemaining;
 
@@ -471,6 +477,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     /// <summary>Terminal appearance settings (font, color scheme). Set by EmbeddedSessionManager before Loaded fires.</summary>
     public AppSettings? TerminalSettings { get; set; }
+
+    /// <summary>
+    /// Whether the remote program may write the clipboard (OSC 52), read from the live settings at
+    /// each write. Set by EmbeddedSessionManager; a missing provider means no.
+    /// </summary>
+    public Func<bool>? Osc52ClipboardAllowedProvider { get; set; }
 
     /// <summary>Per-profile session-logging override. Null means inherit the live global setting.</summary>
     public bool? SessionLoggingOverride { get; set; }
@@ -576,9 +588,14 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     public EmbeddedSshView()
     {
+        _sshInput = new Services.SshInputQueue(OnSshInputLost);
         _outputCoalescer = new TerminalOutputCoalescer(
             action => BeginInvokeIfAvailable(action),
             PostDataMessage);
+
+        _osc52Writer = new Services.Osc52ClipboardWriter(
+            () => Osc52ClipboardAllowedProvider?.Invoke() == true && !IsWorkspaceLocked(),
+            static text => Clipboard.SetText(text));
 
         InitializeComponent();
 
@@ -865,6 +882,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // Ends a launch that is still waiting for the first size.
         TerminalSizeReport.MarkSurfaceFailed();
 
+        _osc52Writer.Dispose();
         StopHealthMonitor();
         StopTranscript();
         StopCastRecorderSilently();
@@ -908,29 +926,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             _session.SecurityEventOccurred -= OnSessionSecurityEvent;
             _session.SessionForwardsChanged -= OnSessionForwardsChanged;
 
-            try
-            {
-                _session.Disconnect();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already cleaned up.
-            }
-            catch (Exception ex)
-            {
-                Core.Logging.FileLogger.Warn(
-                    $"EmbeddedSSH Disconnect during dispose failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            }
-
-            try
-            {
-                _session.Dispose();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already disposed by Disconnect path.
-            }
-
+            SshShellSession closing = _session;
+            CloseSshSession(() => DisconnectAndDispose(closing));
             _session = null;
         }
 
@@ -968,6 +965,32 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         Core.Logging.FileLogger.Info("EmbeddedSSH Dispose completed");
     }
 
+    private static void DisconnectAndDispose(SshShellSession session)
+    {
+        try
+        {
+            session.Disconnect();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already cleaned up.
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSSH Disconnect during dispose failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+
+        try
+        {
+            session.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed by Disconnect path.
+        }
+    }
+
     private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (e.NewValue is true && _terminalReady && !_disposed)
@@ -979,9 +1002,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 if (_disposed || !_terminalReady) return;
 
                 IInputElement? currentFocus = System.Windows.Input.Keyboard.FocusedElement;
-                bool focusIsElsewhere = currentFocus is not null
-                    && currentFocus is not System.Windows.Window
-                    && !IsKeyboardFocusWithin;
+                // The WPF test alone is stale while another WebView2 pane has the keyboard.
+                bool focusIsElsewhere = (currentFocus is not null
+                        && currentFocus is not System.Windows.Window
+                        && !IsKeyboardFocusWithin)
+                    || SessionFocusPolicy.IsKeyboardElsewhere(this, TerminalWebView.Handle);
 
                 if (!focusIsElsewhere)
                 {
@@ -1019,7 +1044,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
             if (_session is not null)
             {
-                _session.Disconnect();
+                SshShellSession closing = _session;
+                CloseSshSession(closing.Disconnect);
             }
             else
             {
@@ -1263,27 +1289,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             if (TryParseCmdDoneMessage(payload, out int exitCode, out long durationMs)
                 && durationMs >= LongCommandAlertThresholdMs)
             {
-                string durationText = FormatCommandDuration(durationMs);
-                _ = Dispatcher.BeginInvoke(() =>
-                {
-                    if (_disposed)
-                    {
-                        return;
-                    }
-
-                    string statusText = exitCode == 0
-                        ? string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneSuccess"), durationText)
-                        : string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneFailed"), exitCode, durationText);
-                    UpdateStatus(
-                        CurrentPaneStatus ?? SessionStatusTokens.Connected,
-                        displayTextOverride: statusText,
-                        forceErrorBrush: exitCode != 0);
-
-                    if (!IsVisible)
-                    {
-                        BellReceived?.Invoke();
-                    }
-                });
+                _ = Dispatcher.BeginInvoke(() => ShowCommandDone(exitCode, durationMs));
             }
 
             return;
@@ -1420,18 +1426,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         if (message.StartsWith(MsgCwd, StringComparison.Ordinal))
         {
-            string base64 = message[MsgCwd.Length..];
-            if (!TryAcceptInboundBase64Payload("cwd", base64))
-            {
-                return;
-            }
-
-            if (TryDecodeCurrentDirectoryPayload(base64, out string? path))
-            {
-                _lastKnownCwd = path;
-                CurrentDirectoryChanged?.Invoke(path);
-            }
-
+            ApplyReportedDirectory(message[MsgCwd.Length..]);
             return;
         }
 
@@ -1458,6 +1453,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 string text = Encoding.UTF8.GetString(Convert.FromBase64String(base64));
                 if (!string.IsNullOrEmpty(text))
                 {
+                    // A deferred remote write must not replace what the user just copied.
+                    _osc52Writer.Cancel();
                     Clipboard.SetText(text);
                     PostTerminalMessage(MsgClipboardCopied);
                 }
@@ -1473,21 +1470,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // Opt-in write-only OSC 52 clipboard write (remote -> local, reads strictly refused)
         if (message.StartsWith(MsgOsc52Write, StringComparison.Ordinal))
         {
-            bool allowOsc52 = TerminalSettings?.TerminalAllowOsc52Clipboard == true;
-            string payload = message[MsgOsc52Write.Length..];
-            if (!TryDecodeOsc52Payload(allowOsc52, payload, out string oscText))
-            {
-                return;
-            }
-
-            try
-            {
-                Clipboard.SetText(oscText);
-            }
-            catch (Exception ex)
-            {
-                Core.Logging.FileLogger.Warn($"EmbeddedSSH osc52-write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            }
+            HandleOsc52Write(message[MsgOsc52Write.Length..]);
             return;
         }
 
@@ -1583,6 +1566,53 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         Core.Logging.FileLogger.Warn(
             $"EmbeddedSSH dropped unknown WebView2 terminal message: length={message.Length}");
+    }
+
+    private void HandleOsc52Write(string payload)
+    {
+        bool allowOsc52 = Osc52ClipboardAllowedProvider?.Invoke() == true;
+        if (TryDecodeOsc52Payload(allowOsc52, payload, out string oscText))
+        {
+            _osc52Writer.Request(oscText);
+        }
+    }
+
+    // The path is the remote side's word. One that cannot be used also ends what was known, so a
+    // drop never goes to a directory the shell has left.
+    private void ApplyReportedDirectory(string base64)
+    {
+        _lastKnownCwd = TryAcceptInboundBase64Payload("cwd", base64)
+            && TryDecodeCurrentDirectoryPayload(base64, out string? path)
+            && Heimdall.Core.Ssh.TerminalDropPathValidator.TryValidateRemoteDirectory(path, out string? directory)
+                ? directory
+                : null;
+        if (_lastKnownCwd is { } known)
+        {
+            CurrentDirectoryChanged?.Invoke(known);
+        }
+    }
+
+    private void ShowCommandDone(int exitCode, long durationMs)
+    {
+        // A report parsed after the session ended must not overwrite how it ended.
+        if (_disposed || !string.Equals(CurrentPaneStatus, SessionStatusTokens.Connected, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        string durationText = FormatCommandDuration(durationMs);
+        string statusText = exitCode == 0
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneSuccess"), durationText)
+            : string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneFailed"), exitCode, durationText);
+        UpdateStatus(
+            CurrentPaneStatus ?? SessionStatusTokens.Connected,
+            displayTextOverride: statusText,
+            forceErrorBrush: exitCode != 0);
+
+        if (!IsVisible)
+        {
+            BellReceived?.Invoke();
+        }
     }
 
     private void HandleLibraryRequest(TerminalLibraryRequest request, string selection)
@@ -2357,7 +2387,23 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         {
             if (_session is not null)
             {
-                _session.Resize(clampedColumns, clampedRows);
+                SshShellSession session = _session;
+                if (_sshInput.IsBusy)
+                {
+                    // A write that waits on the server holds the stream: resize after it.
+                    _sshInput.TryPost(
+                        () =>
+                        {
+                            TryTransportWrite(() => session.Resize(clampedColumns, clampedRows), "ssh");
+                            return true;
+                        },
+                        0,
+                        keptOnLoss: true);
+                }
+                else
+                {
+                    session.Resize(clampedColumns, clampedRows);
+                }
             }
             else
             {
@@ -2508,7 +2554,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 _shellSessionHasInput = true;
             }
 
-            TryTransportWrite(() => session.Write(data), "ssh");
+            PostSshInput(() => TryTransportWrite(() => session.Write(data), "ssh"), data.Length);
         }
         else
         {
@@ -2586,7 +2632,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 _shellSessionHasInput = true;
             }
 
-            TryTransportWrite(() => session.Write(text), "ssh");
+            PostSshInput(
+                () => TryTransportWrite(() => session.Write(text), "ssh"),
+                Encoding.UTF8.GetByteCount(text));
         }
         else
         {
@@ -2597,6 +2645,58 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
             _terminalSession?.Write(text);
         }
+    }
+
+    private void PostSshInput(Func<bool> send, int byteCount)
+    {
+        if (_sshInput.TryPost(send, byteCount))
+        {
+            return;
+        }
+
+        Core.Logging.FileLogger.Warn("EmbeddedSSH input refused: the server is not reading");
+        ShowInputNotSent();
+    }
+
+    // Input the queue had accepted was lost. A session that ended says so with its own marker.
+    private void OnSshInputLost() => BeginInvokeIfAvailable(() =>
+    {
+        if (!_disposed && _session is { IsConnected: true })
+        {
+            ShowInputNotSent();
+        }
+    });
+
+    private void ShowInputNotSent() =>
+        QueueOutput(Encoding.UTF8.GetBytes(
+            $"\r\n{TerminalHostMarkerColor}{L("SshTerminalInputNotSent")}{TerminalColorReset}\r\n"));
+
+    /// <summary>
+    /// Closes the SSH session. Behind a write that waits on the server, closing waits too, so it
+    /// is then done off the calling thread and what was still queued is dropped.
+    /// </summary>
+    private void CloseSshSession(Action close)
+    {
+        bool busy = _sshInput.IsBusy;
+        _sshInput.Clear();
+        if (!busy)
+        {
+            close();
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                close();
+            }
+            catch (Exception ex)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSSH close behind a waiting write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            }
+        });
     }
 
     private void MarkTerminalInput()
@@ -2685,6 +2785,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             return;
         }
 
+        // Input already waits for the server: a reset queued behind it would submit what it left.
+        if (_sshInput.IsBusy)
+        {
+            return;
+        }
+
         try
         {
             WriteToSession(KeepAliveCr, marksTerminalInput: false);
@@ -2752,7 +2858,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             StringComparison.Ordinal);
         html = html.Replace(
             "/*{{TERMINAL_HIGHLIGHT_RULES}}*/",
-            TerminalHighlightRuleDefaults.SerializeForTerminalJs(TerminalSettings?.TerminalHighlightRules),
+            TerminalHighlightRuleDefaults.SerializeForTerminalJs(
+                TerminalSettings?.TerminalHighlightRules,
+                TerminalSettings?.TerminalHighlightRulesEmptied ?? false),
             StringComparison.Ordinal);
         html = html.Replace(
             "/*{{TERMINAL_COPY_ON_SELECT}}*/",

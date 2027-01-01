@@ -99,7 +99,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
     private SemaphoreSlim? _commandLock;
 
     /// <summary>The result of the query the gateway SQL clients run: a login is proved by it.</summary>
-    private const string GatewaySqlExpectedLine = "1";
+    internal const string GatewaySqlExpectedLine = "1";
 
     /// <summary>The locale key of the detail reported for a host whose key was refused.</summary>
     internal const string HostKeyRefusedDetailKey = "ToolDefCredHostKeyMismatch";
@@ -671,7 +671,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         await _commandLock!.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, host, (uint)port);
+            var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, ForwardTargetHost.Unbracket(host), (uint)port);
             try
             {
                 gatewayClient.AddForwardedPort(forward);

@@ -182,6 +182,48 @@ public sealed class SystemSeedRefresherTests
             "the translations deleted ahead of the failed save come back with the rollback");
     }
 
+    // An import made by an older build stores a newer shipped action as the operator's own and
+    // keeps its public id, which the refresh then derived again: the unique index refused it and
+    // every later seed was rolled back.
+    [Fact]
+    public async Task ASeedWhosePublicIdAUserActionHolds_IsSkipped_AndTheRestApplies()
+    {
+        await using TwinShellSyncFixture fixture = await TwinShellSyncFixture.CreateAsync();
+        var refresher = new SystemSeedRefresher(fixture.DbContext);
+        ActionModel imported = UserAction("imported");
+        imported.PublicId = SeedPublicIds.ForAction("newer");
+        await fixture.Actions.AddAsync(imported);
+
+        SeedRefreshResult result = await refresher.RefreshAsync(
+            [SystemAction("newer", "Newer"), SystemAction("other", "Other")],
+            FirstHash);
+
+        result.Inserted.Should().Be(1);
+        result.Shadowed.Should().Be(1);
+        (await fixture.Actions.GetAllAsync()).Select(a => a.Id).Should().BeEquivalentTo(["imported", "other"]);
+        (await refresher.ReadAppliedHashAsync()).Should().Be(FirstHash);
+    }
+
+    [Fact]
+    public async Task AStoredSystemActionWhosePublicIdAUserActionHolds_KeepsItsOwn_AndIsNotRetired()
+    {
+        await using TwinShellSyncFixture fixture = await TwinShellSyncFixture.CreateAsync();
+        var refresher = new SystemSeedRefresher(fixture.DbContext);
+        ActionModel shipped = SystemAction("kept", "Old title");
+        shipped.PublicId = Guid.NewGuid();
+        await fixture.Actions.AddAsync(shipped);
+        ActionModel imported = UserAction("imported");
+        imported.PublicId = SeedPublicIds.ForAction("kept");
+        await fixture.Actions.AddAsync(imported);
+
+        SeedRefreshResult result = await refresher.RefreshAsync([SystemAction("kept", "New title")], FirstHash);
+
+        result.Retired.Should().Be(0);
+        ActionModel stored = (await fixture.Actions.GetByIdAsync("kept"))!;
+        stored.Title.Should().Be("New title");
+        stored.PublicId.Should().Be(shipped.PublicId);
+    }
+
     [Fact]
     public void TheHash_FollowsNamesAndBytes_NotTheOrderGiven()
     {

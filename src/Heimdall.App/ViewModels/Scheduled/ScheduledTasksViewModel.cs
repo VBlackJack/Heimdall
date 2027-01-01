@@ -22,6 +22,7 @@ using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
+using Heimdall.Core.Security.Vault;
 
 namespace Heimdall.App.ViewModels.Scheduled;
 
@@ -44,12 +45,19 @@ namespace Heimdall.App.ViewModels.Scheduled;
 /// </remarks>
 public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposable
 {
+    private const string FailedTaskSeparator = ", ";
+
     private readonly MainViewModel _main;
     private readonly LocalizationManager _localizer;
     private readonly IDialogService _dialogService;
     private readonly IConfigManager _configManager;
     private readonly TaskSchedulerService _taskScheduler;
     private readonly List<ScheduledTaskDto> _pendingRowRefreshes = [];
+
+    // Tasks that came due behind a locked workspace, by identifier: Load replaces the objects.
+    private readonly List<string> _deferredTaskIds = [];
+    private bool _resumingDeferredTasks;
+    private Task<bool> _lastScheduledConnect = Task.FromResult(false);
     private bool _started;
     private bool _disposed;
 
@@ -361,6 +369,14 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
     /// </summary>
     private async Task OnTaskDueAsync(ScheduledTaskDto task)
     {
+        // Behind a locked workspace the saved secrets cannot be read: the task waits for the
+        // unlock, as a reconnect does.
+        if (VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
+        {
+            DeferWhileLocked(task);
+            return;
+        }
+
         FileLogger.Info(
             $"Executing scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} (type={task.ConnectionType}).");
 
@@ -422,17 +438,114 @@ public sealed partial class ScheduledTasksViewModel : ObservableObject, IDisposa
         _ = RunScheduledConnectAsync(task, server);
     }
 
-    private async Task RunScheduledConnectAsync(ScheduledTaskDto task, ServerItemViewModel server)
+    private void DeferWhileLocked(ScheduledTaskDto task)
+    {
+        if (!_deferredTaskIds.Contains(task.Id))
+        {
+            _deferredTaskIds.Add(task.Id);
+            FileLogger.Info(
+                $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} deferred: vault workspace locked.");
+        }
+    }
+
+    /// <summary>
+    /// Runs, one after the other so that Windows Hello asks once at a time, the tasks that came due
+    /// while the workspace was locked. A task disabled or deleted meanwhile is dropped.
+    /// </summary>
+    internal async Task ResumeTasksDeferredWhileLockedAsync()
+    {
+        if (_resumingDeferredTasks)
+        {
+            return;
+        }
+
+        _resumingDeferredTasks = true;
+        try
+        {
+            int ran = 0;
+            List<string> failed = [];
+            while (_deferredTaskIds.Count > 0
+                && !VaultReconnectPolicy.ShouldDeferReconnect(_main.IsWorkspaceLocked))
+            {
+                string id = _deferredTaskIds[0];
+                _deferredTaskIds.RemoveAt(0);
+                if (Tasks.FirstOrDefault(t => t.Id == id) is { Enabled: true } task)
+                {
+                    if (!await RunDeferredTaskAsync(task))
+                    {
+                        failed.Add(task.ServerName);
+                    }
+
+                    ran++;
+                }
+            }
+
+            if (ran > 0 && failed.Count == 0)
+            {
+                _main.StatusText = _localizer.FormatCount(
+                    ran,
+                    "StatusScheduledTasksResumedOne",
+                    "StatusScheduledTasksResumed",
+                    ran);
+            }
+            else if (ran > 1)
+            {
+                // Each task's lines overwrite those of the one before, so the failures are named
+                // again at the end. A task that ran alone keeps its own line, which says why.
+                _main.StatusText = _localizer.Format(
+                    "StatusScheduledTasksResumedWithFailures",
+                    ran,
+                    string.Join(FailedTaskSeparator, failed));
+            }
+        }
+        finally
+        {
+            _resumingDeferredTasks = false;
+        }
+    }
+
+    // True when the task's connection went through.
+    private async Task<bool> RunDeferredTaskAsync(ScheduledTaskDto task)
     {
         try
         {
-            await _main.ServerList.ConnectAlongsideAsync(server);
+            // The scheduler stamped the due time; the list must say when the task really ran.
+            task.LastRun = DateTime.Now;
+            RefreshTaskRows([task]);
+
+            _lastScheduledConnect = Task.FromResult(false);
+            await OnTaskDueAsync(task);
+            Task<bool> connect = _lastScheduledConnect;
+
+            await SaveAsync();
+            return await connect;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Error(
+                $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} could not run after the unlock",
+                ex);
+            _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed", ex.Message);
+            return false;
+        }
+    }
+
+    private Task RunScheduledConnectAsync(ScheduledTaskDto task, ServerItemViewModel server)
+        => _lastScheduledConnect = ConnectScheduledTaskAsync(task, server);
+
+    private async Task<bool> ConnectScheduledTaskAsync(ScheduledTaskDto task, ServerItemViewModel server)
+    {
+        try
+        {
+            // Nobody may be in front of the screen: a failed tab and a status line, never a modal.
+            return await _main.ServerList.ConnectAlongsideAsync(server, ConnectFailureReport.FailedTabOnly);
         }
         catch (Exception ex)
         {
             FileLogger.Error(
                 $"Scheduled {LogIdentity.ScheduledTask(task.Id, task.ServerId)} connection failed", ex);
             _main.StatusText = _localizer.Format("ErrorScheduledTaskFailed", ex.Message);
+            return false;
         }
     }
 

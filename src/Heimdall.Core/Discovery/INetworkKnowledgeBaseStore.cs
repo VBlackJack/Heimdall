@@ -31,4 +31,11 @@ public interface INetworkKnowledgeBaseStore
     /// Saves the current knowledge base state.
     /// </summary>
     Task SaveAsync(NetworkKnowledgeBase knowledgeBase);
+
+    /// <summary>
+    /// Reads the stored state again, applies <paramref name="change"/> and saves the result, with
+    /// no other reader or writer of any store in between.
+    /// </summary>
+    /// <returns>What <paramref name="change"/> returned.</returns>
+    Task<NetworkKnowledgeBase> UpdateAsync(Func<NetworkKnowledgeBase, NetworkKnowledgeBase> change);
 }

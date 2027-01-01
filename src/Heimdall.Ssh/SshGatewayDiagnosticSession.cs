@@ -48,7 +48,7 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
         SshConnectionParams dial = hop;
         if (_clients.Count > 0)
         {
-            ForwardedPortLocal forward = new(LoopbackBinding.DefaultHost, 0, hop.Host, (uint)hop.Port);
+            ForwardedPortLocal forward = new(LoopbackBinding.DefaultHost, 0, ForwardTargetHost.Unbracket(hop.Host), (uint)hop.Port);
             _ports.Add(forward);
             _clients[^1].AddForwardedPort(forward);
             forward.Start();
@@ -58,8 +58,19 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
         _clients.Add(client);
         client.KeepAliveInterval = TimeSpan.FromSeconds(hop.KeepAliveIntervalSeconds ?? 0);
         SshConnectionFactory.AttachPinnedHostKeyVerification(client, hop.Host, hop.Port, verifier);
-        // So that stopping the test also ends the wait for an agent that is asked to sign.
-        await SshConnectionFactory.ConnectCancellableAsync(client, ct).ConfigureAwait(false);
+        // Bounded like a tunnel hop: the connect timeout until the host key arrives, then the
+        // sign-in time. Cancellable so that stopping the test also ends the wait for an agent that
+        // is asked to sign.
+        await SshConnectionFactory.ConnectWithTransportBoundAsync(
+                client,
+                dial,
+                token => SshConnectionFactory.ConnectCancellableAsync(client, token),
+                ct)
+            .ConfigureAwait(false);
+        // The sign-in time ends with the sign-in. SSH.NET reads this value again for each channel
+        // open and port stop, so a channel the gateway never answers would otherwise hold the
+        // release of the route for that long.
+        client.ConnectionInfo.Timeout = hop.ConnectTimeout;
         ct.ThrowIfCancellationRequested();
     }
 
@@ -202,7 +213,8 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
 
     public void Dispose()
     {
-        // Close clients first to interrupt pending forwarded channels before disposing listeners.
+        // Clients go first, then the listeners. Disposing a client does not interrupt a channel
+        // still opening: it waits for it, up to the timeout set after sign-in.
         for (int index = _clients.Count - 1; index >= 0; index--) _clients[index].Dispose();
         for (int index = _ports.Count - 1; index >= 0; index--) _ports[index].Dispose();
         _clients.Clear();

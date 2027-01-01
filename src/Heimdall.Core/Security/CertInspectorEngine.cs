@@ -172,6 +172,16 @@ public static class CertInspectorEngine
     }
 
     /// <summary>
+    /// Whole days left before <paramref name="notAfterUtc"/>, or since it when negative. A
+    /// certificate that has ended has at most -1 day left, never 0, so it reads as expired.
+    /// </summary>
+    public static int DaysRemaining(DateTime notAfterUtc, DateTime nowUtc)
+    {
+        var left = notAfterUtc - nowUtc;
+        return left > TimeSpan.Zero ? left.Days : Math.Min(-1, left.Days);
+    }
+
+    /// <summary>
     /// Determines the expiration status based on days remaining.
     /// </summary>
     public static CertExpirationStatus DetermineExpirationStatus(
@@ -281,7 +291,7 @@ public static class CertInspectorEngine
         var thumbprintBytes = cert.GetCertHash(HashAlgorithmName.SHA256);
         var notBeforeUtc = cert.NotBefore.ToUniversalTime();
         var notAfterUtc = cert.NotAfter.ToUniversalTime();
-        var daysRemaining = (notAfterUtc - DateTime.UtcNow).Days;
+        var daysRemaining = DaysRemaining(notAfterUtc, DateTime.UtcNow);
         var hostnameMatches = CheckHostnameMatch(cert, sans, host);
         var expirationStatus = DetermineExpirationStatus(daysRemaining);
 

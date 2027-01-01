@@ -331,6 +331,7 @@ public sealed class EmbeddedSessionManagerDisconnectTests
         SessionPaneModel sftpPane = CreatePane(sftpHost);
         sftpPane.ConnectionType = "SFTP";
         sftpPane.SftpFollowSshDirectory = true;
+        sshPane.OriginalServerId = sftpPane.OriginalServerId = "box";
         SplitContainerModel root = new()
         {
             First = sshPane,
@@ -340,6 +341,7 @@ public sealed class EmbeddedSessionManagerDisconnectTests
 
         SessionPaneModel? resolved = EmbeddedSessionManager.ResolveSftpFollowPane(
             root,
+            sshPane,
             hostControl => ReferenceEquals(hostControl, sftpHost));
 
         Assert.Same(sftpPane, resolved);
@@ -352,9 +354,12 @@ public sealed class EmbeddedSessionManagerDisconnectTests
         SessionPaneModel sftpPane = CreatePane(sftpHost);
         sftpPane.ConnectionType = "SFTP";
         sftpPane.SftpFollowSshDirectory = false;
+        SessionPaneModel sshPane = FollowPane("SSH", "box");
+        sftpPane.OriginalServerId = "box";
 
         SessionPaneModel? resolved = EmbeddedSessionManager.ResolveSftpFollowPane(
             sftpPane,
+            sshPane,
             hostControl => ReferenceEquals(hostControl, sftpHost));
 
         Assert.Null(resolved);
@@ -367,13 +372,77 @@ public sealed class EmbeddedSessionManagerDisconnectTests
         SessionPaneModel sshPane = CreatePane(sshHost);
         sshPane.ConnectionType = "SSH";
         sshPane.SftpFollowSshDirectory = true;
+        sshPane.OriginalServerId = "box";
 
         SessionPaneModel? resolved = EmbeddedSessionManager.ResolveSftpFollowPane(
+            sshPane,
             sshPane,
             static _ => false);
 
         Assert.Null(resolved);
     }
+
+    [Theory]
+    [InlineData("box", "other")]
+    [InlineData("shell", "box")]
+    [InlineData("", "")]
+    [InlineData("", "box")]
+    public void ResolveSftpFollowPane_IgnoresAnotherProfile(string speakingProfile, string sftpProfile)
+    {
+        SessionPaneModel speaking = FollowPane("SSH", speakingProfile);
+        SessionPaneModel sftp = FollowPane("SFTP", sftpProfile);
+
+        Assert.Null(EmbeddedSessionManager.ResolveSftpFollowPane(
+            new SplitContainerModel { First = speaking, Second = sftp },
+            speaking,
+            host => ReferenceEquals(host, sftp.HostControl)));
+    }
+
+    [Fact]
+    public void ResolveSftpFollowPane_PicksThePaneOfTheSpeakingServer()
+    {
+        SessionPaneModel speaking = FollowPane("SSH", "b");
+        SessionPaneModel first = FollowPane("SFTP", "a");
+        SessionPaneModel second = FollowPane("SFTP", "b");
+        SplitContainerModel root = new()
+        {
+            First = first,
+            Second = new SplitContainerModel { First = speaking, Second = second }
+        };
+
+        Assert.Same(second, EmbeddedSessionManager.ResolveSftpFollowPane(
+            root,
+            speaking,
+            host => ReferenceEquals(host, first.HostControl) || ReferenceEquals(host, second.HostControl)));
+    }
+
+    [Fact]
+    public void ResolveFollowTarget_LooksInTheTabThePaneWasMovedTo()
+    {
+        SessionPaneModel speaking = FollowPane("SSH", "box");
+        SessionPaneModel sftp = FollowPane("SFTP", "box");
+        SessionTabViewModel createdFor = new() { RootContent = FollowPane("SSH", "gone") };
+        SessionTabViewModel movedTo = new()
+        {
+            RootContent = new SplitContainerModel { First = speaking, Second = sftp }
+        };
+        EmbeddedSessionManager manager = CreateManager();
+        manager.HostOwnerResolver = (_, _) => movedTo;
+
+        Assert.Same(sftp, manager.ResolveFollowTarget(
+            createdFor,
+            speaking,
+            host => ReferenceEquals(host, sftp.HostControl)));
+    }
+
+    private static SessionPaneModel FollowPane(string connectionType, string profileId) => new()
+    {
+        PaneId = Guid.NewGuid().ToString("N"),
+        ConnectionType = connectionType,
+        OriginalServerId = profileId,
+        SftpFollowSshDirectory = connectionType == "SFTP",
+        HostControl = new object()
+    };
 
     private static EmbeddedSessionManager CreateManager()
         => new EmbeddedSessionManager(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, AlwaysAvailableToolAvailability.Instance);

@@ -98,6 +98,10 @@ public partial class MainWindow
             StopFullscreenChrome();
             NotifyEmbeddedViewsFullscreen(false);
 
+            // Entering wrote local values, which win over the strip's style and its triggers.
+            SessionTabControl.ClearValue(System.Windows.Controls.Control.PaddingProperty);
+            SessionTabControl.ClearValue(FrameworkElement.MarginProperty);
+
             // Show toolbar, TreeView, status bar
             ToolbarRow.Height = new GridLength(WindowUIState.ToolbarHeight);
             StatusBarRow.Height = new GridLength(WindowUIState.StatusBarHeight);
@@ -147,7 +151,12 @@ public partial class MainWindow
 
         // Hide/show entire tab strip by collapsing the TabPanel
         // Single session fullscreen = no tab bar needed
-        if (isFullscreen && vm.Connection.ActiveSessions.Count <= 1)
+        bool hideTabStrip = isFullscreen && vm.Connection.ActiveSessions.Count <= 1;
+
+        // The folder headers are a row of their own, outside the strip: they go with it.
+        vm.Connection.IsTabStripHiddenInFullscreen = hideTabStrip;
+
+        if (hideTabStrip)
         {
             SessionTabControl.Tag = "fullscreen-notabs";
             // Use a style that hides the header panel
@@ -177,7 +186,7 @@ public partial class MainWindow
             // and the XAML key bindings and the context menu keys below do not go through the
             // shortcut service: the key is taken here, and focus goes back to the overlay.
             e.Handled = true;
-            Mw_LockOverlayPasswordBox.Focus();
+            Mw_LockOverlay.FocusPassword();
             return;
         }
 

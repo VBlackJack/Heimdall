@@ -68,6 +68,9 @@ public static class DrawIoExporter
     /// <summary>Locale key of the "Cert: {0}" node line.</summary>
     public const string LabelCertKey = "DrawIoExportLabelCert";
 
+    /// <summary>Locale key of the node line of an address that did not answer.</summary>
+    public const string LabelNoAnswerKey = "DrawIoExportLabelNoAnswer";
+
     /// <summary>Locale key of the segment node holding a whole scanned subnet.</summary>
     public const string SegmentSubnetKey = "DrawIoExportSegmentSubnet";
 
@@ -352,6 +355,9 @@ public static class DrawIoExporter
         sb.Append(host.IpAddress);
         if (!string.IsNullOrEmpty(host.Hostname))
             sb.Append('\n').Append(host.Hostname);
+
+        if (!host.IsAlive)
+            sb.Append('\n').Append(localize(LabelNoAnswerKey));
 
         // Show manufacturer from MAC OUI if available
         if (!string.IsNullOrEmpty(host.Manufacturer))

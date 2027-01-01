@@ -33,6 +33,12 @@ public sealed record CertificateOptions(
     int ValidityDays,
     IReadOnlyList<string> Sans)
 {
+    /// <summary>
+    /// Days kept free before <see cref="DateTime.MaxValue"/>: one for the CA margin and one for
+    /// the shift to local time.
+    /// </summary>
+    private const int LastDateReserveDays = CertificateGenerator.CaMarginDays + 1;
+
     public CertificateValidationResult Validate()
     {
         if (string.IsNullOrWhiteSpace(Cn))
@@ -40,7 +46,8 @@ public sealed record CertificateOptions(
             return new CertificateValidationResult(CertificateValidationCode.CnRequired);
         }
 
-        if (ValidityDays < 1)
+        if (ValidityDays < 1
+            || ValidityDays > (DateTime.MaxValue - DateTime.UtcNow).Days - LastDateReserveDays)
         {
             return new CertificateValidationResult(CertificateValidationCode.InvalidValidity);
         }

@@ -767,6 +767,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 LockOverlayViewModel = null;
                 Session.ResumeDeferredReconnects();
                 Tunnels.ResumeReconnectsAwaitingUnlock();
+                Scheduled.ResumeTasksDeferredWhileLockedAsync().SafeFireAndForget();
             }
         });
     }
@@ -787,7 +788,10 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 _localizer["VaultHelloReenrollTitle"],
                 _localizer["VaultHelloReenrollPrompt"],
                 "warning"),
-            () => _workspaceLock.EnrollHelloAsync());
+            () => _workspaceLock.EnrollHelloAsync(),
+            () => _dialogService.ShowWarning(
+                _localizer["VaultHelloReenrollTitle"],
+                _localizer["VaultHelloReenrollError"]));
     }
 
     /// <summary>

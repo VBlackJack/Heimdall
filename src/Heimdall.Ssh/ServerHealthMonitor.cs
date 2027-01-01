@@ -39,7 +39,10 @@ public sealed record ServerHealthData(
     long SwapTotalMb = 0,
     long SwapUsedMb = 0,
     long? NetRxBytesPerSec = null,
-    long? NetTxBytesPerSec = null);
+    long? NetTxBytesPerSec = null,
+    bool CpuRead = true,
+    bool MemoryRead = true,
+    bool DiskRead = true);
 
 internal interface IHealthCommandRunner
 {
@@ -606,7 +609,10 @@ public sealed class ServerHealthMonitor : IDisposable
             uptime,
             loadAverage,
             swapTotal,
-            swapUsed);
+            swapUsed,
+            CpuRead: cpuParsed,
+            MemoryRead: memoryParsed,
+            DiskRead: diskParsed);
     }
 
     private static string ExtractSection(string content, string startMarker, string? nextMarker)

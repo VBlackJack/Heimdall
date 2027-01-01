@@ -72,6 +72,9 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     /// </summary>
     private IReadOnlyList<ActionModel> _cachedSnippets = Array.Empty<ActionModel>();
 
+    /// <summary>Counts the library reads, so that only the latest one replaces the cache.</summary>
+    private int _snippetLoadGeneration;
+
     /// <summary>Read-only accessor used by the search partial.</summary>
     internal IReadOnlyList<ActionModel> Snippets => _cachedSnippets;
 
@@ -194,7 +197,8 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     /// <summary>
     /// Loads the latest action snapshot from the TwinShell repository into
     /// the in-memory cache. Runs as fire-and-forget on every palette open so
-    /// the search ranker always sees fresh data without blocking the popup.
+    /// the search ranker always sees fresh data; the library is read and decoded on a
+    /// pool thread so the popup is not held back.
     /// Failures (database not initialised, scope disposed) are logged and
     /// leave the previous cache untouched.
     /// </summary>
@@ -202,15 +206,39 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
     {
         try
         {
-            List<ActionModel> actions;
-            await using (AsyncServiceScope scope = _scopeFactory.CreateAsyncScope())
+            int generation = ++_snippetLoadGeneration;
+            string locale = _localizer.CurrentLocale;
+
+            // SQLite runs its async calls on the calling thread and the rows are decoded as they
+            // are enumerated, so all of it goes to the pool.
+            List<ActionModel>? snippets = await Task.Run<List<ActionModel>?>(async () =>
             {
-                var actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
-                actions = (await actionService.GetAllActionsAsync()).ToList();
+                await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();
+                if (scope.ServiceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true })
+                {
+                    return null;
+                }
+
+                IActionService actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
+                List<ActionModel> actions = (await actionService.GetAllActionsAsync()).ToList();
+
+                // Snippets are shown, never written back: they carry the operator's language.
+                return ActionLocalizer.LocalizeAll(actions, locale);
+            });
+
+            if (generation != _snippetLoadGeneration)
+            {
+                return;
             }
 
-            // Snippets are shown, never written back: they carry the operator's language.
-            _cachedSnippets = ActionLocalizer.LocalizeAll(actions, _localizer.CurrentLocale);
+            if (snippets is null)
+            {
+                _cachedSnippets = Array.Empty<ActionModel>();
+                _main.StatusText = _localizer[CommandLibraryState.UnavailableMessageKey];
+                return;
+            }
+
+            _cachedSnippets = snippets;
 
             // Awaited without ConfigureAwait(false) so this continuation resumes
             // on the UI thread (Open/OpenSplit run there). Re-rank once fresh data
@@ -218,12 +246,39 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             // without requiring another keystroke.
             if (IsOpen && !IsSnippetDetailOpen && !string.IsNullOrWhiteSpace(SearchText))
             {
+                ServerItemViewModel? selected = SelectedItem;
                 OnSearchTextChanged(SearchText);
+                Reselect(selected);
             }
         }
         catch (Exception ex)
         {
             FileLogger.Warn("Palette snippet cache refresh failed", ex);
+        }
+    }
+
+    /// <summary>
+    /// Selects again the row that was selected before a re-ranking nobody asked for, when it is
+    /// still listed; the first row stays selected otherwise.
+    /// </summary>
+    private void Reselect(ServerItemViewModel? previous)
+    {
+        if (previous is null)
+        {
+            return;
+        }
+
+        // A typed destination is known by what it dials: the user@host row is built anew, with a
+        // new identifier, at each ranking.
+        ServerItemViewModel? same = Results.FirstOrDefault(row =>
+            row.IsTypedDestination == previous.IsTypedDestination
+            && (previous.IsTypedDestination
+                ? string.Equals(row.ConnectionType, previous.ConnectionType, StringComparison.Ordinal)
+                    && string.Equals(row.DisplayName, previous.DisplayName, StringComparison.Ordinal)
+                : string.Equals(row.Id, previous.Id, StringComparison.Ordinal)));
+        if (same is not null)
+        {
+            SelectedItem = same;
         }
     }
 
@@ -554,6 +609,12 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
 
         string? connectWarning = _main.ServerList.ConnectionService.TakeConnectWarning(dto.Id);
 
+        // A typed destination has no inventory row, so the server list never records it.
+        if (result.Success)
+        {
+            RecordTypedDestination(dto.RemoteServer, connType);
+        }
+
         if (result.Success && result.Session is not null)
         {
             var tab = _main.Connection.AddSession(
@@ -564,8 +625,22 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
 
             tab.MarkAsAdHoc(dto);
 
-            tab.HostControl = _embeddedSessionManager.CreateHostControl(
-                tab, dto.DisplayName, connType, result.Session, settings);
+            try
+            {
+                tab.HostControl = _embeddedSessionManager.CreateHostControl(
+                    tab, dto.DisplayName, connType, result.Session, settings);
+            }
+            catch (Exception ex)
+            {
+                // No view took the session: close it and drop the tab rather than leave one
+                // showing Connecting over a connection nobody can reach.
+                FileLogger.Error($"Quick connect view creation failed: {SshDialogFailureText.LogDetail(ex)}");
+                SessionCoordinator.SafeDisposeSessionResult(result.Session);
+                _main.Connection.CloseFailedMaterialization(tab);
+                _main.StatusText = _localizer["ErrorConnectionFailed"];
+                return;
+            }
+
             tab.Status = SessionStatusTokens.Connected;
             _main.StatusText = ConnectionService.WithConnectWarning(
                 _localizer.Format(
@@ -591,6 +666,13 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             _main.StatusText = result.ErrorMessage ?? _localizer["ErrorConnectionFailed"];
         }
     }
+
+    /// <summary>
+    /// Records a typed destination that was reached, by the palette or by another connection of
+    /// its tab, so its last protocol is proposed first.
+    /// </summary>
+    internal void RecordTypedDestination(string? host, string? protocol)
+        => _recentConnections.Record(host, protocol);
 
     /// <summary>
     /// Opens a tool tab from a palette item whose Id starts with

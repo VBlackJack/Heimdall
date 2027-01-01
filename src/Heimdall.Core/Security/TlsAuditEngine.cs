@@ -188,6 +188,14 @@ public static class TlsAuditEngine
         TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
         TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
         TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+        TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384,
+        TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256,
+        TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+        TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+        TlsCipherSuite.TLS_DHE_RSA_WITH_AES_256_CBC_SHA256,
+        TlsCipherSuite.TLS_DHE_RSA_WITH_AES_128_CBC_SHA256,
+        TlsCipherSuite.TLS_DHE_RSA_WITH_AES_256_CBC_SHA,
+        TlsCipherSuite.TLS_DHE_RSA_WITH_AES_128_CBC_SHA,
         TlsCipherSuite.TLS_RSA_WITH_3DES_EDE_CBC_SHA,
         TlsCipherSuite.TLS_RSA_WITH_RC4_128_SHA,
         TlsCipherSuite.TLS_RSA_WITH_RC4_128_MD5
@@ -213,6 +221,14 @@ public static class TlsAuditEngine
             [TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256] = "ECDHE-RSA-AES128-SHA256",
             [TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA] = "ECDHE-RSA-AES256-SHA",
             [TlsCipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA] = "ECDHE-RSA-AES128-SHA",
+            [TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384] = "ECDHE-ECDSA-AES256-SHA384",
+            [TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256] = "ECDHE-ECDSA-AES128-SHA256",
+            [TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA] = "ECDHE-ECDSA-AES256-SHA",
+            [TlsCipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA] = "ECDHE-ECDSA-AES128-SHA",
+            [TlsCipherSuite.TLS_DHE_RSA_WITH_AES_256_CBC_SHA256] = "DHE-RSA-AES256-SHA256",
+            [TlsCipherSuite.TLS_DHE_RSA_WITH_AES_128_CBC_SHA256] = "DHE-RSA-AES128-SHA256",
+            [TlsCipherSuite.TLS_DHE_RSA_WITH_AES_256_CBC_SHA] = "DHE-RSA-AES256-SHA",
+            [TlsCipherSuite.TLS_DHE_RSA_WITH_AES_128_CBC_SHA] = "DHE-RSA-AES128-SHA",
             [TlsCipherSuite.TLS_RSA_WITH_3DES_EDE_CBC_SHA] = "DES-CBC3-SHA",
             [TlsCipherSuite.TLS_RSA_WITH_RC4_128_SHA] = "RC4-SHA",
             [TlsCipherSuite.TLS_RSA_WITH_RC4_128_MD5] = "RC4-MD5"
@@ -309,6 +325,8 @@ public static class TlsAuditEngine
         var tls12 = protocols.Any(p => p is { Name: "TLS 1.2", Supported: true });
         var tls13 = protocols.Any(p => p is { Name: "TLS 1.3", Supported: true });
 
+        var oldVersionUntested = UntestedOldVersions(protocols).Count > 0;
+
         var hasWeakCiphers = ciphers.Any(c =>
             c.Strength == CipherStrength.Weak
             || c.SuiteName.Contains("3DES", StringComparison.Ordinal)
@@ -324,10 +342,17 @@ public static class TlsAuditEngine
         if (hasWeakCiphers) return TlsGrade.D;
         if (tls10 || tls11) return TlsGrade.C;
         if (hasCbcCiphers) return TlsGrade.B;
-        if (tls12 && tls13 && !hasNonPfs) return ciphersTested ? TlsGrade.APlus : TlsGrade.A;
+        if (tls12 && tls13 && !hasNonPfs) return ciphersTested && !oldVersionUntested ? TlsGrade.APlus : TlsGrade.A;
         if (tls12 || tls13) return TlsGrade.A;
         return TlsGrade.T;
     }
+
+    /// <summary>The versions before TLS 1.2 whose probe gave no answer either way.</summary>
+    private static List<string> UntestedOldVersions(IReadOnlyList<TlsProtocolTestResult> protocols) =>
+        protocols
+            .Where(p => p is { Name: "SSL 3.0" or "TLS 1.0" or "TLS 1.1", Status: TlsProbeStatus.NotTested })
+            .Select(p => p.Name)
+            .ToList();
 
     /// <summary>
     /// Builds the list of audit findings based on protocol and cipher results.
@@ -364,6 +389,17 @@ public static class TlsAuditEngine
             {
                 Severity = TlsFindingSeverity.Warning,
                 Message = L(localize, "ToolTlsAuditFindingTls11")
+            });
+        }
+
+        var untestedOld = UntestedOldVersions(protocols);
+        if (untestedOld.Count > 0)
+        {
+            findings.Add(new TlsAuditFinding
+            {
+                Severity = TlsFindingSeverity.Warning,
+                Message = string.Format(
+                    L(localize, "ToolTlsAuditFindingOldVersionsNotTested"), string.Join(", ", untestedOld))
             });
         }
 

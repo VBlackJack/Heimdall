@@ -299,6 +299,116 @@ public sealed class SharedSessionPasswordConnectTests : IDisposable
         Assert.Equal(2, fixture.Secrets.CountFor(SharedSessionTestData.SourceId));
     }
 
+    // -- Split and reconnected panes ------------------------------------
+
+    // A pane shows its own Connecting overlay and says nothing once connected, so a lookup
+    // announced on the status line would stay there after the pane is up.
+    [Fact]
+    public async Task PaneCredentials_LookTheVaultUpUnderTheInheritedUserName_AndSayNothing()
+    {
+        var vault = new RecordingCredentialProvider { Result = new CredentialResult(string.Empty, "from-the-vault") };
+        await using SharedSessionConnectTests.Fixture fixture = await SharedSessionConnectTests.Fixture.CreateAsync(
+            credentialProviders: new FixedCredentialProviderFactory(vault));
+        AppSettings settings = await VaultSettingsAsync(fixture);
+        settings.GroupDefaults["Lab"] = new GroupDefaultsDto { SshUsername = "inherited-login" };
+        ServerProfileDto pane = LocalPaneProfile("Lab");
+        List<string> statuses = [];
+        fixture.ViewModel.StatusMessageRequested += statuses.Add;
+
+        PaneCredentials credentials =
+            await fixture.ViewModel.PreparePaneCredentialsAsync(pane, settings, CancellationToken.None);
+        await credentials.SettleAsync(SignedIn());
+
+        Assert.Equal("inherited-login", vault.LastUsername);
+        Assert.Equal("from-the-vault", CredentialProtector.Unprotect(pane.SshPasswordEncrypted));
+        Assert.Null(credentials.VaultFailure);
+        Assert.Empty(statuses);
+    }
+
+    [Fact]
+    public async Task PaneCredentials_WhenTheVaultFails_HandTheFailureBack_WithoutADialog()
+    {
+        var vault = new RecordingCredentialProvider
+        {
+            Exception = new CredentialProviderTimeoutException(TimeSpan.FromSeconds(1)),
+        };
+        await using SharedSessionConnectTests.Fixture fixture = await SharedSessionConnectTests.Fixture.CreateAsync(
+            credentialProviders: new FixedCredentialProviderFactory(vault));
+        AppSettings settings = await VaultSettingsAsync(fixture);
+        ServerProfileDto pane = LocalPaneProfile(group: null);
+        List<string> statuses = [];
+        fixture.ViewModel.StatusMessageRequested += statuses.Add;
+
+        PaneCredentials credentials =
+            await fixture.ViewModel.PreparePaneCredentialsAsync(pane, settings, CancellationToken.None);
+
+        string failure = fixture.Localizer.Format(
+            "ErrorCredentialProviderTimeout", pane.DisplayName, settings.CredentialProviderTimeoutMs);
+        Assert.Equal(failure, credentials.VaultFailure);
+        Assert.Equal(failure, Assert.Single(statuses));
+    }
+
+    [Fact]
+    public async Task PaneCredentials_SharedSession_UseTheRememberedPasswords_AndForgetARejectedOne()
+    {
+        await using SharedSessionConnectTests.Fixture fixture = await SharedSessionConnectTests.Fixture.CreateAsync(rememberSharedPasswords: true);
+        await RememberBothAsync(fixture);
+        int asked = fixture.Prompts!.Prompts.Count;
+        (ServerProfileDto pane, AppSettings settings) = await SharedPaneAsync(fixture);
+
+        PaneCredentials credentials =
+            await fixture.ViewModel.PreparePaneCredentialsAsync(pane, settings, CancellationToken.None);
+
+        Assert.Equal(asked, fixture.Prompts.Prompts.Count);
+        Assert.Equal(SessionPassword, CredentialProtector.Unprotect(pane.SshPasswordEncrypted));
+        Assert.Equal(GatewayPassword, CredentialProtector.Unprotect(SharedGateway(settings).SshPasswordEncrypted));
+
+        await credentials.SettleAsync(Rejected(SshFailureCode.PasswordRejected));
+
+        Assert.Null(fixture.Secrets!.Find(SharedSecretKind.Session, SharedSessionTestData.SourceId, SessionKey(fixture)));
+    }
+
+    [Fact]
+    public async Task PaneCredentials_SharedSessionWithNothingRemembered_AskNothing()
+    {
+        await using SharedSessionConnectTests.Fixture fixture = await SharedSessionConnectTests.Fixture.CreateAsync(rememberSharedPasswords: true);
+        (ServerProfileDto pane, AppSettings settings) = await SharedPaneAsync(fixture);
+        AnswerBoth(fixture, remember: true);
+
+        await fixture.ViewModel.PreparePaneCredentialsAsync(pane, settings, CancellationToken.None);
+
+        Assert.Empty(fixture.Prompts!.Prompts);
+        Assert.True(string.IsNullOrEmpty(pane.SshPasswordEncrypted));
+    }
+
+    private static async Task<(ServerProfileDto Pane, AppSettings Settings)> SharedPaneAsync(
+        SharedSessionConnectTests.Fixture fixture)
+    {
+        ServerProfileDto pane = (await fixture.Lookup.FindAsync(fixture.Shared.Profile.Id))!;
+
+        // As the split and the pane reconnect mark their copy: no question of its own.
+        pane.AllowCredentialPrompt = false;
+        AppSettings settings = fixture.Lookup.EffectiveSettingsFor(pane, await fixture.ConfigManager.LoadSettingsAsync());
+        return (pane, settings);
+    }
+
+    private static async Task<AppSettings> VaultSettingsAsync(SharedSessionConnectTests.Fixture fixture)
+    {
+        AppSettings settings = await fixture.ConfigManager.LoadSettingsAsync();
+        settings.UseExternalCredentialProvider = true;
+        return settings;
+    }
+
+    private static ServerProfileDto LocalPaneProfile(string? group) => new()
+    {
+        Id = "pane-profile",
+        DisplayName = "Pane box",
+        ConnectionType = "SSH",
+        RemoteServer = "pane.example.com",
+        RemotePort = DefaultPorts.Ssh,
+        Group = group,
+    };
+
     internal static ConnectionResult SignedIn() =>
         new(true, null, new SshSessionResult(new SshShellSession()));
 
@@ -379,6 +489,32 @@ public sealed class SharedSessionPasswordConnectTests : IDisposable
         {
             Calls++;
             return Task.FromResult<CredentialResult?>(result);
+        }
+    }
+
+    private sealed class RecordingCredentialProvider : ICredentialProvider
+    {
+        public CredentialResult? Result { get; init; }
+
+        public Exception? Exception { get; init; }
+
+        public string? LastUsername { get; private set; }
+
+        public string Name => "Recording";
+
+        public bool IsAvailable => true;
+
+        public Task<CredentialResult?> GetCredentialAsync(
+            string serverHost,
+            int port,
+            string? username,
+            string? title,
+            CancellationToken ct = default)
+        {
+            LastUsername = username;
+            return Exception is null
+                ? Task.FromResult(Result)
+                : Task.FromException<CredentialResult?>(Exception);
         }
     }
 

@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 
-using System.IO;
-using System.Text;
 using System.Windows;
 using Heimdall.App.Theming;
 using Heimdall.App.ViewModels.Dialogs;
@@ -28,8 +26,6 @@ namespace Heimdall.App.Views.Dialogs;
 /// </summary>
 public partial class SshFleetAuthorizedKeysDialog : Window
 {
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public SshFleetAuthorizedKeysDialog()
     {
         InitializeComponent();
@@ -69,7 +65,7 @@ public partial class SshFleetAuthorizedKeysDialog : Window
             return;
         }
 
-        File.WriteAllText(dlg.FileName, vm.BuildCsvReport(), Utf8NoBom);
+        vm.ExportReport(dlg.FileName, vm.BuildCsvReport());
     }
 
     private void OnExportMarkdownClick(object sender, RoutedEventArgs e)
@@ -90,7 +86,7 @@ public partial class SshFleetAuthorizedKeysDialog : Window
             return;
         }
 
-        File.WriteAllText(dlg.FileName, vm.BuildMarkdownReport(), Utf8NoBom);
+        vm.ExportReport(dlg.FileName, vm.BuildMarkdownReport());
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e)

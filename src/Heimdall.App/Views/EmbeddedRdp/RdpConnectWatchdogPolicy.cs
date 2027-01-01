@@ -142,9 +142,9 @@ internal static class RdpConnectWatchdogPolicy
             : Math.Clamp(configured, MinTimeoutMs, MaxTimeoutMs);
 
     /// <summary>
-    /// Resolves the Stage 2 watchdog budget applied once the credential-autofill
-    /// watcher proves the RDP stack is reachable and is blocked waiting on the
-    /// remote NLA credential prompt. A disabled watchdog stays disabled. Otherwise
+    /// Resolves the Stage 2 watchdog budget, applied when the credential-autofill
+    /// watcher starts or when the user is left to type the password. Neither proves
+    /// that the target is reachable. A disabled watchdog stays disabled. Otherwise
     /// the budget is the larger of the configured watchdog and the autofill timeout
     /// plus <see cref="CredentialWaitGraceMs"/>, clamped to
     /// [<see cref="MinTimeoutMs"/>, <see cref="MaxTimeoutMs"/>]. Total and

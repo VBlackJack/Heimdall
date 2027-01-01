@@ -85,7 +85,7 @@ public sealed class RemoteFileEditorSaveSendTests
         Assert.False(harness.Session.HasUnsentSave());
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task AFileStillBeingWritten_IsNotSentAndIsRetried()
     {
         using var harness = new Harness();

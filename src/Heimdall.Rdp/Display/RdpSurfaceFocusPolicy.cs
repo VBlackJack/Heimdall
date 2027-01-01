@@ -18,8 +18,8 @@ namespace Heimdall.Rdp.Display;
 
 /// <summary>
 /// Decides whether the embedded RDP surface may receive keyboard focus without
-/// stealing focus from hidden tabs, reconnect overlays, inactive windows, or
-/// credential autofill.
+/// stealing focus from hidden tabs, reconnect overlays, inactive windows,
+/// credential autofill, or another place the user is typing in.
 /// </summary>
 public static class RdpSurfaceFocusPolicy
 {
@@ -27,6 +27,8 @@ public static class RdpSurfaceFocusPolicy
         bool viewVisible,
         bool reconnectOverlayVisible,
         bool windowIsForeground,
-        bool autofillInFlight)
-        => viewVisible && !reconnectOverlayVisible && windowIsForeground && !autofillInFlight;
+        bool autofillInFlight,
+        bool keyboardElsewhere = false)
+        => viewVisible && !reconnectOverlayVisible && windowIsForeground && !autofillInFlight
+            && !keyboardElsewhere;
 }

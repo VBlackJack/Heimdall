@@ -32,4 +32,10 @@ public sealed record TunnelForwardedPortFailure(
     int LocalPort,
     string RemoteHost,
     int RemotePort,
-    DateTimeOffset OccurredAtUtc);
+    DateTimeOffset OccurredAtUtc)
+{
+    /// <summary>
+    /// True when the tunnel itself was lost, rather than the gateway failing to reach the target.
+    /// </summary>
+    public bool TunnelLost { get; init; }
+}

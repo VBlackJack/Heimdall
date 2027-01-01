@@ -25,6 +25,9 @@ public static class VaultIdlePolicy
 {
     private const long MillisecondsPerMinute = 60_000;
 
+    /// <summary>The longest gap, in poll intervals, that is still an ordinary late poll.</summary>
+    private const int OrdinaryGapPolls = 3;
+
     /// <summary>
     /// Whether the workspace should auto-lock for the given idle duration.
     /// </summary>
@@ -39,6 +42,36 @@ public static class VaultIdlePolicy
         }
 
         return idleMilliseconds >= thresholdMinutes * MillisecondsPerMinute;
+    }
+
+    /// <summary>
+    /// Whether the workspace should auto-lock because of what happened between two idle polls,
+    /// such as a sleep: the input that wakes the machine resets the system idle time, so the
+    /// current value alone says nothing about the hours before it.
+    /// </summary>
+    /// <param name="previousIdleMilliseconds">Idle duration measured at the previous poll.</param>
+    /// <param name="gapMilliseconds">Time elapsed since the previous poll.</param>
+    /// <param name="currentIdleMilliseconds">Idle duration measured now.</param>
+    /// <param name="pollMilliseconds">The normal interval between two polls.</param>
+    /// <param name="thresholdMinutes">The configured auto-lock threshold; 0 disables it.</param>
+    /// <returns><c>true</c> when auto-lock should fire.</returns>
+    public static bool ShouldLockAfterGap(
+        long previousIdleMilliseconds,
+        long gapMilliseconds,
+        long currentIdleMilliseconds,
+        long pollMilliseconds,
+        int thresholdMinutes)
+    {
+        // A gap within a few polls is ordinary timer jitter: the current idle time covers it.
+        if (thresholdMinutes <= 0 || gapMilliseconds <= OrdinaryGapPolls * pollMilliseconds)
+        {
+            return false;
+        }
+
+        // The idle stretch that ran before the latest input: what was already idle at the previous
+        // poll, plus the time since, minus what has elapsed since that input.
+        return previousIdleMilliseconds + gapMilliseconds - currentIdleMilliseconds
+            >= thresholdMinutes * MillisecondsPerMinute;
     }
 }
 

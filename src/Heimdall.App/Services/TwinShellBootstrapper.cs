@@ -14,12 +14,15 @@
  * limitations under the License.
  */
 
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using Heimdall.App.Logging;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Security.Vault;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -53,6 +56,11 @@ internal static class TwinShellBootstrapper
     private const string PruneHistoryStage = "TwinShell history prune";
     private const string SeedHashStage = "TwinShell seed fingerprint and hash";
     private const string ActionCountStage = "TwinShell action count";
+    private const string SeedRefreshStage = "TwinShell seed refresh";
+
+    // SQLite result codes SQLITE_CORRUPT and SQLITE_NOTADB.
+    private const int SqliteCorrupt = 11;
+    private const int SqliteNotADatabase = 26;
 
     /// <summary>
     /// Registers the store that makes the command history follow the vault in both directions, and
@@ -85,6 +93,8 @@ internal static class TwinShellBootstrapper
             builder.SetMinimumLevel(LogLevel.Warning);
             builder.AddProvider(new FileLoggerProvider(LogLevel.Warning));
         });
+
+        services.AddSingleton<CommandLibraryState>();
 
         // Memory cache (required by ActionRepository)
         services.AddMemoryCache();
@@ -138,14 +148,22 @@ internal static class TwinShellBootstrapper
     /// Ensures the database exists and seeds initial command data.
     /// Call once during application startup.
     /// </summary>
+    /// <remarks>
+    /// The library is optional and never stops the application: a database that cannot be
+    /// opened or read is recorded in <see cref="CommandLibraryState"/>, and a seed that cannot be
+    /// read leaves the stored catalogue for the next start to refresh.
+    /// </remarks>
     public static async Task InitializeAsync(IServiceProvider services)
     {
         using var scope = services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<TwinShellDbContext>();
 
-        await StartupStageTimer.RunAsync(EnsureCreatedStage, () => context.Database.EnsureCreatedAsync());
-        await StartupStageTimer.RunAsync(
-            SchemaUpgradeStage, () => SchemaUpgrader.UpgradeAsync(context, TwinShellSchema.Steps));
+        if (!await TryOpenDatabaseAsync(context))
+        {
+            scope.ServiceProvider.GetRequiredService<CommandLibraryState>().MarkUnavailable();
+            return;
+        }
+
         await PruneCommandHistoryAsync(scope.ServiceProvider);
 
         var repo = scope.ServiceProvider.GetRequiredService<IActionRepository>();
@@ -166,18 +184,40 @@ internal static class TwinShellBootstrapper
             return;
         }
 
-        var jsonFiles = Directory.GetFiles(seedDir, "*.json")
-            .Where(f => !Path.GetFileName(f).StartsWith('_'))
-            .OrderBy(f => f)
-            .ToArray();
-
         // The seed reaches a database whenever it differs from the one last applied, not
         // only on the first launch: see SystemSeedRefresher. The seed files are read only when
         // their metadata moved since the hash was taken, and then off the UI thread: reading all
         // of them on every launch cost seconds after an update or a reboot.
         var refresher = new SystemSeedRefresher(context);
-        var seedResolution = await StartupStageTimer.RunAsync(
-            SeedHashStage, () => new SeedHashResolver(refresher).ResolveAsync(jsonFiles));
+        var bodies = new ConcurrentDictionary<string, byte[]>();
+        var resolver = new SeedHashResolver(
+            refresher, path => bodies[path] = File.ReadAllBytes(path), SeedFileStamp.FromFileSystem);
+        string[] jsonFiles;
+        SeedHashResolution seedResolution;
+        try
+        {
+            jsonFiles = Directory.GetFiles(seedDir, "*.json")
+                .Where(f => !Path.GetFileName(f).StartsWith('_'))
+                .OrderBy(f => f)
+                .ToArray();
+            seedResolution = await StartupStageTimer.RunAsync(
+                SeedHashStage, () => resolver.ResolveAsync(jsonFiles));
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            // The resolver also reads and writes the database: that is not a seed read failure.
+            MarkDatabaseUnusable(scope.ServiceProvider, SeedHashStage, ex);
+            return;
+        }
+        catch (Exception ex)
+        {
+            // Type and code only: the message of a read failure carries the full path.
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"[TwinShell] Seed could not be read ({ex.GetType().Name} 0x{ex.HResult:X8}) - "
+                + "command library keeps what it holds");
+            return;
+        }
+
         var seedHash = seedResolution.Hash;
         Heimdall.Core.Logging.FileLogger.Info(
             seedResolution.ContentRead
@@ -185,13 +225,11 @@ internal static class TwinShellBootstrapper
                 : $"[TwinShell] Seed fingerprint unchanged: {jsonFiles.Length} files not read");
         if (seedResolution.MatchesApplied)
         {
-            var actionCount = await StartupStageTimer.RunAsync(ActionCountStage, () => repo.CountAsync());
-            Heimdall.Core.Logging.FileLogger.Info(
-                $"[TwinShell] Command library ready ({actionCount} actions)");
+            await LogCatalogueSizeAsync(scope.ServiceProvider, repo);
             return;
         }
 
-        var validActions = await ReadSeedActionsAsync(jsonFiles);
+        var validActions = await ReadSeedActionsAsync(jsonFiles, bodies);
 
         // An empty parse is a broken install, not an empty catalogue: applying it would delete
         // every shipped action.
@@ -211,13 +249,81 @@ internal static class TwinShellBootstrapper
             Heimdall.Core.Logging.FileLogger.Info(
                 $"[TwinShell] Seed applied from {jsonFiles.Length} files: {result.Inserted} inserted, "
                 + $"{result.Updated} updated, {result.Removed} removed, {result.Retired} retired, "
-                + $"{result.FavoritesRemoved} orphan favorite(s) removed");
+                + $"{result.FavoritesRemoved} orphan favorite(s) removed, "
+                + $"{result.Shadowed} kept as the operator's own copy");
+        }
+        catch (Exception ex) when (IsDatabaseDamage(ex))
+        {
+            // The refresh reads the whole table, so damaged pages are met here when the seed changed.
+            MarkDatabaseUnusable(scope.ServiceProvider, SeedRefreshStage, ex);
         }
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Error(
                 "[TwinShell] Seed refresh failed and was rolled back; the previous catalogue is kept", ex);
         }
+    }
+
+    // Only damage turns the library off after a failed refresh: a duplicate seed id or a short
+    // lock rolls back and leaves a catalogue that still opens.
+    private static bool IsDatabaseDamage(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqliteException { SqliteErrorCode: SqliteCorrupt or SqliteNotADatabase })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Creates or upgrades the database. False when that fails; the file is left where it is.
+    /// </summary>
+    private static async Task<bool> TryOpenDatabaseAsync(TwinShellDbContext context)
+    {
+        try
+        {
+            await StartupStageTimer.RunAsync(EnsureCreatedStage, () => context.Database.EnsureCreatedAsync());
+            await StartupStageTimer.RunAsync(
+                SchemaUpgradeStage, () => SchemaUpgrader.UpgradeAsync(context, TwinShellSchema.Steps));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Heimdall.Core.Logging.FileLogger.Error(
+                "[TwinShell] The command library database could not be opened or upgraded; "
+                + "starting without the library", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Logs how many actions the catalogue holds. The count scans the table, so it is where a
+    /// database with a readable schema and damaged pages is first found out.
+    /// </summary>
+    private static async Task LogCatalogueSizeAsync(IServiceProvider services, IActionRepository repo)
+    {
+        try
+        {
+            var actionCount = await StartupStageTimer.RunAsync(ActionCountStage, () => repo.CountAsync());
+            Heimdall.Core.Logging.FileLogger.Info(
+                $"[TwinShell] Command library ready ({actionCount} actions)");
+        }
+        catch (DbException ex)
+        {
+            MarkDatabaseUnusable(services, ActionCountStage, ex);
+        }
+    }
+
+    private static void MarkDatabaseUnusable(IServiceProvider services, string stage, Exception ex)
+    {
+        Heimdall.Core.Logging.FileLogger.Error(
+            $"[TwinShell] The command library database failed during {stage}; "
+            + "starting without the library", ex);
+        services.GetRequiredService<CommandLibraryState>().MarkUnavailable();
     }
 
     /// <summary>
@@ -237,7 +343,19 @@ internal static class TwinShellBootstrapper
     /// a file left by an older build still carries the old string.
     /// </para>
     /// </remarks>
-    internal static async Task<List<ActionModel>> ReadSeedActionsAsync(IReadOnlyCollection<string> files)
+    internal static Task<List<ActionModel>> ReadSeedActionsAsync(IReadOnlyCollection<string> files)
+        => ReadSeedActionsAsync(files, new Dictionary<string, byte[]>());
+
+    /// <summary>
+    /// Same as <see cref="ReadSeedActionsAsync(IReadOnlyCollection{string})"/>, parsing the
+    /// bytes in <paramref name="bodies"/> for the files it holds.
+    /// </summary>
+    /// <remarks>
+    /// Startup passes the bytes it hashed: a second read that failed would skip the file, retire
+    /// its action and still record the hash of the complete folder.
+    /// </remarks>
+    internal static async Task<List<ActionModel>> ReadSeedActionsAsync(
+        IReadOnlyCollection<string> files, IReadOnlyDictionary<string, byte[]> bodies)
     {
         var options = JsonOptionsHelper.CaseInsensitive;
         var validActions = new List<ActionModel>(files.Count);
@@ -246,7 +364,18 @@ internal static class TwinShellBootstrapper
         {
             try
             {
-                var json = await File.ReadAllTextAsync(file);
+                string json;
+                if (bodies.TryGetValue(file, out byte[]? body))
+                {
+                    // A reader, not Encoding.GetString: it consumes the byte order mark.
+                    using var reader = new StreamReader(new MemoryStream(body, writable: false));
+                    json = await reader.ReadToEndAsync();
+                }
+                else
+                {
+                    json = await File.ReadAllTextAsync(file);
+                }
+
                 if (json.Length > Heimdall.Core.Configuration.AppConstants.MaxSeedFileSizeBytes) continue;
 
                 var action = JsonSerializer.Deserialize<ActionModel>(json, options);
@@ -333,11 +462,12 @@ internal static class TwinShellBootstrapper
 
         private static UserSettings MapSettings(Heimdall.Core.Configuration.AppSettings s) => new()
         {
-            GitRemoteUrl = s.CmdLibGitSyncUrl,
+            // Trimmed here too, for the values stored before Save trimmed them.
+            GitRemoteUrl = s.CmdLibGitSyncUrl?.Trim(),
             // Vault-aware read: v2 token when unlocked, legacy DPAPI when no vault,
             // null (Git deferred) when a v2 token is encountered while locked.
             GitAccessToken = GitTokenReader.Decrypt(s.CmdLibGitSyncToken),
-            GitBranch = s.CmdLibGitSyncBranch,
+            GitBranch = s.CmdLibGitSyncBranch?.Trim() ?? string.Empty,
             GitUserName = s.CmdLibGitSyncAuthorName,
             GitUserEmail = s.CmdLibGitSyncAuthorEmail,
             GitSyncOnStartup = s.CmdLibGitSyncOnStartup,

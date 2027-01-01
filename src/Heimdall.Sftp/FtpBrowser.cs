@@ -1476,6 +1476,27 @@ public sealed class FtpBrowser
             return true;
         }
 
+        // What the next connection would refuse on the pin is refused now: offering to trust it
+        // would give one connection and then a refusal nothing the user did explains.
+        FtpsCertificateRejectionReason? firstUseFailure = FindNonOverridableFailure(
+            certificate2,
+            chain,
+            FtpsCertificateSource.UserConfirmed);
+        if (firstUseFailure is not null)
+        {
+            throw new FtpsCertificateRejectedException(
+                host,
+                port,
+                fingerprint,
+                null,
+                firstUseFailure.Value,
+                $"FTPS certificate failed non-overridable validity checks: {validationErrors}")
+            {
+                NotBefore = entry.NotBefore,
+                NotAfter = entry.NotAfter,
+            };
+        }
+
         var prompt = new FtpsCertificatePrompt(
             host,
             port,
@@ -1522,19 +1543,8 @@ public sealed class FtpBrowser
         FtpsCertificateSource source,
         bool isSessionPin)
     {
-        if (policyErrors == SslPolicyErrors.None)
-        {
-            return;
-        }
-
-        var now = DateTimeOffset.UtcNow;
-        bool outsideValidityPeriod =
-            now < certificate.NotBefore.ToUniversalTime()
-            || now > certificate.NotAfter.ToUniversalTime();
-        bool hasNonOverridableChainError = chain?.ChainStatus.Any(
-            status => IsNonOverridableChainError(status.Status, source)) == true;
-
-        if (!outsideValidityPeriod && !hasNonOverridableChainError)
+        if (policyErrors == SslPolicyErrors.None
+            || FindNonOverridableFailure(certificate, chain, source) is null)
         {
             return;
         }
@@ -1549,6 +1559,27 @@ public sealed class FtpBrowser
         {
             IsSessionPin = isSessionPin,
         };
+    }
+
+    /// <summary>
+    /// What refuses a certificate the system does not trust, whatever the user answers; null when
+    /// nothing does. Shared by the first-use check and the pinned check, so both agree.
+    /// </summary>
+    private static FtpsCertificateRejectionReason? FindNonOverridableFailure(
+        X509Certificate2 certificate,
+        X509Chain? chain,
+        FtpsCertificateSource source)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (now < certificate.NotBefore.ToUniversalTime()
+            || now > certificate.NotAfter.ToUniversalTime())
+        {
+            return FtpsCertificateRejectionReason.OutsideValidityPeriod;
+        }
+
+        return chain?.ChainStatus.Any(status => IsNonOverridableChainError(status.Status, source)) == true
+            ? FtpsCertificateRejectionReason.NonOverridableChainError
+            : null;
     }
 
     /// <summary>

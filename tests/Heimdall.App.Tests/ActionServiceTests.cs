@@ -41,13 +41,28 @@ public sealed class ActionServiceTests
     }
 
     [Fact]
-    public async Task CreateActionAsync_MixedExamplesAboveCap_Throws()
+    public async Task CreateActionAsync_ExamplesAboveCapOnlyInTotal_Succeeds()
+    {
+        var repository = new RecordingActionRepository();
+        ActionService service = CreateService(repository);
+        ActionModel action = CreateAction(
+            bothExamples: ValidationConstants.MaxActionExamplesCount,
+            windowsExamples: ValidationConstants.MaxActionExamplesCount,
+            linuxExamples: ValidationConstants.MaxActionExamplesCount);
+
+        await service.CreateActionAsync(action);
+
+        Assert.Single(repository.AddedActions);
+    }
+
+    [Fact]
+    public async Task CreateActionAsync_LinuxExamplesAboveCap_Throws()
     {
         ActionService service = CreateService();
         ActionModel action = CreateAction(
-            bothExamples: 6,
+            bothExamples: 0,
             windowsExamples: 0,
-            linuxExamples: 5);
+            linuxExamples: ValidationConstants.MaxActionExamplesCount + 1);
 
         ArgumentException exception = await Assert.ThrowsAsync<ArgumentException>(
             () => service.CreateActionAsync(action));

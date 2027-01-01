@@ -279,6 +279,7 @@ public sealed class SessionWindowService : ISessionWindowService
         var localizer = vm.GetLocalizer();
         _showFloatingWindow(session, localizer);
         HoldNewWindowsWhileLocked();
+        vm.Connection.NotifyDetachedSessionsChanged();
 
         FileLogger.Info(
             string.Format(localizer["LogSessionDetached"], LogIdentity.Session(session.ServerId)));

@@ -116,29 +116,38 @@ public partial class EmbeddedSshView
                 return;
             }
 
-            SetHealthProgressEnabled(true);
+            // A disabled bar says there is no value; an enabled one at zero reads as an idle server.
+            CpuProgressBar.IsEnabled = data.CpuRead;
+            RamProgressBar.IsEnabled = data.MemoryRead;
+            DiskProgressBar.IsEnabled = data.DiskRead;
             CpuProgressBar.Value = data.CpuPercent;
-            CpuPercentText.Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                L("HealthPanelCpuFormat"),
-                data.CpuPercent);
+            CpuPercentText.Text = data.CpuRead
+                ? string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    L("HealthPanelCpuFormat"),
+                    data.CpuPercent)
+                : L("HealthPanelMetricUnavailable");
 
             double ramPercent = data.MemTotalMb > 0
                 ? (double)data.MemUsedMb / data.MemTotalMb * 100.0
                 : 0;
             RamProgressBar.Value = ramPercent;
-            RamDetailText.Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                L("HealthPanelRamFormat"),
-                data.MemUsedMb,
-                data.MemTotalMb);
+            RamDetailText.Text = data.MemoryRead
+                ? string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    L("HealthPanelRamFormat"),
+                    data.MemUsedMb,
+                    data.MemTotalMb)
+                : L("HealthPanelMetricUnavailable");
 
             DiskProgressBar.Value = data.DiskPercent;
-            DiskDetailText.Text = string.Format(
-                System.Globalization.CultureInfo.CurrentCulture,
-                L("HealthPanelDiskFormat"),
-                data.DiskUsed,
-                data.DiskTotal);
+            DiskDetailText.Text = data.DiskRead
+                ? string.Format(
+                    System.Globalization.CultureInfo.CurrentCulture,
+                    L("HealthPanelDiskFormat"),
+                    data.DiskUsed,
+                    data.DiskTotal)
+                : L("HealthPanelMetricUnavailable");
 
             if (!string.IsNullOrWhiteSpace(data.Uptime))
             {

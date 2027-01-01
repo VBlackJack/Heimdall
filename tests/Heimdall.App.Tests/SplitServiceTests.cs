@@ -2155,6 +2155,163 @@ public sealed class SplitServiceTests : IDisposable
         return (CancellationToken)method!.Invoke(_sut, new object[] { session })!;
     }
 
+    // ── Pane credentials ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task SplitSessionWithServerAsync_PreparesThePaneCredentialsBeforeDispatch()
+    {
+        RecordingConnectionService connectionService = new(stateMachine: _connectionSm);
+        SplitService sut = CreateSplitService(connectionService);
+        (SessionTabViewModel session, SessionPaneModel pane) = await SeedSshSplitAsync(sut);
+        List<string> order = RecordPaneCredentials(sut, vaultFailure: null, out List<ConnectionResult> settled);
+
+        await sut.SplitSessionWithServerAsync(session, "ssh-server", SplitOrientation.Vertical, pane.PaneId);
+
+        Assert.Equal(["hello", "credentials"], order);
+        Assert.Equal("sealed-by-vault", connectionService.LastServer?.SshPasswordEncrypted);
+        Assert.False(connectionService.LastServer!.AllowCredentialPrompt);
+        Assert.False(Assert.Single(settled).Success);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconnectPaneAsync_PreparesThePaneCredentialsBeforeDispatch(bool automatic)
+    {
+        RecordingConnectionService connectionService = new(stateMachine: _connectionSm);
+        SplitService sut = CreateSplitService(connectionService);
+        (SessionTabViewModel session, SessionPaneModel pane) = await SeedSshSplitAsync(sut);
+        List<string> order = RecordPaneCredentials(sut, vaultFailure: null, out List<ConnectionResult> settled);
+
+        await sut.ReconnectPaneAsync(session, pane.PaneId, automatic ? new BackgroundPromptRecorder() : null);
+
+        Assert.Equal(["hello", "credentials"], order);
+        Assert.Equal("sealed-by-vault", connectionService.LastServer?.SshPasswordEncrypted);
+        Assert.Single(settled);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaneConnection_WhenItFails_RepeatsTheVaultFailureAfterTheConnectError(bool reconnect)
+    {
+        RecordingConnectionService connectionService = new(stateMachine: _connectionSm);
+        SplitService sut = CreateSplitService(connectionService);
+        (SessionTabViewModel session, SessionPaneModel pane) = await SeedSshSplitAsync(sut);
+        RecordPaneCredentials(sut, vaultFailure: "vault timed out", out _);
+        List<string> statuses = [];
+        sut.SetStatusText = statuses.Add;
+
+        if (reconnect)
+        {
+            await sut.ReconnectPaneAsync(session, pane.PaneId);
+        }
+        else
+        {
+            await sut.SplitSessionWithServerAsync(session, "ssh-server", SplitOrientation.Vertical, pane.PaneId);
+        }
+
+        Assert.Equal("vault timed out", statuses[^1]);
+    }
+
+    // The user's refusal is the cause of that failure, not the vault: its message stays.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaneConnection_WhenDeclined_KeepsTheDeclinedMessageAfterAVaultFailure(bool reconnect)
+    {
+        RecordingConnectionService connectionService = new(
+            failureResult: new ConnectionResult(false, "declined by the user", null, Declined: true),
+            stateMachine: _connectionSm);
+        SplitService sut = CreateSplitService(connectionService);
+        (SessionTabViewModel session, SessionPaneModel pane) = await SeedSshSplitAsync(sut);
+        RecordPaneCredentials(sut, vaultFailure: "vault timed out", out _);
+        List<string> statuses = [];
+        sut.SetStatusText = statuses.Add;
+
+        if (reconnect)
+        {
+            await sut.ReconnectPaneAsync(session, pane.PaneId);
+        }
+        else
+        {
+            await sut.SplitSessionWithServerAsync(session, "ssh-server", SplitOrientation.Vertical, pane.PaneId);
+        }
+
+        Assert.Equal("declined by the user", statuses[^1]);
+    }
+
+    // ── A split attempt that throws ──────────────────────────────────────
+
+    [Fact]
+    public async Task SplitSessionWithServerAsync_WhenTheConnectionThrows_LeavesNoPaneOnTheLoadingOverlay()
+    {
+        SplitService sut = CreateSplitService(new ThrowingConnectionService(new InvalidOperationException("boom")));
+        await _configManager.SaveServersAsync(new List<ServerProfileDto>
+        {
+            new() { Id = "server-1", DisplayName = "Server 1", ConnectionType = "RDP" }
+        });
+        SessionPaneModel primary = MakePane(paneId: "primary", serverId: "primary-runtime", connectionType: "SSH");
+        primary.HostControl = new DisposableHost();
+        SessionTabViewModel session = new() { RootContent = primary };
+        sut.ActiveSessionsProvider = () => new ObservableCollection<SessionTabViewModel> { session };
+
+        await sut.SplitSessionWithServerAsync(session, "server-1", SplitOrientation.Vertical, primary.PaneId);
+
+        SessionPaneModel added = Assert.Single(
+            SplitTreeHelper.EnumerateLeaves(session.RootContent),
+            leaf => leaf.PaneId != primary.PaneId);
+        Assert.Null(added.HostControl);
+        Assert.True(added.HasFailureDetails);
+        Assert.Equal(SessionStatusTokens.Error, added.Status);
+    }
+
+    private async Task<(SessionTabViewModel Session, SessionPaneModel Pane)> SeedSshSplitAsync(SplitService sut)
+    {
+        await _configManager.SaveServersAsync(new List<ServerProfileDto>
+        {
+            new() { Id = "ssh-server", DisplayName = "SSH server", ConnectionType = "SSH" }
+        });
+        SessionPaneModel pane = MakePane(paneId: "pane-1", serverId: "old-session", connectionType: "SSH");
+        pane.OriginalServerId = "ssh-server";
+        pane.HostControl = new DisposableHost();
+        SessionTabViewModel session = new() { RootContent = pane };
+        ObservableCollection<SessionTabViewModel> activeSessions = [session];
+        sut.ActiveSessionsProvider = () => activeSessions;
+        return (session, pane);
+    }
+
+    // The settings do not require Windows Hello by default, so the gate is switched on here: its
+    // place before the lookup is what the recorded order shows.
+    private List<string> RecordPaneCredentials(
+        SplitService sut,
+        string? vaultFailure,
+        out List<ConnectionResult> settled)
+    {
+        List<string> order = [];
+        List<ConnectionResult> results = [];
+        settled = results;
+        _configManager.MergeSettingAsync(settings => settings.RequireWindowsHelloOnConnect = true)
+            .GetAwaiter()
+            .GetResult();
+        sut.EnsureWindowsHello = (_, _) =>
+        {
+            order.Add("hello");
+            return Task.FromResult(true);
+        };
+        sut.PreparePaneCredentials = (server, _, _) =>
+        {
+            order.Add("credentials");
+            server.SshPasswordEncrypted = "sealed-by-vault";
+            return Task.FromResult(new PaneCredentials(vaultFailure, result =>
+            {
+                results.Add(result);
+                return Task.CompletedTask;
+            }));
+        };
+        return order;
+    }
+
     private SplitService CreateSplitService(IConnectionService connectionService)
         => CreateSplitService(connectionService, new FakeEmbeddedSessionManager());
 

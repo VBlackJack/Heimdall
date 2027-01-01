@@ -57,6 +57,17 @@ public sealed class EmbeddedSftpEditingStatusSourcePinTests
     }
 
     [Fact]
+    public void ABinaryFile_LeavesTheLoadingStatusBeforeTheDownloadQuestion()
+    {
+        SourceStatements.AssertStatementChain(
+            Edit(),
+            "try",
+            Flatten("if (!useSudo)"),
+            Flatten("if (openedImplicitly && BinaryFileSniffer.LooksBinary(localPath))"),
+            Flatten(ReadyInline + "await OfferDownloadForBinaryFileAsync(file);return;"));
+    }
+
+    [Fact]
     public void TheInlineOpen_ShowsLoadingFirstAndNotEditing()
     {
         SourceStatements.AssertStatementChain(Edit(), Flatten("try{" + LoadingInline));

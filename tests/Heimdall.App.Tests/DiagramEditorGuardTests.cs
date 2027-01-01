@@ -133,6 +133,42 @@ public sealed class DiagramEditorGuardTests
     }
 
     /// <summary>
+    /// A Discard answer throws the work away, so its draft goes once the document is really
+    /// left: never before the new one is read, so a cancelled dialog keeps it.
+    /// </summary>
+    [Fact]
+    public void LeavingADocumentAfterDiscard_RemovesItsDraft()
+    {
+        const string discard = "DiscardAbandonedDraft(abandonsEdits, abandonedPath);";
+        const string openFile = "if (!TryOpenFile(path)) return;";
+        const string readTemplate = "var xml = template.TryRead();";
+
+        string open = Logic(ViewFile, OpenDocumentMember);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(open, discard),
+            "opening another file after Discard keeps the draft of the discarded diagram");
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(open, openFile), "the file is no longer read first");
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(open, DraftRecoveryStatement),
+            "opening a document does not offer the draft left for it");
+        Assert.True(
+            open.IndexOf(openFile, StringComparison.Ordinal) < open.IndexOf(discard, StringComparison.Ordinal)
+                && open.IndexOf(discard, StringComparison.Ordinal)
+                    < open.IndexOf(DraftRecoveryStatement, StringComparison.Ordinal),
+            "the draft must go after the file is read and before a recovery is offered");
+
+        string template = Logic(ViewFile, ApplyTemplateMember);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(template, discard),
+            "applying a template after Discard keeps the draft of the discarded diagram");
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(template, readTemplate), "the template is no longer read first");
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(template, PersistDraftStatement),
+            "applying a template does not write its draft");
+        Assert.True(
+            template.IndexOf(readTemplate, StringComparison.Ordinal) < template.IndexOf(discard, StringComparison.Ordinal)
+                && template.IndexOf(discard, StringComparison.Ordinal)
+                    < template.IndexOf(PersistDraftStatement, StringComparison.Ordinal),
+            "the draft must go after the template is read and before the new one is written");
+    }
+
+    /// <summary>
     /// Any entry point that marks the document dirty without waiting for a
     /// draw.io autosave event must write its recovery draft immediately.
     /// </summary>

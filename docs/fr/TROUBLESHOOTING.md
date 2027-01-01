@@ -198,6 +198,8 @@ Lorsque le remplissage automatique échoue silencieusement, activez la journalis
 
 **Mode Externe sous Windows 11** : l'invite de mstsc.exe est dessinée par `CredentialUIBroker` et son titre est toujours "Sécurité Windows", sans le nom de la machine. Heimdall ne peut pas savoir pour quelle machine elle est affichée (cela peut aussi être la passerelle RD) et vous la laisse donc : le journal indique `host-title-mismatch`, ou `host-name-not-whole` quand le nom de la machine n'est qu'un morceau du titre. `owner-unknown` et `owned-by-another-process` signifient que le titre nommait la machine, mais que l'invite n'a pas pu être rattachée à ce mstsc.exe. Le mot de passe enregistré parvient toujours à mstsc.exe par l'entrée Windows, sauf quand Credential Guard en interdit l'usage.
 
+**Profil avec une passerelle RD** : Heimdall ne surveille pas l'invite de cette session, en mode embarqué comme en mode externe, car elle peut être celle de la passerelle alors que le mot de passe enregistré est celui du serveur. Aucune des raisons ci-dessus n'est journalisée pour elle ; le journal indique `RDP prompts left to the user`. Saisissez vous-même le mot de passe de la passerelle. Le guide de sécurité indique la seule limite de cette règle.
+
 **Fichiers** : `CredentialAutofill.cs` - `GetVisibleWindows()`, `InjectPassword()`
 
 ---
@@ -704,7 +706,7 @@ Avant de diagnostiquer la connectivité, vérifiez que TFTP est activé dans Par
 
 **Solution** :
 1. Exécuter Heimdall en tant qu'administrateur si TFTP est nécessaire
-2. Le serveur HTTP (port 8080) démarre sans élévation, mais n'écoute alors que sur localhost : Windows n'accorde l'écoute sur toutes les interfaces qu'à un processus élevé, ou à un utilisateur titulaire d'une ACL d'URL (`netsh http add urlacl url=http://+:8080/ user=<utilisateur>`, à exécuter une fois en administrateur). Le journal du partage indique alors "localhost-only fallback"
+2. Le serveur HTTP (port 8080) démarre sans élévation, mais n'écoute alors que sur localhost : Windows n'accorde l'écoute sur toutes les interfaces qu'à un processus élevé, ou à un utilisateur titulaire d'une ACL d'URL (`netsh http add urlacl url=http://+:8080/ user=<utilisateur>`, à exécuter une fois en administrateur). Heimdall dit alors que seul ce PC peut atteindre le partage et affiche la commande pour le port utilisé ; le journal du partage indique "localhost-only fallback"
 3. Sans élévation, TFTP n'est pas disponible (restriction de sécurité Windows)
 
 **Fichiers** : `Services/EphemeralFileServer.cs`

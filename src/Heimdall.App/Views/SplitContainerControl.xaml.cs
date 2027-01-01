@@ -42,6 +42,7 @@ public partial class SplitContainerControl : UserControl
         Unloaded += OnUnloaded;
         Splitter.DragCompleted += OnSplitterDragCompleted;
         Splitter.MouseDoubleClick += OnSplitterDoubleClick;
+        Splitter.KeyUp += OnSplitterKeyUp;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -258,6 +259,29 @@ public partial class SplitContainerControl : UserControl
         // A click, or the second press of a double-click, completes a drag with no movement: it
         // is not a drag and must not overwrite the ratio (the double-click handler sets it).
         if (e.Canceled || (e.HorizontalChange == 0 && e.VerticalChange == 0)) return;
+
+        SaveSplitterRatio();
+    }
+
+    /// <summary>
+    /// A splitter moved with the arrow keys resizes at once and completes no drag, so the key
+    /// release is where its position is saved. Only the keys along the resize axis move it.
+    /// </summary>
+    private void OnSplitterKeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (!IsLoaded || _model is null) return;
+
+        bool movesSplitter = _model.Orientation == SplitOrientation.Horizontal
+            ? e.Key is System.Windows.Input.Key.Up or System.Windows.Input.Key.Down
+            : e.Key is System.Windows.Input.Key.Left or System.Windows.Input.Key.Right;
+        if (!movesSplitter) return;
+
+        SaveSplitterRatio();
+    }
+
+    private void SaveSplitterRatio()
+    {
+        if (_model is null) return;
 
         // The splitter shows a preview while dragging and applies the move on release, just
         // before this handler, as star lengths. No layout pass has run since, so ActualWidth and

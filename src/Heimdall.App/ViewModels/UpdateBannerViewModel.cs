@@ -26,8 +26,8 @@ namespace Heimdall.App.ViewModels;
 
 /// <summary>
 /// Drives the non-modal "update available" banner. Performs a throttled startup
-/// check and exposes the three banner actions. v1 only notifies and opens the
-/// release page; downloading/launching an installer is a later iteration.
+/// check and exposes the banner actions. A copy the installer did not register is
+/// told about a newer release and pointed at its page, without an install action.
 /// </summary>
 public partial class UpdateBannerViewModel : ObservableObject
 {
@@ -44,7 +44,12 @@ public partial class UpdateBannerViewModel : ObservableObject
     private string _releaseUrl = string.Empty;
 
     // The update found by the startup check; drives the download-and-install action.
+    // Null when the offered release cannot be installed in place.
     private UpdateInfo? _availableUpdate;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsInstallOffered))]
+    private bool _canInstall;
 
     [ObservableProperty]
     private bool _isBannerVisible;
@@ -120,8 +125,14 @@ public partial class UpdateBannerViewModel : ObservableObject
     /// <summary>True when the banner is offering an update, which is its ordinary use.</summary>
     public bool IsUpdateOffer => !IsOutcomeNotice;
 
-    partial void OnIsOutcomeNoticeChanged(bool value) =>
+    partial void OnIsOutcomeNoticeChanged(bool value)
+    {
         OnPropertyChanged(nameof(IsUpdateOffer));
+        OnPropertyChanged(nameof(IsInstallOffered));
+    }
+
+    /// <summary>True when the offered release can be installed from the banner.</summary>
+    public bool IsInstallOffered => IsUpdateOffer && CanInstall;
 
     public UpdateBannerViewModel(
         IUpdateService updateService,
@@ -255,20 +266,23 @@ public partial class UpdateBannerViewModel : ObservableObject
 
         await PersistLastCheckAsync();
 
-        if (result.Status != UpdateCheckStatus.UpdateAvailable || result.Update is null)
-        {
-            return;
-        }
-
-        var version = result.Update.Version;
-        if (IsSkipped(version, settings.UpdateSkippedVersion))
+        // A release that only lacks its installer or checksum stays silent for an installed
+        // copy: publication is often still under way, and the next check offers it.
+        UpdateInfo? installable = result.Status == UpdateCheckStatus.UpdateAvailable ? result.Update : null;
+        ReleaseRef? manualOnly =
+            result.Status == UpdateCheckStatus.UpdateNotInstallable && result.IsCopyNotInstalled
+                ? result.Release
+                : null;
+        if ((installable?.Version ?? manualOnly?.Version) is not { } version
+            || IsSkipped(version, settings.UpdateSkippedVersion))
         {
             return;
         }
 
         _candidateVersion = version;
-        _releaseUrl = result.Update.ReleaseUrl;
-        _availableUpdate = result.Update;
+        _releaseUrl = installable?.ReleaseUrl ?? manualOnly!.HtmlUrl;
+        _availableUpdate = installable;
+        CanInstall = installable is not null;
         // Plain fields: no generated notification, so bound controls must be told explicitly.
         DownloadAndInstallCommand.NotifyCanExecuteChanged();
         ViewReleaseCommand.NotifyCanExecuteChanged();
@@ -279,7 +293,15 @@ public partial class UpdateBannerViewModel : ObservableObject
         // failed attempt showed the failure text and a Dismiss button, with every offer
         // affordance collapsed: the offer for the very version that failed was swallowed.
         IsOutcomeNotice = false;
-        SetBannerStatus(null);
+        if (installable is null)
+        {
+            SetBannerStatus("SettingsUpdateStatusNotInstallable", version.ToString());
+        }
+        else
+        {
+            SetBannerStatus(null);
+        }
+
         IsBannerVisible = true;
     }
 

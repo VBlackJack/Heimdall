@@ -56,6 +56,8 @@ La référence actuelle pour la suite complète est :
 dotnet test Heimdall.slnx --no-build
 ```
 
+Les tests de la page du terminal ont besoin de Node.js dans le `PATH` ; sans lui, ils sont ignorés en local et échouent en CI.
+
 Mesuré le 2026-09-17 : 12 833 tests sur les huit assemblages, tous réussis,
 aucun ignoré. C'est une observation datée et non une cible ; elle sert à repérer
 une exécution qui aurait perdu un assemblage entier.
@@ -249,7 +251,7 @@ flèches comprises dans le refus. `scripts/NotesTypographyGuard.ps1` y fait auto
 ## Localisation et i18n
 
 L'interface existe en anglais, en français et en espagnol. Chaque catalogue sous
-`locales/` porte les mêmes 7 700+ clés, et `LocaleCatalogueParityTests` l'impose dans
+`locales/` porte les mêmes 7 800+ clés, et `LocaleCatalogueParityTests` l'impose dans
 les deux sens et sur les paramètres de format. Ajouter une langue fait l'objet d'une
 liste de contrôle dans [CONTRIBUTING.fr.md](../../CONTRIBUTING.fr.md).
 
@@ -328,7 +330,7 @@ Les références de paquets sont verrouillées : `Directory.Build.props` active
 `RestorePackagesWithLockFile` et la CI restaure avec `--locked-mode` ; un
 changement de paquet doit donc committer le `packages.lock.json` régénéré de
 chaque projet concerné. Les mises à jour de dépendances arrivent par Dependabot,
-en pull requests vers `dev` : NuGet chaque semaine (cinq ouvertes au plus ;
+en pull requests vers la branche par défaut (`master`) : NuGet chaque semaine (cinq ouvertes au plus ;
 correctifs `Microsoft.*` et `System.*` groupés ; versions majeures retenues pour
 `wix` (l'outil en ligne de commande WiX), `WixToolset.*`, JsonSchema.Net,
 Xunit.StaFact, et `Microsoft.*`/`System.*` jusqu'au passage à .NET 11 ;

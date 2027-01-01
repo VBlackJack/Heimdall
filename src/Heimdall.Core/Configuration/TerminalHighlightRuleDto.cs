@@ -34,6 +34,17 @@ public sealed class TerminalHighlightRuleDto
     public bool Enabled { get; set; } = true;
 }
 
+/// <summary>Why a highlight rule's pattern is refused; the interface words it.</summary>
+public enum TerminalHighlightRuleRefusal
+{
+    None,
+    Empty,
+    TooLong,
+    Unsafe,
+    Timeout,
+    Syntax
+}
+
 /// <summary>
 /// Default rules, validation, and safe serialization for terminal log highlighting.
 /// </summary>
@@ -112,24 +123,28 @@ public static class TerminalHighlightRuleDefaults
     /// <summary>
     /// Validates a highlight rule's regex pattern syntax and length bounds.
     /// </summary>
-    public static bool TryValidateRule(string? pattern, out string? errorMessage)
+    public static bool TryValidateRule(string? pattern, out TerminalHighlightRuleRefusal refusal)
+        => TryValidateRule(pattern, out refusal, out _);
+
+    /// <param name="syntaxError">What .NET says of a pattern it cannot read; set for <see cref="TerminalHighlightRuleRefusal.Syntax"/> only.</param>
+    public static bool TryValidateRule(string? pattern, out TerminalHighlightRuleRefusal refusal, out string? syntaxError)
     {
-        errorMessage = null;
+        syntaxError = null;
         if (string.IsNullOrWhiteSpace(pattern))
         {
-            errorMessage = "Pattern is required.";
+            refusal = TerminalHighlightRuleRefusal.Empty;
             return false;
         }
 
         if (pattern.Length > MaxPatternLength)
         {
-            errorMessage = $"Pattern must be at most {MaxPatternLength} characters.";
+            refusal = TerminalHighlightRuleRefusal.TooLong;
             return false;
         }
 
         if (HasUnsafeRegexConstruct(pattern))
         {
-            errorMessage = "Pattern contains nested quantifiers or backreferences that may stall terminal rendering.";
+            refusal = TerminalHighlightRuleRefusal.Unsafe;
             return false;
         }
 
@@ -137,16 +152,18 @@ public static class TerminalHighlightRuleDefaults
         {
             var regex = new Regex(pattern, RegexOptions.None, ValidationTimeout);
             _ = regex.IsMatch("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!");
+            refusal = TerminalHighlightRuleRefusal.None;
             return true;
         }
         catch (RegexMatchTimeoutException)
         {
-            errorMessage = "Pattern exceeded the validation timeout and may stall terminal rendering.";
+            refusal = TerminalHighlightRuleRefusal.Timeout;
             return false;
         }
         catch (ArgumentException ex)
         {
-            errorMessage = ex.Message;
+            refusal = TerminalHighlightRuleRefusal.Syntax;
+            syntaxError = ex.Message;
             return false;
         }
     }
@@ -303,8 +320,17 @@ public static class TerminalHighlightRuleDefaults
     /// </summary>
     public static IReadOnlyList<TerminalHighlightRuleDto> ResolveEffectiveRules(
         IReadOnlyList<TerminalHighlightRuleDto>? configured)
+        => ResolveEffectiveRules(configured, emptiedByUser: false);
+
+    /// <summary>
+    /// The same, telling an empty list the user emptied, which means no rule, from one never
+    /// configured. A list that holds rules is used whatever <paramref name="emptiedByUser"/> says.
+    /// </summary>
+    public static IReadOnlyList<TerminalHighlightRuleDto> ResolveEffectiveRules(
+        IReadOnlyList<TerminalHighlightRuleDto>? configured,
+        bool emptiedByUser)
     {
-        var source = configured is { Count: > 0 } ? configured : CreateDefaultRules();
+        var source = ConfiguredOrDefault(configured, emptiedByUser);
         var result = new List<TerminalHighlightRuleDto>(Math.Min(source.Count, MaxRuleCount));
         foreach (var rule in source)
         {
@@ -330,12 +356,29 @@ public static class TerminalHighlightRuleDefaults
         return result;
     }
 
+    /// <summary>The stored rules, or the built-in ones when none was ever configured.</summary>
+    public static IReadOnlyList<TerminalHighlightRuleDto> ConfiguredOrDefault(
+        IReadOnlyList<TerminalHighlightRuleDto>? configured,
+        bool emptiedByUser)
+    {
+        if (configured is { Count: > 0 })
+        {
+            return configured;
+        }
+
+        return emptiedByUser ? [] : CreateDefaultRules();
+    }
+
     /// <summary>
     /// Serializes effective highlight rules as a JSON array safe for inline embedding into <c>terminal.html</c>.
     /// </summary>
     public static string SerializeForTerminalJs(IReadOnlyList<TerminalHighlightRuleDto>? configured)
+        => SerializeForTerminalJs(configured, emptiedByUser: false);
+
+    /// <inheritdoc cref="SerializeForTerminalJs(IReadOnlyList{TerminalHighlightRuleDto})"/>
+    public static string SerializeForTerminalJs(IReadOnlyList<TerminalHighlightRuleDto>? configured, bool emptiedByUser)
     {
-        var effective = ResolveEffectiveRules(configured);
+        var effective = ResolveEffectiveRules(configured, emptiedByUser);
         var payload = effective.Select(static r => new TerminalHighlightJsRule(r.Pattern, ToAnsiCode(r.Color))).ToArray();
         return JsonSerializer.Serialize(payload);
     }

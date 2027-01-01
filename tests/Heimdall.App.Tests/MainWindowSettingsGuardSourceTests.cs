@@ -38,6 +38,8 @@ public sealed class MainWindowSettingsGuardSourceTests
 
     private const string SwitchAboutStatement = "SwitchToTab(ShellTab.About);";
 
+    private const string RefreshAboutStatement = "PopulateAboutSection();";
+
     private const string SidebarGuardStatement = "if (!await CheckUnsavedSettingsAsync()) { ClearSidebarToolSelection(item); return; }";
 
     private const string SelectSessionsStatement = "TabSessions.IsChecked = true;";
@@ -58,6 +60,28 @@ public sealed class MainWindowSettingsGuardSourceTests
             tryScope.IndexOf(AboutGuardStatement, StringComparison.Ordinal)
                 < tryScope.IndexOf(SwitchAboutStatement, StringComparison.Ordinal),
             "OnAboutTabChecked switches to the About tab before checking unsaved settings.");
+    }
+
+    /// <summary>
+    /// The counts and the version line are plain texts, so the page is filled again each time it
+    /// is shown; filled once at startup it keeps the figures of an empty inventory.
+    /// </summary>
+    [Fact]
+    public void OnAboutTabChecked_FillsTheAboutPageAgainOnceItIsShown()
+    {
+        string body = ReadHandlerLogic(AboutHandlerSignature);
+        string tryScope = SourceStatements.AssertStatementChain(body, TryStatement);
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(tryScope, RefreshAboutStatement),
+            "OnAboutTabChecked does not fill the About page as a step of its try block.");
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(tryScope, SwitchAboutStatement),
+            "OnAboutTabChecked does not switch to the About tab as a step of its try block.");
+        Assert.True(
+            tryScope.IndexOf(SwitchAboutStatement, StringComparison.Ordinal)
+                < tryScope.IndexOf(RefreshAboutStatement, StringComparison.Ordinal),
+            "OnAboutTabChecked fills the About page before showing it.");
     }
 
     [Fact]

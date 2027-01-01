@@ -143,6 +143,7 @@ internal sealed partial class SshHandler
         SshAgentIdentityMatch? chosenAgentKey,
         Heimdall.Terminal.PipeModeSession terminalSession,
         bool firstByteProvesConsumption,
+        int keepAliveIntervalSeconds,
         bool usesTunnel = false)
     {
         string? passwordFilePath = null;
@@ -171,7 +172,8 @@ internal sealed partial class SshHandler
             sizeSessionName = PlinkSizeSession.TryCreate(
                 _puttySessionRegistry,
                 initialSize.Columns,
-                initialSize.Rows);
+                initialSize.Rows,
+                keepAliveIntervalSeconds: keepAliveIntervalSeconds);
 
             agentKeyFilePath = chosenAgentKey is null ? null : PlinkAgentKeyFile.NewPath();
 
@@ -554,14 +556,14 @@ internal sealed partial class SshHandler
         if (!string.IsNullOrWhiteSpace(keyPath))
         {
             argParts.Add("-i");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(keyPath)}\"");
+            argParts.Add(QuotePlinkPath(keyPath));
         }
         else if (!string.IsNullOrWhiteSpace(agentPublicKeyFilePath))
         {
             // A public key file given to -i makes Pageant offer that key (PuTTY documents it).
             // Nothing private is read from this file.
             argParts.Add("-i");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(agentPublicKeyFilePath)}\"");
+            argParts.Add(QuotePlinkPath(agentPublicKeyFilePath));
         }
 
         if (compression)
@@ -593,7 +595,7 @@ internal sealed partial class SshHandler
         if (!string.IsNullOrWhiteSpace(passwordFilePath))
         {
             argParts.Add("-pwfile");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(passwordFilePath)}\"");
+            argParts.Add(QuotePlinkPath(passwordFilePath));
         }
         else if (!string.IsNullOrWhiteSpace(passwordPipePath))
         {
@@ -611,6 +613,18 @@ internal sealed partial class SshHandler
 
         argParts.Add(target);
         return string.Join(' ', argParts);
+    }
+
+    // The command line is read by Windows argument rules, not by a shell, so a dollar sign and a
+    // backtick stay as they are. Backslashes are doubled, which the file APIs read as one inside a
+    // path and which keeps a trailing one from escaping the closing quote. The two that open a
+    // share path stay two: doubled, they reach the file APIs as three and open nothing. A Windows
+    // path holds no quote.
+    private static string QuotePlinkPath(string path)
+    {
+        const string sharePrefix = @"\\";
+        string prefix = path.StartsWith(sharePrefix, StringComparison.Ordinal) ? sharePrefix : string.Empty;
+        return $"\"{prefix}{path[prefix.Length..].Replace(@"\", @"\\", StringComparison.Ordinal)}\"";
     }
 
     private static bool IsPlinkPasswordPipePath(string path)
@@ -823,7 +837,7 @@ internal sealed partial class SshHandler
                     SshFailureCode.Cancelled));
         }
 
-        string unavailableMessage = SshFailureMessageBuilder.HostKeyUnavailable(_localizer);
+        string unavailableMessage = SshFailureMessageBuilder.ServerHostKeyUnavailable(_localizer, targetHost, targetPort);
         _connectionSm.SetError(serverId, unavailableMessage);
         return new ConnectionResult(
             false,

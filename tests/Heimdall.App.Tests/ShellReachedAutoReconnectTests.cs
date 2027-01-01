@@ -49,7 +49,7 @@ namespace Heimdall.App.Tests;
 /// alive after its only test (the collection runs classes in reverse name order).
 /// </remarks>
 [Collection(CredentialDialogPasswordDirtyCollection.Name)]
-public sealed class ShellReachedAutoReconnectTests
+public sealed partial class ShellReachedAutoReconnectTests
 {
     private const int ConnectFailureExitCode = 127;
     private const byte TypedByte = 0x61;

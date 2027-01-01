@@ -194,6 +194,9 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
 
         SessionTitleText.Text = displayName;
         TitleText.Text = displayName;
+
+        // A session starts as running, so the first status below announces no change.
+        _statusRunning = true;
         ApplyLocalization();
         CaptureLoadingPanel.Visibility = Visibility.Visible;
         InfoPanel.Visibility = Visibility.Collapsed;
@@ -807,6 +810,13 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
             _capturedHwnd = hwnd;
             _embedded = true;
 
+            // The health tick can see the sign-in window gone just before the session window
+            // is found: what was then declared ended is running.
+            if (!_statusRunning)
+            {
+                UpdateStatus(true);
+            }
+
             // The sign-in window is embedded too, but it is not the session: Connected is emitted
             // when the adopted session window takes its place, so the log neither records a
             // session that never existed nor times one from the sign-in form.
@@ -911,6 +921,12 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
     /// Raised when the user asks the shared pane lifecycle to close this session tab.
     /// </summary>
     public event Action? CloseRequested;
+
+    /// <summary>
+    /// Raised when what the view says about the session changes: false when it has ended or no
+    /// session window was ever found, true if one turns up after all.
+    /// </summary>
+    public event Action<bool>? RunningChanged;
 
     private SessionPaneModel? _ownerPane;
 
@@ -1085,6 +1101,7 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
 
     private void UpdateStatus(bool isRunning)
     {
+        bool changed = _statusRunning != isRunning;
         _statusRunning = isRunning;
 
         if (isRunning)
@@ -1110,6 +1127,11 @@ public partial class EmbeddedCitrixView : UserControl, IDisposable, ISessionPane
             BringToFrontButton.IsEnabled = false;
             TerminateButton.IsEnabled = false;
             CloseTabButton.Visibility = Visibility.Visible;
+        }
+
+        if (changed)
+        {
+            RunningChanged?.Invoke(isRunning);
         }
     }
 

@@ -29,8 +29,10 @@ namespace Heimdall.App.Tests;
 /// value inherits whatever another class left behind, or has it replaced mid-test: the legacy
 /// integrity key is process-global, so a value protected with one key and read back with another
 /// simply fails to decrypt, and the failure surfaces far from its cause.
+/// <para>The collection runs alone: one member creates the WPF application, which other classes
+/// assert is absent while they run.</para>
 /// </remarks>
-[CollectionDefinition(Name)]
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class CredentialProtectorAppCollection
 {
     /// <summary>The collection name shared by all members.</summary>

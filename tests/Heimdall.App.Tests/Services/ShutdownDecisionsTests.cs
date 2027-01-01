@@ -86,6 +86,14 @@ public sealed class ShutdownDecisionsTests
         Assert.Equal(expected, ShutdownDecisions.ShouldShowUnhandledExceptionDialog(isShuttingDown));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ShouldShowHostKeyNotSavedWarning_NeverDuringShutdown(bool isShuttingDown, bool expected)
+    {
+        Assert.Equal(expected, ShutdownDecisions.ShouldShowHostKeyNotSavedWarning(isShuttingDown));
+    }
+
     /// <remarks>
     /// Detaching removes a session from the main collection, so three detached RDP
     /// sessions and nothing in the main window produced a count of zero and no question.

@@ -48,6 +48,7 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
     private readonly List<CrontabEntry> _parsedEntries = [];
     private DateTime _lastParseNow;
     private int _lastParsedCount;
+    private int _lastUnreadCount;
     private int _lastTasksCount;
     private CronJobStatusKind _lastStatusKind = CronJobStatusKind.None;
     private bool _lastTasksErrorIsTimeout;
@@ -132,7 +133,8 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var entries = CrontabParser.Parse(content);
+        var document = CrontabParser.ParseDocument(content);
+        var entries = document.Entries;
         if (entries.Count == 0)
         {
             HasCronError = true;
@@ -143,6 +145,7 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
         _parsedEntries.AddRange(entries);
         _lastParseNow = DateTime.Now;
         _lastParsedCount = entries.Count;
+        _lastUnreadCount = document.UnreadLineCount;
         _lastStatusKind = CronJobStatusKind.Parsed;
 
         ProjectCronDisplayEntries();
@@ -291,8 +294,7 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
             var description = CronDescriber.Describe(fields, L);
             var nextRuns = CronScheduleCalculator.CalculateNextRuns(fields, 1, _lastParseNow);
             var nextRun = nextRuns.Count > 0 ? nextRuns[0] : "-";
-            var schedule = $"{parsed.Minute} {parsed.Hour} {parsed.DayOfMonth} {parsed.Month} {parsed.DayOfWeek}";
-            CronEntries.Add(new CrontabDisplayEntry(schedule, parsed.Command, nextRun, description, parsed));
+            CronEntries.Add(new CrontabDisplayEntry(parsed.ScheduleText, parsed.Command, nextRun, description, parsed));
         }
 
         if (selectedSource is null)
@@ -319,12 +321,11 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
         var fields = source.ScheduleFields();
         var nextRuns = CronScheduleCalculator.CalculateNextRuns(fields, NextRunsCount, _lastParseNow);
         var nextRunsText = nextRuns.Count > 0 ? string.Join("\n", nextRuns) : "-";
-        var schedule = $"{source.Minute} {source.Hour} {source.DayOfMonth} {source.Month} {source.DayOfWeek}";
 
         DetailScheduleText = string.Format(
             CultureInfo.InvariantCulture,
             L("ToolCronJobDetailSchedule"),
-            schedule);
+            source.ScheduleText);
         DetailCommandText = string.Format(
             CultureInfo.InvariantCulture,
             L("ToolCronJobDetailCommand"),
@@ -339,10 +340,18 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
     {
         StatusText = _lastStatusKind switch
         {
-            CronJobStatusKind.Parsed => DescribeParsed(_localizer, _lastParsedCount),
+            CronJobStatusKind.Parsed => DescribeParseOutcome(),
             CronJobStatusKind.Tasks => DescribeTasks(_localizer, _lastTasksCount),
             _ => string.Empty,
         };
+    }
+
+    private string DescribeParseOutcome()
+    {
+        var parsed = DescribeParsed(_localizer, _lastParsedCount);
+        return _lastUnreadCount == 0
+            ? parsed
+            : $"{parsed} {DescribeUnread(_localizer, _lastUnreadCount)}";
     }
 
     private void RefreshLocalizedMessages()
@@ -409,6 +418,11 @@ public sealed partial class CronJobViewModel : ObservableObject, IDisposable
     internal static string DescribeParsed(LocalizationManager? localizer, int count)
         => localizer?.FormatCount(count, "ToolCronJobStatusParsedOne", "ToolCronJobStatusParsed", count)
             ?? "ToolCronJobStatusParsed";
+
+    /// <summary>The part of the parse status that counts the lines left unread.</summary>
+    internal static string DescribeUnread(LocalizationManager? localizer, int count)
+        => localizer?.FormatCount(count, "ToolCronJobStatusUnreadOne", "ToolCronJobStatusUnread", count)
+            ?? "ToolCronJobStatusUnread";
 
     /// <summary>The status line after a task listing, worded by its task count.</summary>
     internal static string DescribeTasks(LocalizationManager? localizer, int count)

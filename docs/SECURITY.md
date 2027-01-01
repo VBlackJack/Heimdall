@@ -300,7 +300,7 @@ attested. The interactive Plink terminal loads the same clean session, plus the
 initial terminal size: nothing from "Default Settings" reaches it either. The
 profile's agent forwarding, compression and X11 flags still apply through
 `-A`, `-C` and `-X`. If that session cannot be written, the terminal still
-starts, without `-load`, at the default size and then reads "Default Settings" as before. Anything else set in PuTTY's "Default Settings" (proxy, key file, user name, keepalives, algorithm preferences, X11 forwarding) no longer applies to this terminal; set it on the profile.
+starts, without `-load`, at the default size and then reads "Default Settings" as before. Anything else set in PuTTY's "Default Settings" (proxy, key file, user name, keepalives, algorithm preferences, X11 forwarding) no longer applies to this terminal; set it on the profile. Keep-alives follow the SSH keep-alive interval of Heimdall's settings.
 
 The interactive Plink launch passes `-no-antispoof`. The reason was not
 recorded when the flag was added (first release); the reconstructed one is that
@@ -458,6 +458,10 @@ SSH transport cryptography can be hardened globally or per profile via
 algorithms, or `LegacyCompatible`). Optional remote-to-local OSC 52 clipboard
 writes in the embedded terminal are disabled by default (`TerminalAllowOsc52Clipboard`),
 strictly refuse clipboard read queries (`?`), and cap decoded payloads at 128 KiB.
+Turning the option off applies to sessions already open; a write is refused while the
+workspace is locked, and at most one is made per second. What the terminal page reports
+(directory, prompt marks, clipboard) is treated as remote input: a directory is validated
+before use, and an unreadable one clears the known directory.
 
 When importing OpenSSH configuration files, `OpenSshConfigParser.ParseFile`
 expands recursive `Include` directives (with globbing) under strict security
@@ -664,6 +668,17 @@ owner window belongs to the client it watches, or to the session's own surface f
 session. On Windows 11 the title of that prompt never names the host, so the watcher leaves the
 prompt of an external session to the user.
 
+For a profile that names an RD Gateway, Heimdall does not start this watcher at all, embedded or
+external. The prompt can be the gateway's while the saved password is the target server's, and a
+prompt drawn inside the watched process is accepted without checking which machine it is for. The
+rule also holds when the gateway and the target are the same host. On Windows 11 the gateway's prompt
+is drawn by `CredentialUIBroker` in both modes and was already refused; the other case was found in
+the code and not reproduced. The rule changes nothing in what the client receives for the target
+server: with NLA on and a user name in the profile, the embedded control gets the saved password, or
+the `TERMSRV/<host>` entry is staged for mstsc.exe. Without a user name the password reaches neither,
+and the user types it. One limit remains, inside Heimdall: when no prompt has an owner window, the
+watcher of another embedded session, one without a gateway, can still take the prompt of this one.
+
 Windows keeps exactly **one** RDP server thumbprint per host name. Behind a
 single name there is often more than one machine - a pool of domain
 controllers, each with its own self-signed RDP certificate. Every connection
@@ -727,7 +742,8 @@ the credential prompt: mstsc asks the user, and the launch carries a notice
 saying why. Supplying the password there meant signing in to whatever answered
 at that name or tunnel endpoint. What did not change: the external path still
 has no Heimdall certificate gate. With NLA on (levels 1 and 2) the password is
-staged and filled in as before, and it is mstsc that checks the server.
+staged as before, and filled in as before except through an RD Gateway, and it is
+mstsc that checks the server.
 
 **The `TERMSRV` credential is session-scoped and swept.** When it is staged, the entry is written
 with `CRED_PERSIST_SESSION` and a Heimdall ownership marker, released after the
@@ -1517,6 +1533,8 @@ control channel and FluentFTP `DataConnectionEncryption`, so file transfers
 use an encrypted data channel.
 
 The FTPS control-channel certificate is validated and pinned by Heimdall.
+On first use, a certificate that is outside its validity period or has a chain
+status no pin can override is refused without a prompt and nothing is stored.
 A pin the system validated is refused, without a prompt, when its chain's
 revocation status can no longer be determined: the one adversary a pin exists
 against holds a stolen, since-revoked key and blocks OCSP and CRL. A
@@ -1886,7 +1904,7 @@ reached through an SSH gateway to prevent split-horizon DNS leaks.
   still sent to a plain password prompt), and with agent signing confirmation
   enabled the signature is refused (a decline, so the attempt moves on and, with
   nothing left to try, stops). The tunnel then stops retrying and is shown
-  as `Degraded` with a **Reconnect** button; one attempt started by that click
+  as Interrupted (state `Degraded`) with a **Reconnect** button; one attempt started by that click
   is the only time those prompts can open. Supervision is keyed by the
   tunnel's tracking key, so `-R` tunnels are supervised too and the loss of one
   tunnel never redials another.
@@ -2082,8 +2100,8 @@ A profile from a file can start a program on this computer (local shell executab
 
 Import also turns off the trust switches of `ImportedTrustFlags` on every
 profile it creates, whatever the file says: SSH agent forwarding, SSH X11
-forwarding, RDP drive redirection, RDP USB redirection, RDP webcam redirection
-and RDP COM port redirection. The OpenSSH import
+forwarding, RDP drive redirection, RDP USB redirection, RDP webcam redirection,
+RDP audio capture (microphone) and RDP COM port redirection. The OpenSSH import
 reads `ForwardAgent` and `ForwardX11` and turns both off, the import report lists
 what was turned off, and an import that replaces an existing profile turns off
 only the switches the file would turn on, so a switch the user had already turned
@@ -2432,7 +2450,7 @@ Residuals, stated plainly:
   `dotnet format --verify-no-changes`, the blocking test lane (the suite minus
   the cases marked `CIUnstable` or `RequiresDesktop`, which run in two further
   lanes that report their failures without turning the run red), JSON locale
-  parity (every catalogue holds exactly the English key set, currently 7,700+
+  parity (every catalogue holds exactly the English key set, currently 7,800+
   keys each), and an informational `dotnet list package --vulnerable` scan.
 - Dependency scan for manual review: `dotnet list Heimdall.slnx package
   --vulnerable --include-transitive`. CI emits warnings but does not gate on

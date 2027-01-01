@@ -1,0 +1,76 @@
+name: SFTP POSIX facts
+
+# The SFTP facts about what the root scripts do with links, modes and ACLs are skipped
+# where sh cannot make a link or keep a mode, which is every Windows host. They run here,
+# on Linux, as a normal user.
+#
+# A workflow of its own, not a job of ci.yml: the release preflight reads the conclusion of
+# the whole CI run for the release commit. This one is not a required check; it turns red
+# when a test fails, or when a POSIX fact is skipped or does not run.
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  sftp-posix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the ACL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes acl
+
+      # NuGet.Config names the packages folder with %USERPROFILE%, which Linux does not set.
+      - name: Keep the NuGet packages under HOME
+        run: echo "NUGET_PACKAGES=$HOME/.nuget/packages" >> "$GITHUB_ENV"
+
+      - name: Check the coverage check sees what it must
+        shell: pwsh
+        run: |
+          ./scripts/Test-PosixFactCoverage.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore
+        run: dotnet restore tests/Heimdall.Sftp.Tests/Heimdall.Sftp.Tests.csproj --locked-mode
+
+      - name: Build
+        run: dotnet build tests/Heimdall.Sftp.Tests/Heimdall.Sftp.Tests.csproj -c Release --no-restore
+
+      - name: Test
+        timeout-minutes: 15
+        run: >
+          dotnet test tests/Heimdall.Sftp.Tests/Heimdall.Sftp.Tests.csproj -c Release --no-build
+          --logger "trx;LogFileName=sftp-posix.trx" --results-directory TestResults
+
+      # Also after a failed test, so that one red run names the skipped facts too.
+      - name: Every POSIX fact ran
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          ./scripts/PosixFactCoverage.ps1 -TrxPath TestResults/sftp-posix.trx -SourceRoot tests/Heimdall.Sftp.Tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload the test results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: sftp-posix-results
+          path: TestResults/sftp-posix.trx
+          if-no-files-found: ignore

@@ -226,7 +226,7 @@
                                         Foreground="{DynamicResource TextSecondaryBrush}"/>
                     <DataGridTextColumn x:Name="ColOs" Binding="{Binding OsGuess}" Width="100"
                                         Foreground="{DynamicResource TextSecondaryBrush}"/>
-                    <DataGridTextColumn x:Name="ColLatency" Binding="{Binding Latency}" Width="60"
+                    <DataGridTextColumn x:Name="ColLatency" Binding="{Binding Latency}" Width="90"
                                         Foreground="{DynamicResource TextSecondaryBrush}"/>
                     <DataGridTextColumn x:Name="ColPorts" Binding="{Binding PortSummary}" Width="*"
                                         MinWidth="100"

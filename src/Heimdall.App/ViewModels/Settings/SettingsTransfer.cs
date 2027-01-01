@@ -101,6 +101,12 @@ internal static partial class SettingsTransfer
             keys.Add(nameof(AppSettings.TerminalHighlightRules));
         }
 
+        // Travels with the rules: without it an emptied list reads as never configured.
+        if (settingNames.Contains(nameof(AppSettings.TerminalHighlightRulesEmptied)))
+        {
+            keys.Add(nameof(AppSettings.TerminalHighlightRulesEmptied));
+        }
+
         return keys;
     }
 
@@ -222,6 +228,17 @@ internal static partial class SettingsTransfer
             }
 
             merged[key] = value?.DeepClone();
+        }
+
+        // A file written before the flag existed: its empty list means the built-in rules, whatever
+        // the flag of these settings says.
+        if (imported[nameof(AppSettings.TerminalHighlightRules)] is JsonArray { Count: 0 }
+            && !imported.ContainsKey(nameof(AppSettings.TerminalHighlightRulesEmptied))
+            && merged[nameof(AppSettings.TerminalHighlightRulesEmptied)]?.GetValueKind() == JsonValueKind.True)
+        {
+            changed.Add(new SettingsTransferChange(
+                nameof(AppSettings.TerminalHighlightRulesEmptied), JsonValue.Create(true), JsonValue.Create(false)));
+            merged[nameof(AppSettings.TerminalHighlightRulesEmptied)] = false;
         }
 
         if (turnsRecipesPackOn)

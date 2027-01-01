@@ -380,9 +380,9 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
 
             try
             {
-                _knowledgeBase ??= await _store.LoadAsync();
-                _knowledgeBase = KnowledgeBaseManager.MergeSnapshot(_knowledgeBase, snapshot);
-                await _store.SaveAsync(_knowledgeBase);
+                // Merged into the file as it is now: another tab may have written it during the scan.
+                _knowledgeBase = await _store.UpdateAsync(
+                    stored => KnowledgeBaseManager.MergeSnapshot(stored, snapshot));
             }
             catch (Exception ex)
             {
@@ -443,8 +443,7 @@ public sealed partial class NetworkCartographyViewModel : ObservableObject, IDis
             // The initial stats load is best-effort; clear should still proceed.
         }
 
-        _knowledgeBase = KnowledgeBaseManager.CreateEmpty();
-        await _store.SaveAsync(_knowledgeBase);
+        _knowledgeBase = await _store.UpdateAsync(_ => KnowledgeBaseManager.CreateEmpty());
         UpdateKbStats();
         ShowStatus(() => Lk("ToolNetMapKbCleared"));
     }

@@ -52,6 +52,12 @@ internal static class PlinkCleanSession
         new("AuthGSSAPIKEX", 0, RegistryValueKind.DWord)
     ];
 
+    /// <summary>PuTTY's configuration value for the keep-alive interval, whole minutes.</summary>
+    private const string PingIntervalMinutesValueName = "PingInterval";
+
+    /// <summary>PuTTY's configuration value for the keep-alive interval, remaining seconds.</summary>
+    private const string PingIntervalSecondsValueName = "PingIntervalSecs";
+
     /// <summary>
     /// The values written to the clean session of the pre-authentication host key probe: the safe
     /// set (which already turns GSSAPI key exchange off) plus GSSAPI authentication turned off. plink
@@ -63,6 +69,17 @@ internal static class PlinkCleanSession
     [
         .. SafeValues,
         new("AuthGSSAPI", 0, RegistryValueKind.DWord)
+    ];
+
+    /// <summary>
+    /// The values that make a loaded session send keep-alives every
+    /// <paramref name="intervalSeconds"/> seconds. PuTTY adds minutes and seconds, and sends none
+    /// when both are absent.
+    /// </summary>
+    internal static IReadOnlyList<PuttyRegistryValue> KeepAliveValues(int intervalSeconds) =>
+    [
+        new(PingIntervalMinutesValueName, 0, RegistryValueKind.DWord),
+        new(PingIntervalSecondsValueName, intervalSeconds, RegistryValueKind.DWord)
     ];
 
     /// <summary>

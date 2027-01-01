@@ -69,7 +69,7 @@ public sealed class SftpDeleteScopeStaleKindTests
         Assert.Equal(1, server.ListingCount);
     }
 
-    private static SftpBrowser Connected(ScriptedSftp server, ISftpExecCommandRunner runner)
+    internal static SftpBrowser Connected(ScriptedSftp server, ISftpExecCommandRunner runner)
     {
         var browser = new SftpBrowser(runner);
         typeof(SftpBrowser)
@@ -78,7 +78,7 @@ public sealed class SftpDeleteScopeStaleKindTests
         return browser;
     }
 
-    private sealed class RecordingRunner : ISftpExecCommandRunner
+    internal sealed class RecordingRunner : ISftpExecCommandRunner
     {
         public List<string> Commands { get; } = [];
 
@@ -90,7 +90,7 @@ public sealed class SftpDeleteScopeStaleKindTests
     }
 
     /// <summary>A connected client whose session holds one folder, "/srv".</summary>
-    private sealed class ScriptedSftp : IDisposable
+    internal sealed class ScriptedSftp : IDisposable
     {
         private readonly Dictionary<string, uint> _entries;
         private bool _listingSent;

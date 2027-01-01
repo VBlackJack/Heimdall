@@ -86,6 +86,12 @@ public sealed class CartographyEngine
         }
     }
 
+    /// <summary>
+    /// Time a TCP connect needs to report a refusal: Windows retries the SYN after a reset and
+    /// answers after about 2.1 s, so a shorter wait reads a host that refuses as silent.
+    /// </summary>
+    private const int RefusalConnectTimeoutMs = 3_000;
+
     /// <summary>Destination port of the unsent datagram that selects the route to a target.</summary>
     private const int RouteProbePort = 9;
 
@@ -174,6 +180,11 @@ public sealed class CartographyEngine
                 arpSeedIps.Add(ip);
         }
 
+        // Addresses something answered from, and those that only refused a connection so far.
+        // A name in the DNS is no answer: the record outlives the machine.
+        var answeredIps = new HashSet<string>(arpSeedIps, StringComparer.OrdinalIgnoreCase);
+        var refusedIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         Dictionary<string, (long LatencyMs, int Ttl)> pingResults;
         List<string> aliveHosts;
         if (profile.SkipPing)
@@ -183,16 +194,15 @@ public sealed class CartographyEngine
         }
         else
         {
-            // KB cache: hosts known alive within TTL can skip ping
+            // KB cache: only a host that will be served wholly from the cache skips the ping. One
+            // that is scanned again is pinged again, so an old answer is never dated as new.
             var skipPingIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (knowledgeBase is not null)
             {
                 foreach (var ip in ipList)
                 {
                     var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
-                    if (cached is not null &&
-                        KnowledgeBaseManager.IsAliveFresh(cached, knowledgeBase.TtlConfig) &&
-                        cached.IsAlive?.Value == true)
+                    if (cached is not null && IsReusable(cached, knowledgeBase.TtlConfig))
                     {
                         skipPingIps.Add(ip);
                     }
@@ -203,6 +213,9 @@ public sealed class CartographyEngine
             pingResults = toPing.Count > 0
                 ? await PingSweepAsync(toPing, profile, ct).ConfigureAwait(false)
                 : [];
+
+            answeredIps.UnionWith(pingResults.Keys);
+            answeredIps.UnionWith(skipPingIps);
 
             // Combine pinged results with KB-cached alive hosts
             aliveHosts = [.. pingResults.Keys];
@@ -236,8 +249,12 @@ public sealed class CartographyEngine
             {
                 var extraHosts = await MultiProbeDiscoveryAsync(
                     undiscovered, profile, ct).ConfigureAwait(false);
-                foreach (var ip in extraHosts)
+                foreach (var (ip, probe) in extraHosts)
                 {
+                    if (probe.Answered)
+                        answeredIps.Add(ip);
+                    if (probe.Refused)
+                        refusedIps.Add(ip);
                     if (aliveSet.Add(ip))
                     {
                         aliveHosts.Add(ip);
@@ -298,12 +315,9 @@ public sealed class CartographyEngine
                 if (knowledgeBase is not null && ttlConfig is not null)
                 {
                     var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
-                    if (cached is not null &&
-                        KnowledgeBaseManager.IsAliveFresh(cached, ttlConfig) &&
-                        KnowledgeBaseManager.ArePortsFresh(cached, ttlConfig) &&
-                        KnowledgeBaseManager.AreUdpProbesFresh(cached, ttlConfig))
+                    if (cached is not null && IsReusable(cached, ttlConfig))
                     {
-                        var cachedResult = KnowledgeBaseManager.ToScanResult(cached);
+                        var cachedResult = KnowledgeBaseManager.ToScanResult(cached) with { FromKnowledgeBase = true };
                         hosts.Add(cachedResult);
                         CacheHitProgress?.Invoke(ip, "all");
                         HostCompleted?.Invoke(cachedResult);
@@ -315,7 +329,8 @@ public sealed class CartographyEngine
                 var mdnsServices = mdnsResults.TryGetValue(ip, out var ms) ? ms : null;
                 var ssdpInfo = ssdpResults.TryGetValue(ip, out var ss) ? ss : null;
                 var result = await ScanHostAsync(ip, ports, profile, arpTable,
-                    gatewayIps, ttl, latency, mdnsServices, ssdpInfo, ct).ConfigureAwait(false);
+                    gatewayIps, ttl, latency, mdnsServices, ssdpInfo,
+                    answeredIps.Contains(ip), refusedIps.Contains(ip), ct).ConfigureAwait(false);
 
                 // Backfill null fields from KB (OS/hostname may exist from prior scans)
                 if (knowledgeBase is not null)
@@ -347,6 +362,10 @@ public sealed class CartographyEngine
         for (var i = 0; i < hostList.Count; i++)
         {
             var h = hostList[i];
+
+            // The scan's own packets fill the ARP table: an entry is an answer from that address.
+            if (freshArp.ContainsKey(h.IpAddress))
+                h = h with { IsAlive = true, AnsweredByRefusalOnly = false };
 
             // Enrich MAC/Manufacturer from fresh ARP
             if (h.MacAddress is null && freshArp.TryGetValue(h.IpAddress, out var mac))
@@ -399,6 +418,13 @@ public sealed class CartographyEngine
             networkKey);
     }
 
+    /// <summary>Whether a stored host answered and all of it is recent enough to be shown without a probe.</summary>
+    private static bool IsReusable(KnownHost cached, KnowledgeBaseTtlConfig ttl) =>
+        cached.IsAlive?.Value == true
+        && KnowledgeBaseManager.IsAliveFresh(cached, ttl)
+        && KnowledgeBaseManager.ArePortsFresh(cached, ttl)
+        && KnowledgeBaseManager.AreUdpProbesFresh(cached, ttl);
+
     private async Task<Dictionary<string, (long LatencyMs, int Ttl)>> PingSweepAsync(
         List<string> ips, ScanProfile profile, CancellationToken ct)
     {
@@ -440,15 +466,16 @@ public sealed class CartographyEngine
     /// Secondary discovery for IPs that didn't respond to ICMP ping.
     /// Runs three probes in parallel: reverse DNS, NetBIOS Name Service, and
     /// TCP connect on a handful of high-value ports (SSH, HTTP, HTTPS, SMB, RDP).
-    /// Returns the set of IPs where at least one probe succeeded.
+    /// Returns the addresses where at least one probe succeeded, saying whether the address itself
+    /// answered: a name found in the DNS lists it without proving it is there.
     /// </summary>
     private static readonly int[] DiscoveryPorts =
         [DefaultPorts.Ssh, DefaultPorts.HttpStd, DefaultPorts.HttpsStd, 445, DefaultPorts.Rdp];
 
-    private async Task<HashSet<string>> MultiProbeDiscoveryAsync(
+    private async Task<Dictionary<string, (bool Answered, bool Refused)>> MultiProbeDiscoveryAsync(
         List<string> ips, ScanProfile profile, CancellationToken ct)
     {
-        var found = new ConcurrentDictionary<string, byte>();
+        var found = new ConcurrentDictionary<string, (bool Answered, bool Refused)>();
         using var semaphore = new SemaphoreSlim(Math.Min(64, profile.MaxConcurrency));
 
         var tasks = ips.Select(async ip =>
@@ -459,13 +486,15 @@ public sealed class CartographyEngine
                 // Run all 3 probes in parallel per IP
                 var dnsTask = ReverseDnsProbeAsync(ip, ct);
                 var nbnsTask = NetBiosProbeAsync(ip, ct);
-                var tcpTask = TcpDiscoveryProbeAsync(ip, profile.TimeoutMs, ct);
+                var tcpTask = TcpDiscoveryProbeAsync(ip, ct);
 
                 await Task.WhenAll(dnsTask, nbnsTask, tcpTask).ConfigureAwait(false);
 
-                if (dnsTask.Result || nbnsTask.Result || tcpTask.Result)
+                var (open, refused) = tcpTask.Result;
+                var answered = nbnsTask.Result || open;
+                if (dnsTask.Result || answered || refused)
                 {
-                    found[ip] = 0;
+                    found[ip] = (answered, refused);
                 }
             }
             catch (OperationCanceledException) { throw; }
@@ -474,7 +503,7 @@ public sealed class CartographyEngine
         });
 
         await Task.WhenAll(tasks).ConfigureAwait(false);
-        return [.. found.Keys];
+        return new Dictionary<string, (bool Answered, bool Refused)>(found);
     }
 
     private static async Task<bool> ReverseDnsProbeAsync(string ip, CancellationToken ct)
@@ -504,11 +533,11 @@ public sealed class CartographyEngine
         catch { return false; }
     }
 
-    private static async Task<bool> TcpDiscoveryProbeAsync(
-        string ip, int timeoutMs, CancellationToken ct)
+    private static async Task<(bool Open, bool Refused)> TcpDiscoveryProbeAsync(
+        string ip, CancellationToken ct)
     {
-        // Quick TCP connect on a few key ports - any open port proves the host exists
-        using var cts = new CancellationTokenSource(Math.Min(timeoutMs, 1500));
+        // Quick TCP connect on a few key ports - an open or refusing port proves the host exists
+        using var cts = new CancellationTokenSource(RefusalConnectTimeoutMs);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, cts.Token);
 
         var portTasks = DiscoveryPorts.Select(async port =>
@@ -517,23 +546,34 @@ public sealed class CartographyEngine
             {
                 using var client = new TcpClient();
                 await client.ConnectAsync(ip, port, linked.Token).ConfigureAwait(false);
-                return true;
+                return (Open: true, Refused: false);
             }
-            catch { return false; }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionRefused)
+            {
+                return (Open: false, Refused: true);
+            }
+            catch { return (Open: false, Refused: false); }
         });
 
         var results = await Task.WhenAll(portTasks).ConfigureAwait(false);
-        return results.Any(r => r);
+        return (results.Any(r => r.Open), results.Any(r => r.Refused));
     }
 
     private async Task<HostScanResult> ScanHostAsync(
         string ip, int[] ports, ScanProfile profile,
         Dictionary<string, string> arpTable, HashSet<string> gatewayIps,
         int ttl, long latencyMs,
-        List<string>? mdnsServices, SsdpInfo? ssdpInfo, CancellationToken ct)
+        List<string>? mdnsServices, SsdpInfo? ssdpInfo,
+        bool answeredBefore, bool refusedBefore, CancellationToken ct)
     {
         var services = new ConcurrentBag<ServiceResult>();
         var portCompleted = 0;
+        var refusedPorts = 0;
+
+        // Without a ping or a discovery pass, these connects are the only way to hear a refusal.
+        var portTimeoutMs = profile.SkipPing
+            ? Math.Max(profile.TimeoutMs, RefusalConnectTimeoutMs)
+            : profile.TimeoutMs;
 
         using var hostSemaphore = new SemaphoreSlim(Math.Min(20, profile.MaxConcurrency));
         var portTasks = ports.Select(async port =>
@@ -541,8 +581,12 @@ public sealed class CartographyEngine
             await hostSemaphore.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var result = await ProbePortAsync(ip, port, profile.TimeoutMs, ct)
+                var (result, refused) = await ProbePortAsync(ip, port, portTimeoutMs, ct)
                     .ConfigureAwait(false);
+                if (refused)
+                {
+                    Interlocked.Increment(ref refusedPorts);
+                }
                 if (result.IsOpen)
                 {
                     services.Add(result);
@@ -629,6 +673,16 @@ public sealed class CartographyEngine
         var httpFingerprint = (httpProduct ?? httpFramework) is not null
             ? new HttpFingerprint(httpFramework, httpProductUrl, httpProduct)
             : null;
+
+        var answered = answeredBefore
+            || openServices.Count > 0
+            || nbName is not null
+            || nbMac is not null
+            || snmpInfo is not null
+            || mdnsServices is { Count: > 0 }
+            || ssdpInfo is not null
+            || arpTable.ContainsKey(ip);
+        var refusedOnly = !answered && (refusedBefore || refusedPorts > 0);
 
         // Merge NTLM data into NetBIOS name/domain (NTLM is more reliable)
         if (ntlmInfo is not null)
@@ -718,7 +772,7 @@ public sealed class CartographyEngine
         }
 
         return new HostScanResult(
-            ip, hostname, true, latencyMs, [.. services], primaryRole, roles,
+            ip, hostname, answered || refusedOnly, latencyMs, [.. services], primaryRole, roles,
             mac, manufacturer,
             OsFingerprint: osFingerprint,
             NetBiosName: nbName,
@@ -731,10 +785,11 @@ public sealed class CartographyEngine
             SshHashFingerprint: sshHash,
             FaviconHash: faviconHash,
             SmbInfo: smbInfo,
-            HttpFingerprint: httpFingerprint);
+            HttpFingerprint: httpFingerprint,
+            AnsweredByRefusalOnly: refusedOnly);
     }
 
-    private static async Task<ServiceResult> ProbePortAsync(
+    private static async Task<(ServiceResult Service, bool Refused)> ProbePortAsync(
         string host, int port, int timeoutMs, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
@@ -796,18 +851,22 @@ public sealed class CartographyEngine
             var (serviceName, version) = ParseBanner(banner, port);
             var httpHeaders = ExtractHttpHeaders(banner);
 
-            return new ServiceResult(port, true, serviceName, banner, version,
-                sw.ElapsedMilliseconds, certInfo, httpHeaders);
+            return (new ServiceResult(port, true, serviceName, banner, version,
+                sw.ElapsedMilliseconds, certInfo, httpHeaders), false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // Per-port timeout - not a scan cancellation. Treat as closed port.
-            return new ServiceResult(port, false, null, null, null, sw.ElapsedMilliseconds);
+            return (new ServiceResult(port, false, null, null, null, sw.ElapsedMilliseconds), false);
         }
         catch (OperationCanceledException) { throw; }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionRefused)
+        {
+            return (new ServiceResult(port, false, null, null, null, sw.ElapsedMilliseconds), true);
+        }
         catch
         {
-            return new ServiceResult(port, false, null, null, null, sw.ElapsedMilliseconds);
+            return (new ServiceResult(port, false, null, null, null, sw.ElapsedMilliseconds), false);
         }
     }
 

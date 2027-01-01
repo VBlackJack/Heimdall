@@ -94,7 +94,8 @@ public class RdcManImporterTests
         var result = RdcManImporter.Parse(SampleRdg);
 
         var web = result.Servers.First(s => s.RemoteServer == "web01.example.com");
-        Assert.Equal("admin@corp.local", web.RdpUsername);
+        Assert.Equal("admin", web.RdpUsername);
+        Assert.Equal("corp.local", web.RdpDomain);
     }
 
     [Fact]
@@ -249,7 +250,8 @@ public class RdcManImporterTests
         var result = RdcManImporter.Parse(rdg);
 
         var server = result.Servers.Single();
-        Assert.Equal("groupuser@example.com", server.RdpUsername);
+        Assert.Equal("groupuser", server.RdpUsername);
+        Assert.Equal("example.com", server.RdpDomain);
     }
 
     [Fact]
@@ -412,7 +414,8 @@ public class RdcManImporterTests
         var web = result.Servers.Single(s => s.RemoteServer == "web01.example.com");
         Assert.Equal("Web Server 01", web.DisplayName);
         Assert.Equal(3390, web.RemotePort);
-        Assert.Equal("admin@corp.local", web.RdpUsername);
+        Assert.Equal("admin", web.RdpUsername);
+        Assert.Equal("corp.local", web.RdpDomain);
 
         var db = result.Servers.Single(s => s.RemoteServer == "db01.example.com");
         Assert.Equal("db01.example.com", db.DisplayName);
@@ -541,8 +544,10 @@ public class RdcManImporterTests
 
         var db = result.Servers.Single(s => s.RemoteServer == "db01.example.com");
         var fw = result.Servers.Single(s => s.RemoteServer == "fw01.example.com");
-        Assert.Equal("admin@corp.local", db.RdpUsername);
-        Assert.Equal("admin@corp.local", fw.RdpUsername);
+        Assert.Equal("admin", db.RdpUsername);
+        Assert.Equal("corp.local", db.RdpDomain);
+        Assert.Equal("admin", fw.RdpUsername);
+        Assert.Equal("corp.local", fw.RdpDomain);
     }
 
     [Fact]
@@ -581,8 +586,36 @@ public class RdcManImporterTests
         var result = RdcManImporter.Parse(rdg);
 
         var server = Assert.Single(result.Servers);
-        Assert.Equal("ops@corp.local", server.RdpUsername);
+        Assert.Equal("ops", server.RdpUsername);
+        Assert.Equal("corp.local", server.RdpDomain);
         Assert.Equal(3390, server.RemotePort);
+    }
+
+    [Theory]
+    [InlineData("CORP\\ops", "OTHER", "CORP\\ops")]
+    [InlineData("ops@corp.local", "CORP", "ops@corp.local")]
+    [InlineData("", "CORP", null)]
+    public void Parse_QualifiedOrMissingLogin_LeavesTheDomainEmpty(string userName, string domain, string? expectedLogin)
+    {
+        string xml = $"""
+            <RDCMan>
+              <file>
+                <properties><name>Book</name></properties>
+                <server>
+                  <properties><name>box.example.com</name></properties>
+                  <logonCredentials inherit="None">
+                    <userName>{userName}</userName>
+                    <domain>{domain}</domain>
+                  </logonCredentials>
+                </server>
+              </file>
+            </RDCMan>
+            """;
+
+        ServerProfileDto server = Assert.Single(RdcManImporter.Parse(xml).Servers);
+
+        Assert.Equal(expectedLogin, server.RdpUsername);
+        Assert.Null(server.RdpDomain);
     }
 
     [Fact]

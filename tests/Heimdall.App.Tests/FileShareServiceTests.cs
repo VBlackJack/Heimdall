@@ -25,6 +25,13 @@ namespace Heimdall.App.Tests;
 
 public sealed class FileShareServiceTests : IDisposable
 {
+    /// <summary>
+    /// One past the last TCP port: HttpListener refuses it whatever the rights of the process.
+    /// A port held on the loopback addresses would not stop an elevated process, which is
+    /// granted the network prefix beside such a listener.
+    /// </summary>
+    private const int UnusableHttpPort = IPEndPoint.MaxPort + 1;
+
     private readonly string _testDir;
 
     public FileShareServiceTests()
@@ -56,10 +63,7 @@ public sealed class FileShareServiceTests : IDisposable
         service.SharingStarted += (_, args) => startedArgs = args;
 
         var started = await service.StartAsync(_testDir, CreateSettings(enableTftp: false));
-        if (!started)
-        {
-            return; // skip — listeners unavailable in this environment
-        }
+        Assert.True(started);
 
         try
         {
@@ -81,10 +85,8 @@ public sealed class FileShareServiceTests : IDisposable
         File.WriteAllText(Path.Combine(_testDir, "payload.txt"), "payload");
 
         var started = await service.StartAsync(_testDir, CreateSettings(enableTftp: false));
-        if (!started || service.BaseUrl is null)
-        {
-            return; // skip — listeners unavailable in this environment
-        }
+        Assert.True(started);
+        Assert.NotNull(service.BaseUrl);
 
         try
         {
@@ -109,10 +111,7 @@ public sealed class FileShareServiceTests : IDisposable
         service.SharingStarted += (_, args) => startedArgs = args;
 
         var started = await service.StartAsync(_testDir, CreateSettings(enableTftp: false));
-        if (!started)
-        {
-            return; // skip — listeners unavailable in this environment
-        }
+        Assert.True(started);
 
         try
         {
@@ -134,20 +133,13 @@ public sealed class FileShareServiceTests : IDisposable
         service.SharingStarted += (_, args) => startedArgs = args;
 
         var started = await service.StartAsync(_testDir, CreateSettings(enableTftp: true));
-        if (!started)
-        {
-            return; // skip — listeners unavailable in this environment
-        }
+        Assert.True(started);
 
         try
         {
             Assert.NotNull(startedArgs);
 
-            if (!startedArgs!.IsTftpEnabled)
-            {
-                return; // skip — UDP listener unavailable in this environment
-            }
-
+            Assert.True(startedArgs!.IsTftpEnabled);
             Assert.NotNull(startedArgs.TftpCommand);
             Assert.Contains("tftp ", startedArgs.TftpCommand, StringComparison.Ordinal);
         }
@@ -180,10 +172,7 @@ public sealed class FileShareServiceTests : IDisposable
     {
         await using FileShareService service = new();
         bool started = await service.StartAsync(_testDir, CreateSettings(enableTftp: false));
-        if (!started)
-        {
-            return; // skip — listeners unavailable in this environment
-        }
+        Assert.True(started);
 
         try
         {
@@ -193,6 +182,73 @@ public sealed class FileShareServiceTests : IDisposable
         finally
         {
             await service.StopAsync();
+        }
+    }
+
+    [Fact]
+    public async Task StartAsync_WithAnUnusableHttpPort_ReturnsFalseAndRaisesNothing()
+    {
+        await using var service = new FileShareService();
+        bool raised = false;
+        service.SharingStarted += (_, _) => raised = true;
+        AppSettings settings = CreateSettings(enableTftp: false);
+        settings.EphemeralHttpPort = UnusableHttpPort;
+
+        bool started = await service.StartAsync(_testDir, settings);
+
+        Assert.False(started);
+        Assert.False(service.IsSharing);
+        Assert.False(raised);
+        Assert.Equal(settings.EphemeralHttpPort, service.LastHttpFailure?.Port);
+        Assert.False(string.IsNullOrWhiteSpace(service.LastHttpFailure?.Reason));
+    }
+
+    [Fact]
+    public async Task StartAsync_WithAnUnusableHttpPortAndTftpOn_PublishesNoHttpAddress()
+    {
+        await using var service = new FileShareService { TftpBindAddress = IPAddress.Loopback };
+        FileShareStartedEventArgs? startedArgs = null;
+        service.SharingStarted += (_, args) => startedArgs = args;
+        AppSettings settings = CreateSettings(enableTftp: true);
+        settings.EphemeralHttpPort = UnusableHttpPort;
+
+        bool started = await service.StartAsync(_testDir, settings);
+
+        Assert.True(started);
+        Assert.NotNull(startedArgs);
+        Assert.Null(service.BaseUrl);
+        Assert.Null(startedArgs!.BaseUrl);
+        Assert.Null(startedArgs.WgetCommand);
+        Assert.Null(startedArgs.CurlCommand);
+        Assert.NotNull(startedArgs.TftpCommand);
+        Assert.False(startedArgs.IsHttpLocalOnly);
+        Assert.Equal(settings.EphemeralHttpPort, startedArgs.HttpFailure?.Port);
+    }
+
+    [Fact]
+    public async Task StartAsync_SaysWhetherOnlyThisPcCanReachTheShare()
+    {
+        await using var service = new FileShareService();
+        FileShareStartedEventArgs? startedArgs = null;
+        service.SharingStarted += (_, args) => startedArgs = args;
+        AppSettings settings = CreateSettings(enableTftp: false);
+
+        Assert.True(await service.StartAsync(_testDir, settings));
+
+        Assert.NotNull(startedArgs);
+        Assert.Null(startedArgs!.HttpFailure);
+        // Windows grants the network prefix to an elevated or reserved process only, so which
+        // way this goes depends on the machine: the flag must agree with the published address.
+        Assert.Equal(new Uri(startedArgs.BaseUrl!).Host == "localhost", startedArgs.IsHttpLocalOnly);
+        if (startedArgs.IsHttpLocalOnly)
+        {
+            Assert.Equal(
+                $"netsh http add urlacl url=http://+:{settings.EphemeralHttpPort}/ user=<user>",
+                startedArgs.UrlAclCommand);
+        }
+        else
+        {
+            Assert.Null(startedArgs.UrlAclCommand);
         }
     }
 

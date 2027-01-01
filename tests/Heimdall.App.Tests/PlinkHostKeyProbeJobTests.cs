@@ -45,6 +45,17 @@ public sealed class PlinkHostKeyProbeJobTests
         Assert.True(TotalProcessesInJob() >= before + 1);
     }
 
+    [Fact]
+    public async Task ACancelledProbeIsACancellationAndNotAMissingHostKey()
+    {
+        string cmd = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        using CancellationTokenSource cancellationSource = new();
+        await cancellationSource.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PlinkHostKeyProbe.ProbeAsync(
+            cmd, ProbeHost, DefaultPorts.Ssh, null, ProbeTimeoutMs, cancellationSource.Token, new InMemoryPuttySessionRegistry()));
+    }
+
     private static uint TotalProcessesInJob()
     {
         SafeFileHandle? job = PlinkProcessJob.JobHandleForTests;

@@ -579,6 +579,11 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
 
             int commitsMerged = 0;
 
+            // Before anything is fetched: a sync stopped during its export leaves the clone
+            // dirty, and a pull refuses to write over it.
+            await Task.Run(() => RestoreCleanClone(localPath), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
             // Fetch with retry logic
             await ExecuteWithRetryAsync(async () =>
             {
@@ -625,6 +630,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                     if (commitsMerged > 0)
                     {
                         Commit preMergeTip = repo.Head.Tip;
+                        RemoveLeftoversInTheWay(repo, trackingBranch.Tip);
 
                         // Pull (fetch + merge) and capture result
                         var mergeResult = Commands.Pull(repo, signature, new PullOptions
@@ -703,6 +709,26 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                         Resolution = ConflictResolution.KeepLocal,
                     })
                     .ToList();
+
+                if (tookRemote && Settings?.GitAutoPush != true)
+                {
+                    // The push option is off: the remote side is taken and imported, and what
+                    // the local commits held stays in the database.
+                    var keptResult = new GitOperationResult
+                    {
+                        Success = true,
+                        Message = LF(MessageKeys.GitSyncResultMergeConflictsNotPushed, conflictedFiles!.Count),
+                        ItemsImported = totalImported,
+                        ItemsUpdated = importResult.TotalUpdated,
+                        CommitsMerged = commitsMerged,
+                        ConflictsDetected = keptLocal.Count,
+                        Conflicts = keptLocal,
+                        ConflictedFiles = conflictedFiles!,
+                        Warnings = DescribeUnsynced(importResult.UnsyncedEntries)
+                    };
+                    await LogSyncOperationAsync(keptResult, SyncOperationType.Pull, startedAt);
+                    return keptResult;
+                }
 
                 if (tookRemote)
                 {
@@ -1045,6 +1071,13 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             return pullResult;
         }
 
+        // A pull that conflicted already exported and pushed as the push option says, and its
+        // result is the one that says which side was taken.
+        if (pullResult.ConflictedFiles.Count > 0)
+        {
+            return pullResult;
+        }
+
         // Then export and push (if auto-push enabled)
         if (Settings?.GitAutoPush == true)
         {
@@ -1306,6 +1339,59 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         repo.Reset(ResetMode.Hard, remoteTip);
     }
 
+    /// <summary>
+    /// Brings the managed clone back to its last commit: a half-written or half-staged export,
+    /// or a merge left half-done, is dropped. Nothing is lost that the database does not hold,
+    /// since the export writes the folder from it.
+    /// </summary>
+    private void RestoreCleanClone(string localPath)
+    {
+        using Repository repo = new(localPath);
+
+        // A clone of an empty repository has no commit to go back to. Untracked files alone
+        // are left for RemoveLeftoversInTheWay, which knows what the pull brings.
+        if (repo.Head.Tip is null
+            || (repo.Info.CurrentOperation == CurrentOperation.None
+                && repo.RetrieveStatus().All(entry => entry.State is FileStatus.NewInWorkdir or FileStatus.Ignored)))
+        {
+            return;
+        }
+
+        _logger.LogWarning("The local clone held unfinished changes; restoring its last commit");
+        repo.Reset(ResetMode.Hard, repo.Head.Tip);
+    }
+
+    /// <summary>
+    /// Removes the untracked files of the folders the export writes that the incoming commit
+    /// also has: a stopped export left them, and the pull refuses to write over them. Other
+    /// untracked files are kept.
+    /// </summary>
+    private static void RemoveLeftoversInTheWay(Repository repo, Commit incoming)
+    {
+        List<string> leftovers = repo.RetrieveStatus(new StatusOptions { RecurseUntrackedDirs = true })
+            .Untracked
+            .Select(entry => entry.FilePath)
+            .Where(path => IsWrittenByTheExport(path) && incoming[path] is not null)
+            .ToList();
+        foreach (string leftover in leftovers)
+        {
+            File.Delete(Path.Combine(repo.Info.WorkingDirectory, leftover));
+        }
+    }
+
+    /// <summary>Whether a path of the sync folder, with git's separators, is one the export writes.</summary>
+    private static bool IsWrittenByTheExport(string relativePath)
+        => string.Equals(relativePath, JsonSyncService.TombstoneFileName, StringComparison.OrdinalIgnoreCase)
+            || ExportedFolders.Any(folder => relativePath.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] ExportedFolders =
+    [
+        SyncServiceBase.ActionsFolderName,
+        SyncServiceBase.BatchesFolderName,
+        SyncServiceBase.TemplatesFolderName,
+        SyncServiceBase.CategoriesFolderName
+    ];
+
     private static CurrentOperation ReadCurrentOperation(string localPath)
     {
         using Repository repo = new(localPath);
@@ -1465,7 +1551,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             {
                 return new UsernamePasswordCredentials
                 {
-                    Username = Settings?.GitUserName ?? usernameFromUrl ?? "git",
+                    Username = ChooseLogin(usernameFromUrl, Settings?.GitUserName),
                     Password = token
                 };
             }
@@ -1474,6 +1560,17 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             return new DefaultCredentials();
         };
     }
+
+    /// <summary>
+    /// The login sent with the token: the one written in the repository URL, else the commit
+    /// author name, else the placeholder the token-only servers accept.
+    /// </summary>
+    internal static string ChooseLogin(string? usernameFromUrl, string? authorName)
+        => string.IsNullOrWhiteSpace(usernameFromUrl)
+            ? authorName ?? DefaultLogin
+            : usernameFromUrl;
+
+    private const string DefaultLogin = "git";
 
     private Signature GetSignature()
     {

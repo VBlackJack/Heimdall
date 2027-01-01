@@ -215,7 +215,24 @@ internal static class SettingsImportPreview
         string name = Visible(ReadString(tool, "Name"));
         string executable = Visible(ReadString(tool, "ExecutablePath"));
         bool elevated = tool["RunAsAdministrator"]?.GetValueKind() == JsonValueKind.True;
-        return localizer.Format(elevated ? "SettingsImportValueToolAdmin" : "SettingsImportValueTool", name, executable);
+        string text = localizer.Format(elevated ? "SettingsImportValueToolAdmin" : "SettingsImportValueTool", name, executable);
+
+        // The rest of what decides what runs is said only when it is set.
+        string arguments = ReadString(tool, "Arguments");
+        if (arguments.Length > 0)
+        {
+            text = localizer.Format("SettingsImportValueToolArguments", text, Visible(arguments));
+        }
+
+        string workingDirectory = ReadString(tool, "WorkingDirectory");
+        if (workingDirectory.Length > 0)
+        {
+            text = localizer.Format("SettingsImportValueToolFolder", text, Visible(workingDirectory));
+        }
+
+        return tool["RunHidden"]?.GetValueKind() == JsonValueKind.True
+            ? localizer.Format("SettingsImportValueToolHidden", text)
+            : text;
     }
 
     /// <summary>A shared session source: its name and the file it reads, and whether it is off.</summary>

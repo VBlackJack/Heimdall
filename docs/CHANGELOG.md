@@ -12,6 +12,186 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2027-01-01: The remaining findings of the full review
+
+Only the fixes are listed here; no new feature is added. They come from the full review of 2026-12-31.
+
+### Lock, vault and Windows Hello
+
+- A lock that fired while the session, gateway or bulk password dialog was open left the form readable over the locked workspace with no way to unlock, and the dialog now hides the form and asks for the master password itself.
+- Saving a session or gateway with a newly typed password after the workspace locked raised an unhandled error and lost the form, and the dialog now stays open with its fields and says the workspace is locked.
+- A recording player left open stayed usable above the lock screen, and it now closes when the workspace locks.
+- A failed attempt to enable or disable Windows Hello unlock was immediately replaced by the 'available' status, and Settings now says that the change failed.
+- A failed Windows Hello re-enrolment after a master password unlock disappeared with the unlock screen, and it is now reported once the workspace is unlocked.
+- An unlock that failed because a data file could not be read or written was reported as a wrong password, and it now says the data files are the problem.
+- A PC that slept longer than the auto-lock delay could wake unlocked, and the idle check now also locks after such a gap (hardening, not yet reproduced on a real sleep).
+- A workspace lock during an SSH key rotation made the profile save fail after the new key was already on the server, and the rotation now completes the save.
+
+### Connections, tabs and panes
+
+- When you split a pane or reconnected one pane of a split, the external vault and the remembered shared-session passwords were not used; they are now, without any extra password question.
+- When a split connection attempt threw an error, the new pane stayed on Connecting for good; it now shows the failure with Reconnect and Close.
+- When you typed in a detached window with broadcast on Current tab, the text went to the terminals of the main window's selected tab; it now stays with the tab you type in.
+- When you closed a tunnel used by a session in a detached window, you were not warned; the session is now counted and the confirmation asked.
+- When you detached an SSH tab that was still connecting, its window stayed on connecting and closing it later cut the real session; the connection now arrives in the detached window.
+- When you clicked Edit profile in a detached quick-connect window, you got 'Session not found in the inventory'; the session dialog now opens.
+- When you renamed a tab, close prompts and Merge with lists still showed the profile name; they now show your name.
+- When the view of a quick connection could not be created, the live connection was left behind a tab stuck on Connecting; it is now closed and the error is reported.
+- When you quit with sessions in detached windows, they were left out of the sessions offered for restore; they are now handed back before the window closes.
+- When you rotated an SSH key, the updated rows lost their gateway badge, route and project until a reload; they now keep them.
+- When a scheduled connection came due while the workspace was locked, it failed with a modal error and was not retried; it now runs after you unlock, a scheduled failure is reported without a dialog, and when several ran the last status line names those that failed.
+- When a session dropped or reconnected while you were typing somewhere else, its overlay or surface could take the keyboard; it now leaves the keyboard where you are typing.
+- When a Citrix session ended, its tab still showed it as connected; the tab now shows it as disconnected, and shows it as connected again, in the session list too, if the application window appears afterwards.
+- When the process behind the VNC viewer crashed, the tab stayed as if connected; the session now ends, says the viewer stopped and offers to reconnect, without uncovering the dead viewer, and a crash while still connecting is reported as a failed connection.
+- When a credential prompt had no recognised confirmation button, autofill pressed another button; it now presses nothing and asks you to finish the sign-in by hand.
+- When the confirmation button of a credential prompt was not yet enabled, autofill could report the saved password as sent although nothing was submitted; it now waits a few seconds without writing the password again or taking the focus, presses the button only if you touched neither keyboard nor mouse in the meantime, and otherwise leaves the prompt to you.
+- When you declined a split or a pane reconnection, an earlier vault error could be shown instead of the message about your refusal; the right message now stays.
+- When quitting was blocked by a tab you had renamed, the message used its old name; it now uses the title of the tab.
+- Internal: the log source guard now also refuses a user name or a domain in any log call.
+- When the SSH tunnel under an RDP session was lost, the session could keep retrying a closed local port; once the loss is detected the retries stop and the message says the tunnel was lost.
+- After leaving full screen, the session tabs stayed glued to the top and left edges until a restart; they now get their usual spacing back.
+- On the Tunnels page, the State column showed English code names in every language; it now uses the same translated words as the status mark, and screen readers announce them.
+- Closing Heimdall while in full screen made it start maximized next time even if the window had a normal size before; it now keeps the state from before full screen.
+- The About page showed the session and gateway counts read at startup; they are now read again each time the page is opened.
+- A split resized with the arrow keys went back to its previous size after a tab change; the new size is now kept and remembered, as with the mouse.
+- In full screen with a single session, the row of folder headers stayed above the session; it is now hidden with the tab strip and comes back on exit.
+- A tunnel that was reconnecting showed the red Interrupted mark; it now shows the Reconnecting mark, and screen readers announce it as such.
+
+### SSH and gateways
+
+- A key or temporary file path containing a dollar sign or a backtick, or located on a network share, no longer reaches Plink altered, so sign-in no longer fails for a key kept on a share.
+- The SSH keep-alive interval now applies to terminals and gateway tunnels that run through Plink, which previously sent no keep-alive.
+- Cancelling while Heimdall reads a host key through Plink now cancels the connection instead of showing a host key error.
+- A server that cannot be reached through Plink or PuTTY is now named with its port, instead of being reported as an unverifiable gateway host key.
+- The startup command hint now says that Native OpenSSH runs the command in place of the shell, and how to keep the session open.
+- In Native OpenSSH and external PuTTY modes, the profile editor now says the saved password cannot be sent, the hint follows a switch between SSH and SFTP, and a missing vault entry no longer warns or skips the server.
+- A Plink or PuTTY launch of a profile with an SSH user certificate now says that the certificate is not sent.
+- An IPv6 target written with brackets now connects through an SSH gateway instead of opening a tunnel that carries nothing.
+- An exported ssh_config now keeps the two leading backslashes of a key path on a network share.
+- The server health panel now says a metric is not available, with its bar greyed out, instead of showing it as zero.
+- The gateway route test now leaves a gateway 2 minutes to sign you in, so a key waiting for confirmation is no longer reported as a network timeout, and an unreachable destination still ends the test after about 15 seconds.
+
+### Terminal
+
+- When you pasted a large block into an SSH terminal whose server was slow to accept it, every tab of Heimdall froze; input is now sent in order in the background, and the terminal says when some of it could not be sent.
+- When a terminal received a very large output, for example in a hidden tab, the newest lines could be silently lost; the oldest waiting output is now dropped instead and the terminal says so.
+- With highlighting rules on, text the program had coloured could lose its colour partway through; the program's colours are now kept.
+- After a disk write failure, a session transcript could show lines out of order or lose them; the lines are now kept and written in order.
+- When you stopped a macro recording that saved nothing, the status bar still said it was recording; it now says why nothing was saved.
+- Pressing Ctrl+Shift+S on a terminal, remote desktop or web console copied an image without its content, and only one pane of a split tab; the whole session area is now copied.
+- Prompt marks, Ctrl+Shift+Up and Ctrl+Shift+Down, the duration of a long command, and "Copy last command output" never worked, because the terminal page registered them in a place the terminal library does not have; they work now, with a shell that emits OSC 133.
+- The directory reported by the shell (OSC 7) was never received for the same reason: following the SSH directory and the drop target now use it. Only the SFTP pane of the same profile follows, and only when the directory changes.
+- The opt-in clipboard write from a server (OSC 52) never ran either; it now works when you allow it. Turning it off applies to open sessions at once, it is refused while the workspace is locked, and limited to one per second.
+- A directory reported by a server is validated before use, and the upload confirmation spells out any hidden character in it.
+- When a transcript had dropped output, the note about it could come after the closing line, or the closing line could be lost; both are now written, in order.
+
+### Files and FTPS
+
+- Connecting to an FTPS server whose certificate had expired or could not be overridden offered to trust it, and every later connection was then refused; Heimdall now refuses it at the first connection, stores nothing and says why, with the validity dates when the certificate is outside them.
+- Opening in the integrated editor a remote file whose name holds a character Windows forbids failed; the local working copy now gets a cleaned name and the remote name is unchanged.
+- Declining the offer to download a binary file left the file pane on "Loading..."; it now shows "Ready".
+- Replacing many files of one SFTP folder listed that folder twice for each file; the first check now reads it once for the whole batch, which halves the listings.
+- When a folder delete failed on a locked or read-only file, the local pane only said the folder could not be deleted; it now also says the rest of its content may already be deleted.
+- After a folder failed to load, a screen reader announced the local pane's error with the same priority as an item count; errors in that status bar, and in the remote file view, are now announced as assertive.
+- When the clipboard was busy, Copy in the local pane failed silently and the next Paste used older files; the status line now says the files were not copied.
+- Pasting files from a share or drive that had become unreachable did nothing and said nothing; the missing items are now named.
+- Files cut in Explorer and pasted into the local pane were silently copied; they are still copied, and the status line now says the originals were left in place.
+- Replacing a file with a copy that failed half way destroyed the previous version; the previous version is now kept until the new copy is complete and in place. If neither can be put in place, the error names where both are; if the previous version cannot be removed, for example a running program, the pane says under which name it was kept.
+- A large paste into the local pane showed no progress and could not be stopped; the pane now shows that it is copying, offers Cancel, refuses a second paste, and asks before quitting while a copy runs. If that exit does not complete, the pane says how many files were copied.
+
+### Command palette and recipes
+
+- Typing a host name such as nas in the palette often showed only command snippets and tools; SSH and RDP are now offered right after the matches on a name, and looser matches follow under Other matches.
+- After connecting to a typed host over RDP, the palette still proposed SSH first; it now proposes the protocol last used for that host.
+- Opening the palette decoded the whole command library on the interface thread; that work now runs in the background, and the row you selected stays selected when it arrives.
+- Opening a recipe saved in the session tree without a host, or needing a port, asked you to select a session, which could not help; it now says what to do.
+- A recipe whose program printed an empty line before its CSV header showed a single column and lost the other values; the header is now read correctly.
+- A single JSON object from a recipe showed accents, apostrophes and plus signs as \u codes; they are now shown as printed.
+- A quoted CSV cell containing a line break was cut into two wrong rows; it now stays one cell.
+- When the list of imported recipes could not be read, Settings said no recipe was imported and an import blamed the disk; Settings now says the list could not be read.
+- Importing a recipe file that repeats a slow-pattern field many times kept the import busy for a very long time; each value is now checked once.
+- When a recipe output was cut, a screen reader heard only that the run succeeded; the warning is now announced.
+- Importing a recipe with an invalid pattern on a field with a default showed the unexpected error window; it is now refused with the reason.
+
+### Command library
+
+- Command library: the new option field of a template is written only when it is set, so an older Heimdall sharing the same repository can read the files again.
+- Command library: a pull that follows a stopped export starts from a clean managed copy. Before, it failed on the leftover files every time.
+- Command library: a pull conflict obeys the push option and the message says that the remote version was taken. Before, the changes could be pushed with push turned off.
+- Command library: a login written in the repository URL is the one sent with the token. Before, the author name was sent.
+- Command library: a Git sync URL or branch with stray spaces is saved as it was tested. Before, the sync used a different value.
+- Command library: an imported copy of a shipped action no longer stops later updates of the shipped catalogue; your copy is kept and the rest is refreshed.
+- Command library: a list accepts up to 10 examples and the dialog states its limits while it is open. Before, duplicating some shipped commands was refused after the dialog had closed, and the edits were lost.
+- Command library: exporting the current filter in French or Spanish writes the stored English text. Before, it wrote the translation over it.
+- Opening a large command library or the palette built a row for every command; the grouped lists now create rows as they scroll into view.
+- A damaged or locked command library database, or an unreadable command file or folder, stopped Heimdall from starting; Heimdall now starts, and says when the library is unavailable, including when the damage is found while the shipped commands are being updated.
+- A command file that could be read only once during startup could drop its shipped command until the next catalogue change; each file is now read once.
+
+### Import, export and trust
+
+- Importing a connection that asked for microphone redirection used to leave the microphone on; every import now turns it off and lists it in the import summary.
+- Importing from mRemoteNG or RDCMan used to put user@domain in the login of SSH, SFTP, Telnet and web sessions; the login is now bare and the domain goes only to the RDP domain field (profiles already imported are not rewritten).
+- When Heimdall stayed open past midnight, it kept writing to the previous day's log file; it now starts the current day's file.
+- A JSON file with two entries sharing an identifier used to import only one of them; both are now imported.
+- Choosing Replace for several imported rows with the same name used to keep only the last one; each row of the file is now kept.
+- The log of an .rdp import used to record the renamed profile name and whether a saved password was present; it records neither now.
+- The column headers of the session and known_hosts import previews were empty; they are now shown.
+- The settings import confirmation did not show a tool's arguments, working folder or hidden window; it now shows them when set.
+- When saving the removal of a host key or certificate authority, or a revocation, failed, it was trusted again at the next start without notice; Heimdall now retries, saves at exit and warns if the save fails while it is running (a failure during exit is only logged).
+- The exported fleet key report still showed revoked keys as matches and had no date; it now marks them REVOKED and carries the scan time.
+- Exporting the fleet key report to a locked or read-only target raised an unhandled error; it now says the report could not be written.
+- Removing every terminal highlight rule brought the built-in rules back; the list now stays empty.
+- A refused highlight pattern was explained in English whatever the interface language; the reason is now translated.
+
+### Network tools
+
+- Scanning a network with reverse DNS records listed addresses as live hosts although nothing there answered; an address is now live only when it answered, and the ones that did not are marked as such.
+- Testing common SNMP communities with a gateway selected did not go through the gateway and could end with no message; it now runs on the gateway and says whether a community was found, nothing answered or nothing could be tested, with the cause when there is one.
+- A security audit of a plain HTTP port failed it for lacking HSTS even when it redirected to HTTPS; a redirect to HTTPS now passes.
+- A TLS audit could grade a server A+ without having tried its ECDSA and DHE CBC suites or all old protocol versions; those suites are now probed and an untested old version caps the grade at A.
+- A certificate that had ended less than a day earlier was shown as still valid; it is now shown as expired from the moment it ends.
+- An SNMP walk started from an OID with a leading dot returned nothing; it now returns the same entries as without the dot.
+- An SNMP walk through a gateway that failed was shown as a finished walk with no result; it now shows the error, and keeps partial results as incomplete.
+- A ping through a gateway set to another language reported a timeout for a host that answered; it is now read as a reply.
+- Scanning again with the knowledge base restamped cached hosts as just seen, so a host that was gone could stay listed; cached data now keeps its own age.
+- The firewall tester showed a mistyped host name as blocked on every port; it now says the name cannot be resolved, shows Blocked only for a refused connection, and still tests the ports when the gateway is too slow to look a name up.
+- A direct traceroute showed 0 ms for every intermediate hop; each hop now shows the time it took to answer.
+- Two network map tabs scanning at once lost the results of the first scan to finish from the knowledge base; both are now kept, and a clear made during a scan stays.
+
+### Other tools
+
+- Renaming or duplicating a note that had no title overwrote a '#' comment inside a code block, and each rename added an empty line; comments are now left alone and the ending is kept. A line of an indented code block is no longer taken as the title either.
+- Pasting a crontab with @daily, @reboot or similar lines dropped them or read them as a wrong schedule; they are now listed, and the status says how many lines could not be read.
+- Pasting a crontab with a variable written with spaces around '=' counted it as an unreadable line, and a tab-separated job containing an assignment was silently dropped; variables are now ignored and the job is listed.
+- Clearing the Hash Generator while a file was being hashed showed 'Could not hash the file'; clearing now just empties the panel.
+- Asking the Certificate Generator for a CA and leaf longer than ten years failed with a raw .NET message; the CA is now made long enough to sign the certificate.
+- Going back after deleting a note opened an empty page under its name, and typing there recreated the file; deleted notes are now skipped.
+- Opening another file or a template after discarding a diagram left its draft, which was later offered as unsaved work; the draft is now removed.
+- The Cron Job Manager help promised to manage cron jobs on servers over SSH; it now describes pasted crontabs and this PC's scheduled tasks.
+- Sharing a folder while the HTTP port was taken showed nothing, or a dead address with TFTP on; Heimdall now says that HTTP could not start, on which port and why.
+- Sharing a folder without administrator rights gave commands pointing to localhost as if a server could use them; Heimdall now says only this PC can reach the share and gives the command that opens it to the network.
+
+### Updates, installers and release
+
+- Using a portable ZIP or MSI copy, you were never told a newer version existed; the startup banner now says so and offers to view the release.
+- Updating while another copy of the same installation was running could replace files under it; Setup now asks you to close every running installed copy first, and a copy counts as running until it has completely finished exiting.
+- A release publish could include changes made after the checks ran; it now stops if the tree or the commit changed, says how to undo the version bump, and commits only the version file.
+- Publishing again under an existing version could replace binaries built from another commit; it now stops unless the tag matches the commit being released.
+- Updating from inside an application started with --data-dir brought it back on your usual profile; it now comes back on the same data directory.
+- The installers and ZIP files shipped without licence texts; they now include the Heimdall licence, the third-party notices and the licences of what is redistributed.
+- Upgrading the MSI without naming the folder moved Heimdall back to Program Files; the chosen folder is now remembered, once it has been given again on the first upgrade to this version.
+- A test project that ran no test at all left CI green; it now fails the run.
+- Dependency updates were requested against a dev branch that is not kept up to date; they now target the default branch.
+- The SFTP tests for root file operations were skipped everywhere; a separate Linux workflow now runs them and fails if one is skipped.
+
+## 2027-01-01: Heimdall no longer fills the Windows password prompt of a session that goes through an RD Gateway
+
+### Connections, tabs and panes
+
+- Remote Desktop through an RD Gateway: Heimdall no longer watches for the Windows password prompt of these sessions, in Embedded or External mode. When the prompt was drawn inside the client itself, nothing checked which machine it was for, so the saved password of the server could be typed in the prompt of the gateway. This was found by reading the code: on Windows 11 the prompt is drawn by another program of Windows, and Heimdall already left it alone. What the client receives for the server itself does not change. In Embedded mode, if the profile has a saved password and no user name, Heimdall no longer types that password either: you type it, as External mode already required. The security guide states one limit, with several embedded sessions open.
+- An Embedded session through an RD Gateway now gets the longer sign-in wait even when it has no saved password, because you have to type the gateway password. Heimdall then gives up on a gateway that does not answer after 105 seconds instead of 45, with the default settings.
+- The architecture guide and the smoke tests no longer say that an RD Gateway forces the External mode: it does not.
+
 ## 2027-01-01: An external Remote Desktop session no longer signs in with another session's account
 
 ### Connections, tabs and panes

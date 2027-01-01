@@ -1526,10 +1526,20 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// caller that does not check <c>CanExecute</c> first (scheduled tasks, the palette,
     /// Duplicate and Reopen closed tab).
     /// </summary>
-    internal Task<bool> ConnectAlongsideAsync(ServerItemViewModel server)
+    /// <param name="failureReport">
+    /// <see cref="ConnectFailureReport.FailedTabOnly"/> for a connection nobody is waiting in front
+    /// of: no dialog, and every failure is said on the status line.
+    /// </param>
+    internal Task<bool> ConnectAlongsideAsync(
+        ServerItemViewModel server,
+        ConnectFailureReport failureReport = ConnectFailureReport.Dialog)
     {
         ArgumentNullException.ThrowIfNull(server);
-        return ConnectCoreAsync(server, CancellationToken.None);
+        return ConnectCoreAsync(
+            server,
+            CancellationToken.None,
+            failureReport: failureReport,
+            failureOnStatusLine: failureReport == ConnectFailureReport.FailedTabOnly);
     }
 
     /// <summary>
@@ -1571,7 +1581,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
         BackgroundPromptRecorder? backgroundPrompts = null,
         bool replacesClosedTab = false,
-        bool quietVaultReport = false)
+        bool quietVaultReport = false,
+        bool failureOnStatusLine = false)
     {
         // Prevent duplicate connections from rapid double-clicks. A reconnect goes on without
         // the guard when another connection of the profile holds it: each has its own session.
@@ -1625,6 +1636,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                     cancellationToken,
                     showMessage: failureReport == ConnectFailureReport.Dialog))
             {
+                if (failureOnStatusLine)
+                {
+                    ReportScheduledFailure(server, _localizer["ErrorEmbeddedCredentialGuardRequired"]);
+                }
+
                 return false;
             }
 
@@ -1774,6 +1790,12 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 _ => false
             };
 
+            if (failureOnStatusLine
+                && outcome.Status is BulkConnectOutcomeStatus.PreflightFailed or BulkConnectOutcomeStatus.ConnectionFailed)
+            {
+                ReportScheduledFailure(server, outcome.ErrorMessage ?? _localizer["ErrorConnectionFailed"]);
+            }
+
             // The connection that went ahead without the vault's password failed in turn, and its
             // own message ("connection refused", "authentication failed") replaced the vault's on
             // the status line. The vault failure is the cause, so it has the last word. The same
@@ -1794,6 +1816,70 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             }
         }
     }
+
+    private void ReportScheduledFailure(ServerItemViewModel server, string message)
+        => StatusMessageRequested?.Invoke(
+            _localizer.Format("StatusScheduledConnectFailed", server.DisplayName, message));
+
+    /// <summary>
+    /// Fills a split or reconnected pane's connection copy with the passwords a tab connect would
+    /// have found, asking nothing. The caller has passed the Windows Hello gate.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ServerProfileDto.AllowCredentialPrompt"/> stays false: a pane adds no password
+    /// question of its own. The lookup is not announced: the pane shows its own Connecting
+    /// overlay, and nothing would replace the line once it is connected. A vault failure goes to the status line and is handed back, so the
+    /// caller can say it again after the connect error.
+    /// </remarks>
+    internal async Task<PaneCredentials> PreparePaneCredentialsAsync(
+        ServerProfileDto serverDto,
+        AppSettings settings,
+        CancellationToken cancellationToken)
+    {
+        // Before the lookup: an inherited user name is part of what the vault entry is found by.
+        Core.Configuration.GroupDefaultsDto.ApplyInherited(serverDto, settings.GroupDefaults);
+
+        string? vaultFailure = null;
+        _ = await TryResolveExternalCredentialsAsync(
+            serverDto,
+            settings,
+            cancellationToken,
+            skipOnFailure: true,
+            reportQuietly: message =>
+            {
+                vaultFailure = message;
+                StatusMessageRequested?.Invoke(message);
+            });
+
+        SharedCredentialApplier.SharedCredentialPlan? sharedCredentials = null;
+        if (_sharedCredentials is not null && SharedSessionIds.IsSharedProfile(serverDto))
+        {
+            sharedCredentials = await _sharedCredentials.ApplyAsync(
+                serverDto,
+                settings,
+                allowPrompt: false,
+                cancellationToken);
+        }
+
+        return new PaneCredentials(
+            vaultFailure,
+            result => sharedCredentials is null
+                ? Task.CompletedTask
+                : SettleSharedCredentialsAsync(sharedCredentials, PaneConnectOutcome(result)));
+    }
+
+    private static BulkConnectOutcome PaneConnectOutcome(ConnectionResult result)
+        => result.Success
+            ? new BulkConnectOutcome(
+                BulkConnectOutcomeStatus.Success,
+                null,
+                Authenticated: result.Session is SshSessionResult or SftpSessionBundle,
+                FallbackFrom: result.FallbackFrom)
+            : new BulkConnectOutcome(
+                BulkConnectOutcomeStatus.ConnectionFailed,
+                result.ErrorMessage,
+                result.Failure,
+                FallbackFrom: result.FallbackFrom);
 
     /// <summary>
     /// Says on the status line that a connection was not made because the user declined the trust
@@ -2127,7 +2213,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 dto.SshPort, dto.SshUsername,
                 encrypted => dto.SshPasswordEncrypted = encrypted,
                 username => { if (string.IsNullOrEmpty(dto.SshUsername)) dto.SshUsername = username; },
-                PasswordOptional: !string.IsNullOrWhiteSpace(dto.SshKeyPath));
+                PasswordOptional: !string.IsNullOrWhiteSpace(dto.SshKeyPath)
+                    || Dialogs.ServerDialogViewModel.SshModeTakesNoPassword(connType, dto.SshMode));
         }
 
         if (connType is "RDP" && string.IsNullOrEmpty(dto.RdpPasswordEncrypted))
@@ -2183,8 +2270,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     }
 
     /// <param name="PasswordOptional">
-    /// Whether the connection can sign in without this password (an SSH key), so that a vault
-    /// that has none is not a failure to report.
+    /// Whether the connection can go ahead without this password (an SSH key, or an SSH client
+    /// that cannot be given one), so that a vault that has none is not a failure to report.
     /// </param>
     internal readonly record struct CredentialTarget(
         int Port,
@@ -3105,7 +3192,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 var updatedDto = await _profileLookup.FindAsync(server.Id).ConfigureAwait(true);
                 if (updatedDto is not null)
                 {
-                    server.UpdateFromDto(updatedDto);
+                    server.UpdateFromDto(
+                        updatedDto,
+                        ResolveProject(BuildProjectMap(settings), updatedDto.ProjectId),
+                        SessionGatewayContext.FromSettings(settings),
+                        _localizer);
                 }
 
                 // Other profiles that moved to the new key changed on disk too.
@@ -3118,7 +3209,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                         : await _profileLookup.FindAsync(movedId).ConfigureAwait(true);
                     if (movedRow is not null && movedDto is not null)
                     {
-                        movedRow.UpdateFromDto(movedDto);
+                        movedRow.UpdateFromDto(
+                            movedDto,
+                            ResolveProject(BuildProjectMap(settings), movedDto.ProjectId),
+                            SessionGatewayContext.FromSettings(settings),
+                            _localizer);
                     }
                 }
 

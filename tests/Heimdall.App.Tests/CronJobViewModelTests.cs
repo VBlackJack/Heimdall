@@ -79,6 +79,53 @@ public sealed class CronJobViewModelTests
     }
 
     [Fact]
+    public async Task Parse_UnreadableLines_AreCountedInTheStatus()
+    {
+        var localizer = await CreateLocalizerAsync("en");
+        var vm = new CronJobViewModel(new FakeCronJobService());
+        vm.Initialize(localizer);
+        vm.CrontabInputText = "# comment\nSHELL=/bin/sh\n0 1 * * * /z\n@every /a\n0 0 * *";
+
+        vm.ParseCommand.Execute(null);
+
+        Assert.Single(vm.CronEntries);
+        Assert.Contains("2 lines could not be read", vm.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Parse_Reboot_ShowsItsShortcutWithoutANextRun()
+    {
+        var localizer = await CreateLocalizerAsync("en");
+        var vm = new CronJobViewModel(new FakeCronJobService());
+        vm.Initialize(localizer);
+        vm.CrontabInputText = "@reboot /opt/start.sh";
+
+        vm.ParseCommand.Execute(null);
+        var entry = Assert.Single(vm.CronEntries);
+        vm.SelectedCronEntry = entry;
+
+        Assert.Equal("@reboot", entry.Schedule);
+        Assert.Equal("-", entry.NextRun);
+        Assert.Equal("Runs at every system start", entry.Description);
+        Assert.Contains("@reboot", vm.DetailScheduleText, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    [InlineData("es")]
+    public async Task Help_DescribesThePasteAndThisPcModes_NotARemoteManager(string locale)
+    {
+        var localizer = await CreateLocalizerAsync(locale);
+        string help = localizer["ToolHelpCRONJOB"];
+
+        Assert.Contains("crontab -l", help, StringComparison.Ordinal);
+        Assert.Contains("Windows", help, StringComparison.Ordinal);
+        Assert.DoesNotContain("SSH to", help, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("via SSH", help, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task SelectedCronEntry_UpdatesDetailFields()
     {
         var localizer = await CreateLocalizerAsync("en");

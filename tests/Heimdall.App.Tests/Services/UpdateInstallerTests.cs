@@ -82,6 +82,8 @@ public sealed class UpdateInstallerTests
 
         public string? ResolveStandardErrorFilePath() => StandardErrorPathValue;
 
+        public string? OverriddenDataRoot { get; set; }
+
         public string ResolvePowerShellExecutable() => PowerShellExecutable;
 
         public bool IsDirectoryWritable(string directory) => DirectoryWritable;
@@ -233,6 +235,20 @@ public sealed class UpdateInstallerTests
         var result = act.Should().NotThrow().Subject;
         result.Should().BeFalse();
         host.StartDetachedCallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public void BeginInstall_StartedOnItsOwnDataDirectory_ScriptAndBootstrapCarryIt()
+    {
+        var host = new FakeHost { OverriddenDataRoot = @"D:\profiles\demo" };
+        var installer = new UpdateInstaller(host);
+
+        installer.BeginInstall(CreatePackage());
+
+        host.WrittenContent.Should().Contain(@"--data-dir ""D:\profiles\demo""");
+        string encoded = host.StartedArguments!.Split("-EncodedCommand ")[1];
+        System.Text.Encoding.Unicode.GetString(Convert.FromBase64String(encoded))
+            .Should().Contain(@"--data-dir ""D:\profiles\demo""");
     }
 
     [Fact]

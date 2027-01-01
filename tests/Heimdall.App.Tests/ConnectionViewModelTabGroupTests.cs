@@ -898,6 +898,28 @@ public sealed class ConnectionViewModelTabGroupTests
     }
 
     [Fact]
+    public void FullscreenWithoutAStrip_HidesTheHeaderRow_AndGivesItBack()
+    {
+        ConnectionViewModel sut = CreateViewModel(groupByFolder: true, ownRow: true);
+        Open(sut, "ops-1");
+        List<string?> changed = [];
+        sut.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        sut.IsTabStripHiddenInFullscreen = true;
+
+        Assert.False(sut.ShowTabGroupRow);
+        Assert.Contains(nameof(ConnectionViewModel.ShowTabGroupRow), changed);
+
+        // A tab opened in full screen refreshes the headers and does not bring the row back.
+        Open(sut, "lab-1");
+        Assert.False(sut.ShowTabGroupRow);
+
+        sut.IsTabStripHiddenInFullscreen = false;
+
+        Assert.True(sut.ShowTabGroupRow);
+    }
+
+    [Fact]
     public void GroupingOff_HidesHeaders()
     {
         ConnectionViewModel sut = CreateViewModel(groupByFolder: false, ownRow: true);

@@ -215,7 +215,8 @@ public sealed class RdpImportServiceTests
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectDrives), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.False(candidate.RdpRedirectComPorts);
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectComPorts), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
-        Assert.True(candidate.RdpAudioCapture);
+        Assert.False(candidate.RdpAudioCapture);
+        Assert.Contains(nameof(ServerProfileDto.RdpAudioCapture), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.True(candidate.RdpAdminMode);
         Assert.False(candidate.RdpCompression);
         Assert.False(candidate.RdpBitmapCaching);
@@ -306,7 +307,8 @@ public sealed class RdpImportServiceTests
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectUsb), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.False(candidate.RdpRedirectWebcam);
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectWebcam), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
-        Assert.True(candidate.RdpAudioCapture);
+        Assert.False(candidate.RdpAudioCapture);
+        Assert.Contains(nameof(ServerProfileDto.RdpAudioCapture), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.Equal(2, candidate.RdpAudioMode);
         Assert.True(candidate.RdpDynamicResolution);
         Assert.True(candidate.RdpNla);
@@ -1155,6 +1157,38 @@ public sealed class RdpImportServiceTests
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyAsync_ReplaceBothFilesOfOneName_NeverReplacesARowOfTheSameImport(bool alreadySaved)
+    {
+        using RdpImportFixture fixture = new();
+        if (alreadySaved)
+        {
+            await fixture.SaveServersAsync(
+                new ServerProfileDto { Id = "saved", DisplayName = "SRV01", ConnectionType = "RDP", RemoteServer = "old.example.com" });
+        }
+
+        string first = await fixture.WriteRdpInFolderAsync("a", "SRV01.rdp", "full address:s:first.example.com");
+        string second = await fixture.WriteRdpInFolderAsync("b", "SRV01.rdp", "full address:s:second.example.com");
+        RdpImportPreview preview = await fixture.Service.PreviewAsync([first, second], CancellationToken.None);
+        RdpImportSelection selection = new()
+        {
+            Entries =
+            [
+                .. SelectOne(first, RdpConflictResolution.Replace).Entries,
+                .. SelectOne(second, RdpConflictResolution.Replace).Entries
+            ]
+        };
+
+        RdpImportResult result = await fixture.Service.ApplyAsync(preview, selection, CancellationToken.None);
+
+        List<ServerProfileDto> servers = await fixture.ConfigManager.LoadServersAsync();
+        Assert.Equal(["first.example.com", "second.example.com"], servers.Select(server => server.RemoteServer));
+        Assert.Equal(alreadySaved ? 1 : 0, result.ReplacedCount);
+        Assert.Equal(alreadySaved ? 1 : 2, result.ImportedCount);
+    }
+
     private static RdpImportSelection SelectOne(string path, RdpConflictResolution resolution) =>
         new()
         {
@@ -1191,6 +1225,15 @@ public sealed class RdpImportServiceTests
         public async Task<string> WriteRdpAsync(string fileName, string content)
         {
             var path = Path.Combine(EnsureImportsDirectory(), fileName);
+            await File.WriteAllTextAsync(path, content);
+            return path;
+        }
+
+        public async Task<string> WriteRdpInFolderAsync(string folder, string fileName, string content)
+        {
+            string directory = Path.Combine(EnsureImportsDirectory(), folder);
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, fileName);
             await File.WriteAllTextAsync(path, content);
             return path;
         }

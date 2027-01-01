@@ -132,7 +132,8 @@ vos connexions et de vos secrets viennent en premier, sous **Vérifiez d'abord c
 affiché en entier. Ce qui s'exécute ici : le fournisseur d'identifiants et ses commandes, sa
 base et son fichier clé ; les chemins d'outils (Plink, PuTTY, Psftp, OpenSSH, X11, éditeur,
 Citrix, Sysinternals, NirSoft et NanaRun) ; chaque outil externe avec son nom et son
-exécutable, marqué quand il s'exécute en administrateur ; les sources de sessions partagées ;
+exécutable, marqué quand il s'exécute en administrateur, avec ses arguments, son répertoire
+de travail et la fenêtre masquée quand ils sont définis ; les sources de sessions partagées ;
 les packs d'outils et les dossiers des recettes ; la stratégie d'exécution PowerShell ; et
 l'adresse, la branche et les options de la synchronisation Git. Ce qui vous protège : NLA,
 l'authentification stricte du serveur et les redirections RDP, micro compris ; Credential
@@ -343,6 +344,12 @@ celui du profil : ce délai ou celui du watchdog de connexion, le plus long des 
 15 secondes. Sans mot de passe enregistré, ou quand Heimdall ne l'envoie pas parce que
 l'identité du serveur n'est pas vérifiée et que NLA est désactivé, seul le watchdog de
 connexion s'applique. Avec le watchdog à 0, il n'y a pas de limite.
+Quand le profil indique une passerelle RD, Heimdall ne surveille pas l'invite, car elle peut être
+celle de la passerelle alors que le mot de passe enregistré est celui du serveur : saisissez
+vous-même le mot de passe de la passerelle. Une session embarquée a alors l'attente longue, avec
+ou sans mot de passe enregistré, sauf si le watchdog est à 0. Heimdall abandonne donc plus tard
+quand une passerelle ne répond pas : après 105 secondes avec les réglages par défaut, au lieu de 45
+auparavant sans mot de passe enregistré.
 
 **Délai de nettoyage du fichier .rdp et des identifiants** - le mode externe écrit un fichier
 `.rdp` temporaire et un identifiant ; c'est le délai avant suppression, pour laisser à
@@ -547,7 +554,9 @@ laisse le temps de répondre à sa fenêtre de confirmation.
 `Standard`, `StrictModern` (algorithmes modernes ANSSI / SecNumCloud uniquement) et
 `LegacyCompatible`, avec surcharge possible par profil. **Autoriser l'écriture
 presse-papiers OSC 52 distante (opt-in)** (Terminal) est désactivé par défaut et n'autorise que
-l'écriture bornée à 128 Kio (les requêtes de lecture `?` sont toujours bloquées).
+l'écriture bornée à 128 Kio (les requêtes de lecture `?` sont toujours bloquées), une par seconde au
+plus et jamais quand l'espace de travail est verrouillé. Le désactiver s'applique aussitôt aux
+sessions ouvertes.
 
 **Copier le texte dès qu'il est sélectionné** (Terminal) est désactivé par défaut. Désactivé,
 sélectionner du texte ne copie rien : le clic droit ou Ctrl+C copie une sélection que vous avez

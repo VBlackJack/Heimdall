@@ -274,6 +274,79 @@ public class NotesStorageServiceTests : IDisposable
         Assert.Equal(path1, path2);
     }
 
+    private const string CodeOnlyNote = "```sh\n# stop the service\nsystemctl stop x\n```\n";
+
+    [Fact]
+    public async Task RenameNote_WithOnlyACodeComment_LeavesTheContentByteForByte()
+    {
+        _service.EnsureInitialized();
+        string path = Path.Combine(_testDir, "script.md");
+        await _service.SaveNoteAsync(path, CodeOnlyNote);
+        byte[] before = File.ReadAllBytes(path);
+
+        string renamed = await _service.RenameNoteAsync(path, "renamed");
+
+        Assert.Equal(before, File.ReadAllBytes(renamed));
+    }
+
+    [Fact]
+    public async Task DuplicateNote_WithOnlyACodeComment_LeavesTheContentByteForByte()
+    {
+        _service.EnsureInitialized();
+        string path = Path.Combine(_testDir, "script.md");
+        await _service.SaveNoteAsync(path, CodeOnlyNote);
+
+        string copy = await _service.DuplicateNoteAsync(path);
+
+        Assert.Equal(File.ReadAllBytes(path), File.ReadAllBytes(copy));
+    }
+
+    [Theory]
+    [InlineData("# Old\n\nbody\n", "# renamed\n\nbody\n")]
+    [InlineData("# Old\r\n\r\nbody\r\n", "# renamed\r\n\r\nbody\r\n")]
+    [InlineData("~~~\n# comment\n~~~\n# Old\n", "~~~\n# comment\n~~~\n# renamed\n")]
+    [InlineData("````\n```\n# comment\n````\n# Old", "````\n```\n# comment\n````\n# renamed")]
+    [InlineData("```inline``` text\n# Old", "```inline``` text\n# renamed")]
+    [InlineData("    # install deps\n\n# Old\n", "    # install deps\n\n# renamed\n")]
+    [InlineData("\t# install deps\n\n# Old\n", "\t# install deps\n\n# renamed\n")]
+    [InlineData("  \t# install deps\n\n# Old\n", "  \t# install deps\n\n# renamed\n")]
+    [InlineData("    ```\n\n# Old\n", "    ```\n\n# renamed\n")]
+    [InlineData("   # Old\n", "   # renamed\n")]
+    public async Task RenameNote_ReplacesTheFirstHeadingOutsideCodeAndKeepsTheEnding(string content, string expected)
+    {
+        _service.EnsureInitialized();
+        string path = Path.Combine(_testDir, "old.md");
+        await _service.SaveNoteAsync(path, content);
+
+        string renamed = await _service.RenameNoteAsync(path, "renamed");
+
+        Assert.Equal(expected, File.ReadAllText(renamed));
+    }
+
+    [Fact]
+    public async Task ListedTitle_IgnoresACommentInsideACodeBlock()
+    {
+        _service.EnsureInitialized();
+        await _service.SaveNoteAsync(Path.Combine(_testDir, "script.md"), CodeOnlyNote);
+
+        var notes = await _service.ListNotesAsync(null, NoteSortOrder.NameAscending);
+
+        Assert.Equal("script", Assert.Single(notes).Title);
+    }
+
+    [Fact]
+    public void RenameDialogTitle_IgnoresACommentInsideACodeBlock()
+    {
+        var method = typeof(Heimdall.App.Views.Tools.NotesToolView).GetMethod(
+            "ExtractHeaderTitle",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(method);
+
+        object? title = method!.Invoke(null, [CodeOnlyNote, Path.Combine(_testDir, "script.md")]);
+
+        Assert.Equal("script", title);
+    }
+
     [Fact]
     public async Task RenameNote_MovesFile()
     {

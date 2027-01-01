@@ -1121,6 +1121,54 @@ public sealed class ProfileImportServiceTests
         Assert.Equal("enc-ssh", server.SshPasswordEncrypted);
     }
 
+    // A block copied by hand keeps its id: the preview shows no conflict, so no row may be lost.
+    [Fact]
+    public async Task ImportFromPathAsync_Json_TwoEntriesWithOneIdAndTwoNames_ImportsBoth()
+    {
+        using var fixture = new ProfileImportFixture();
+        string path = await fixture.WriteJsonAsync("copied.json",
+        [
+            new ServerProfileDto { Id = "copied", DisplayName = "One", ConnectionType = "SSH", RemoteServer = "one.example.com" },
+            new ServerProfileDto { Id = "copied", DisplayName = "Two", ConnectionType = "SSH", RemoteServer = "two.example.com" }
+        ]);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        List<ServerProfileDto> servers = await fixture.ConfigManager.LoadServersAsync();
+        Assert.Equal(2, result.ImportedCount);
+        Assert.Equal(0, result.SkippedCount);
+        Assert.Equal(["One", "Two"], servers.Select(server => server.DisplayName));
+        Assert.Equal(2, servers.Select(server => server.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImportFromPathAsync_Json_ReplaceAll_NeverReplacesARowOfTheSameFile(bool alreadySaved)
+    {
+        using var fixture = new ProfileImportFixture();
+        fixture.Dialog.ConflictResolution = RdpConflictResolution.Replace;
+        if (alreadySaved)
+        {
+            await fixture.ConfigManager.SaveServersAsync(
+                [new ServerProfileDto { Id = "saved", DisplayName = "SRV01", ConnectionType = "SSH", RemoteServer = "old.example.com" }]);
+        }
+
+        string path = await fixture.WriteJsonAsync("same-name.json",
+        [
+            new ServerProfileDto { Id = "first", DisplayName = "SRV01", ConnectionType = "SSH", RemoteServer = "ssh.example.com" },
+            new ServerProfileDto { Id = "second", DisplayName = "SRV01", ConnectionType = "RDP", RemoteServer = "rdp.example.com" }
+        ]);
+
+        ProfileImportResult result = await fixture.Service.ImportFromPathAsync(path, CancellationToken.None);
+
+        List<ServerProfileDto> servers = await fixture.ConfigManager.LoadServersAsync();
+        Assert.Equal(["ssh.example.com", "rdp.example.com"], servers.Select(server => server.RemoteServer));
+        Assert.Equal(2, servers.Select(server => server.DisplayName).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(alreadySaved ? 1 : 0, result.ReplacedCount);
+        Assert.Equal(alreadySaved ? 1 : 2, result.ImportedCount);
+    }
+
     // A password-only profile saved without a passphrase field must not be read as a legacy one
     // once it gains a key file: the login password would be tried as the key passphrase.
     [Theory]

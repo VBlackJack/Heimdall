@@ -83,7 +83,7 @@
                     </Style>
                 </DataGrid.RowStyle>
                 <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="{Binding ImportColumnHeader, Mode=OneWay}"
+                    <DataGridTemplateColumn Header="{loc:Translate HeaderImport}"
                                             Width="80">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
@@ -92,7 +92,7 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="{Binding HostColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderHost}"
                                         Binding="{Binding Host, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="*">
@@ -103,12 +103,12 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="{Binding PortColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderPort}"
                                         Binding="{Binding PortDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
                                         MinWidth="90"
                                         Width="Auto"/>
-                    <DataGridTextColumn Header="{Binding FingerprintColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderFingerprint}"
                                         Binding="{Binding FingerprintDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="2*">
@@ -118,11 +118,11 @@
                             </Style>
                         </DataGridTextColumn.ElementStyle>
                     </DataGridTextColumn>
-                    <DataGridTextColumn Header="{Binding StatusColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderStatus}"
                                         Binding="{Binding StatusDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="160"/>
-                    <DataGridTextColumn Header="{Binding NotesColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderNotes}"
                                         Binding="{Binding Notes, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="2*">
@@ -178,7 +178,7 @@
                         </Style>
                     </DataGrid.RowStyle>
                     <DataGrid.Columns>
-                        <DataGridTemplateColumn Header="{Binding ImportColumnHeader, Mode=OneWay}"
+                        <DataGridTemplateColumn Header="{loc:Translate HeaderImport}"
                                                 Width="80">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
@@ -187,19 +187,19 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="{Binding RuleKindColumnHeader, Mode=OneWay}"
+                        <DataGridTextColumn Header="{loc:Translate HeaderRuleKind}"
                                             Binding="{Binding KindDisplay, Mode=OneWay}"
                                             IsReadOnly="True"
                                             Width="120"/>
-                        <DataGridTextColumn Header="{Binding RulePatternsColumnHeader, Mode=OneWay}"
+                        <DataGridTextColumn Header="{loc:Translate HeaderRulePatterns}"
                                             Binding="{Binding HostPatterns, Mode=OneWay}"
                                             IsReadOnly="True"
                                             Width="*"/>
-                        <DataGridTextColumn Header="{Binding RuleKeyTypeColumnHeader, Mode=OneWay}"
+                        <DataGridTextColumn Header="{loc:Translate HeaderRuleKeyType}"
                                             Binding="{Binding KeyType, Mode=OneWay}"
                                             IsReadOnly="True"
                                             Width="140"/>
-                        <DataGridTemplateColumn Header="{Binding FingerprintColumnHeader, Mode=OneWay}"
+                        <DataGridTemplateColumn Header="{loc:Translate HeaderFingerprint}"
                                                 Width="2*">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
@@ -218,11 +218,11 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="{Binding StatusColumnHeader, Mode=OneWay}"
+                        <DataGridTextColumn Header="{loc:Translate HeaderStatus}"
                                             Binding="{Binding StatusDisplay, Mode=OneWay}"
                                             IsReadOnly="True"
                                             Width="160"/>
-                        <DataGridTemplateColumn Header="{Binding NotesColumnHeader, Mode=OneWay}"
+                        <DataGridTemplateColumn Header="{loc:Translate HeaderNotes}"
                                                 Width="3*">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>

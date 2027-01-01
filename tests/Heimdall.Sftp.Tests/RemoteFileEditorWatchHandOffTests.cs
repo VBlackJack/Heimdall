@@ -97,7 +97,7 @@ public sealed class RemoteFileEditorWatchHandOffTests
         Assert.Empty(unsent.Keeper.Watched);
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task AReopenSwapOfAHandOffEditor_HandsTheOldCopyOver()
     {
         string launcherDirectory = Path.Combine(Path.GetTempPath(), $"heimdall-watch-launcher-{Guid.NewGuid():N}");

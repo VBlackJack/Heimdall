@@ -517,11 +517,18 @@ internal sealed class RdpHandler : IProtocolHandler
             var serverIdForExitClosure = server.Id;
             var stateMachineForExitClosure = _connectionSm;
 
+            bool mayFillPrompt = Heimdall.Rdp.RdpPromptFillPolicy.MayFill(server.RdpGateway);
+            if (!mayFillPrompt)
+            {
+                Core.Logging.FileLogger.Info(
+                    $"RDP prompts left to the user: the profile names an RD Gateway {profileTag}");
+            }
+
             // Owned by the autofill task below, which disposes it when the fill returns.
             // Created before the Exited handler is registered so the handler can stop the
             // watcher the moment the client is gone.
             CancellationTokenSource? autofillCancellation =
-                !string.IsNullOrEmpty(rdpPassword) && mstscPid > 0
+                mayFillPrompt && !string.IsNullOrEmpty(rdpPassword) && mstscPid > 0
                     ? new CancellationTokenSource()
                     : null;
 

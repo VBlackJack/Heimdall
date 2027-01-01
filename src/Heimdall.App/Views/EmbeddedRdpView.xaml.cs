@@ -1017,6 +1017,9 @@ public partial class EmbeddedRdpView
             $"EmbeddedRdpView.ClearHostChild: host handleCreated before={before} after={_rdpHost?.IsHandleCreated ?? false}");
     }
 
+    private IntPtr RdpHostHandle()
+        => _rdpHost is { IsHandleCreated: true } host ? host.Handle : IntPtr.Zero;
+
     /// <summary>
     /// Hands the Win32 focus to the window hosting this view when the RDP control holds it.
     /// A focused control reparented out of the main window takes the focus along and activates
@@ -1024,7 +1027,7 @@ public partial class EmbeddedRdpView
     /// </summary>
     private void MoveFocusOutOfHost()
     {
-        IntPtr hostHandle = _rdpHost is { IsHandleCreated: true } host ? host.Handle : IntPtr.Zero;
+        IntPtr hostHandle = RdpHostHandle();
         IntPtr focusHandle = WindowNative.GetFocus();
         if (!RdpHostFocusPolicy.IsFocusInsideHost(focusHandle, hostHandle, WindowNative.IsChild))
         {
@@ -1140,6 +1143,13 @@ public partial class EmbeddedRdpView
     }
 
     private void FocusRdpSurfaceIfAppropriate()
+        => FocusRdpSurfaceIfAppropriate(yieldToOtherPane: false);
+
+    /// <param name="yieldToOtherPane">
+    /// True for a focus nobody asked for (an automatic reconnect): it is then not taken from
+    /// another pane or a text input. A first connect and a requested reconnect take it.
+    /// </param>
+    private void FocusRdpSurfaceIfAppropriate(bool yieldToOtherPane)
     {
         if (_disposed)
         {
@@ -1150,7 +1160,7 @@ public partial class EmbeddedRdpView
         {
             _ = Dispatcher.BeginInvoke(
                 DispatcherPriority.Input,
-                new Action(FocusRdpSurfaceIfAppropriate));
+                new Action(() => FocusRdpSurfaceIfAppropriate(yieldToOtherPane)));
             return;
         }
 
@@ -1158,12 +1168,15 @@ public partial class EmbeddedRdpView
         bool reconnectOverlayVisible = ReconnectOverlay.Visibility == System.Windows.Visibility.Visible;
         bool windowIsForeground = System.Windows.Window.GetWindow(this)?.IsActive == true;
         bool autofillInFlight = _autofillAttemptInFlight;
+        bool keyboardElsewhere = yieldToOtherPane
+            && SessionFocusPolicy.IsKeyboardElsewhere(this, RdpHostHandle());
 
         if (RdpSurfaceFocusPolicy.ShouldFocusSurface(
             viewVisible,
             reconnectOverlayVisible,
             windowIsForeground,
-            autofillInFlight))
+            autofillInFlight,
+            keyboardElsewhere))
         {
             _rdpHost?.FocusRdpSurface();
             return;
@@ -2444,7 +2457,14 @@ public partial class EmbeddedRdpView
                 StartCredentialAutofill(password, _server.RemoteServer);
             }
 
-            WaitForTypedSignIn(awaitingTypedSignIn);
+            bool mayFillPrompt = RdpPromptFillPolicy.MayFill(_server.RdpGateway);
+            if (!mayFillPrompt)
+            {
+                Core.Logging.FileLogger.Info(
+                    $"RDP prompts left to the user: the profile names an RD Gateway {Core.Logging.LogIdentity.Profile(_server.InventoryProfileId)}");
+            }
+
+            WaitForTypedSignIn(awaitingTypedSignIn || !mayFillPrompt);
         }
         catch (RdpGatewayAttestationException ex)
         {
@@ -3126,7 +3146,7 @@ public partial class EmbeddedRdpView
 
             _ = Dispatcher.BeginInvoke(
                 DispatcherPriority.Input,
-                new Action(FocusRdpSurfaceIfAppropriate));
+                new Action(() => FocusRdpSurfaceIfAppropriate(yieldToOtherPane: true)));
         });
     }
 
@@ -3184,12 +3204,13 @@ public partial class EmbeddedRdpView
     }
 
     /// <summary>
-    /// When the saved password was withheld, gives the user the time to type it: typing takes
-    /// longer than the first watchdog stage allows.
+    /// When the user is left to type the password (it was withheld, or the profile names an RD
+    /// Gateway), gives them the time to do it: typing takes longer than the first watchdog
+    /// stage allows.
     /// </summary>
-    private void WaitForTypedSignIn(bool passwordWithheld)
+    private void WaitForTypedSignIn(bool userMustType)
     {
-        if (passwordWithheld)
+        if (userMustType)
         {
             ArmStageTwoConnectWatchdog();
         }
@@ -3197,6 +3218,17 @@ public partial class EmbeddedRdpView
 
     private void StartCredentialAutofill(string password, string hostHint)
     {
+        if (!RdpPromptFillPolicy.MayFill(_server?.RdpGateway))
+        {
+            CancelAutofill();
+            _autofillRetryContext = null;
+            Dispatcher.Invoke(() =>
+            {
+                UpdateAutofillState(RdpAutofillState.None);
+            });
+            return;
+        }
+
         CancelAutofill();
         _autofillRetryContext = new AutofillRetryContext(password, hostHint);
         _autofillAttemptInFlight = true;
@@ -5159,6 +5191,10 @@ public partial class EmbeddedRdpView
             : System.Windows.Visibility.Collapsed;
         ApplyReconnectOverlayPrimaryAction(primaryAction);
 
+        // Read before the host is collapsed: a dropped pane must not take the keyboard from
+        // the pane or the text box the user is typing in.
+        bool keyboardElsewhere = SessionFocusPolicy.IsKeyboardElsewhere(this, RdpHostHandle());
+
         // WindowsFormsHost is backed by a child HWND and otherwise paints over
         // WPF overlays due to airspace rules. Once the RDP session is gone, hide
         // the native host so the reconnect diagnostics are actually visible.
@@ -5169,6 +5205,11 @@ public partial class EmbeddedRdpView
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             if (_disposed || ReconnectOverlay.Visibility != System.Windows.Visibility.Visible)
+            {
+                return;
+            }
+
+            if (keyboardElsewhere)
             {
                 return;
             }
@@ -5771,9 +5812,9 @@ public partial class EmbeddedRdpView
         string stage;
         if (_watchdogCredentialWaitActive)
         {
-            // Stage 2: the credential-autofill watcher is searching for the remote NLA prompt, so
-            // the budget is extended past the autofill timeout and its graceful retry runs before
-            // a hard watchdog teardown does.
+            // Stage 2: the credential-autofill watcher is searching for the remote NLA prompt, or
+            // the user is left to type into it, so the budget is extended past the autofill
+            // timeout and the watcher's graceful retry runs before a hard watchdog teardown does.
             //
             // What this does NOT establish is that the RDP stack is reachable, which is what this
             // comment used to claim. The watcher starts on the statement after Connect(), before
@@ -5871,13 +5912,14 @@ public partial class EmbeddedRdpView
 
     /// <summary>
     /// Promotes the connect watchdog to Stage 2 once the credential-autofill watcher
-    /// starts searching for the remote NLA prompt. Re-arms the watchdog with the
-    /// longer credential-wait budget only when one is currently armed and the phase
-    /// is still arming; otherwise it just records the credential-wait state.
+    /// starts searching for the remote NLA prompt, or once the user is left to type into it.
+    /// Re-arms the watchdog with the longer credential-wait budget only when one is currently
+    /// armed and the phase is still arming; otherwise it just records the credential-wait state.
     /// </summary>
     /// <remarks>
     /// The trigger is the watcher starting, not the watcher finding anything, so this fires for
     /// every profile that carries a saved password - including one whose target is unreachable.
+    /// A profile that names an RD Gateway is promoted without any watcher.
     /// See the note in <see cref="StartConnectWatchdog"/>.
     /// </remarks>
     private void ArmStageTwoConnectWatchdog()

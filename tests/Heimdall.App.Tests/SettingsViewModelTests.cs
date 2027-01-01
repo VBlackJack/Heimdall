@@ -1185,6 +1185,26 @@ public sealed partial class SettingsViewModelTests : IDisposable
         Assert.Equal(25, saved.SessionHealthMaxConcurrent);
     }
 
+    // The connection test trimmed what it sent and Save did not: "Connection OK", then every
+    // sync failed on a space nobody can see.
+    [Theory]
+    [InlineData(" https://host/repo.git ", "main ", "https://host/repo.git", "main")]
+    [InlineData("https://host/repo.git", "  ", "https://host/repo.git", AppSettings.DefaultCmdLibGitSyncBranch)]
+    public async Task CmdLibGitSync_SaveCommand_PersistsTheValuesTheTestUsed(
+        string typedUrl, string typedBranch, string savedUrl, string savedBranch)
+    {
+        var config = new FakeConfigManager();
+        var viewModel = CreateViewModel(config);
+        viewModel.CmdLibGitSyncUrl = typedUrl;
+        viewModel.CmdLibGitSyncBranch = typedBranch;
+
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        var saved = Assert.IsType<AppSettings>(config.SavedSettings);
+        Assert.Equal(savedUrl, saved.CmdLibGitSyncUrl);
+        Assert.Equal(savedBranch, saved.CmdLibGitSyncBranch);
+    }
+
     [Fact]
     public async Task SessionHealthCheckInterval_OutOfRange_BlocksSave()
     {
@@ -5576,7 +5596,8 @@ public sealed partial class SettingsViewModelTests : IDisposable
         SftpSudoFallbackPolicy? sftpSudoFallbackPolicy = null,
         Heimdall.App.Services.IToolAvailability? toolAvailability = null,
         Heimdall.App.Services.ToolRegistry? toolRegistry = null,
-        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null)
+        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null,
+        VaultLifecycleService? vaultLifecycle = null)
     {
         localizer ??= new LocalizationManager();
         sftpSudoFallbackPolicy ??= new SftpSudoFallbackPolicy(() => null);
@@ -5609,7 +5630,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
             trustedHostKeys,
             trustedRdpCertificates,
             new PinManager(),
-            new VaultLifecycleService(config),
+            vaultLifecycle ?? new VaultLifecycleService(config),
             updateService,
             appVersionProvider,
             installFlow,
@@ -5622,6 +5643,43 @@ public sealed partial class SettingsViewModelTests : IDisposable
             toolAvailability: toolAvailability,
             toolRegistry: toolRegistry,
             sessionHealthMonitorPolicy: sessionHealthMonitorPolicy);
+    }
+
+    [Fact]
+    public async Task SaveAsync_EveryHighlightRuleRemoved_StaysRemovedAfterAReload()
+    {
+        var config = new FakeConfigManager();
+        SettingsViewModel viewModel = CreateViewModel(config);
+        viewModel.LoadFromSettings(config.Settings);
+        foreach (TerminalHighlightRuleDto rule in viewModel.TerminalHighlightRules.ToList())
+        {
+            viewModel.RemoveHighlightRuleCommand.Execute(rule);
+        }
+
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        AppSettings saved = Assert.IsType<AppSettings>(config.SavedSettings);
+        SettingsViewModel reloaded = CreateViewModel(config);
+        reloaded.LoadFromSettings(saved);
+
+        Assert.Empty(reloaded.TerminalHighlightRules);
+    }
+
+    [Theory]
+    [InlineData("", "Un motif est requis.")]
+    [InlineData("(a+)+", "quantificateurs")]
+    public async Task AddHighlightRule_RefusedPattern_GivesTheReasonInTheInterfaceLanguage(
+        string pattern,
+        string expected)
+    {
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(System.IO.Path.Combine(AppContext.BaseDirectory, "locales"), "fr");
+        SettingsViewModel viewModel = CreateViewModel(new FakeConfigManager(), localizer: localizer);
+        viewModel.NewHighlightRulePattern = pattern;
+
+        viewModel.AddHighlightRuleCommand.Execute(null);
+
+        Assert.Contains(expected, viewModel.HighlightRuleValidationError, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pattern", viewModel.HighlightRuleValidationError, StringComparison.Ordinal);
     }
 
     // ── Git sync author prefill (D-03) ────────────────────────────

@@ -125,6 +125,10 @@ internal sealed class SystemUpdateInstallerHost : IUpdateInstallerHost
     }
 
     /// <inheritdoc/>
+    public string? OverriddenDataRoot =>
+        ApplicationDataPathResolver.IsOverridden ? ApplicationDataPathResolver.Resolve() : null;
+
+    /// <inheritdoc/>
     /// <remarks>
     /// Read from the operating system rather than from anything the application configured,
     /// because nothing in the application configured it: the redirection is established by

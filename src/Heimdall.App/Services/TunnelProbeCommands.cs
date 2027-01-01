@@ -40,6 +40,7 @@ internal static class TunnelProbeCommands
     private const string BannerScript = "cat < /dev/tcp/\"$1\"/\"$2\"";
     private const string ConnectSuffix = "2>/dev/null && echo OPEN || echo CLOSED";
     private const string BannerSuffix = "2>/dev/null | head -c";
+    private const int NameNotFoundExitStatus = 2;
     private const int TimeoutExitStatus = 124;
     private const int BusyBoxTimeoutExitStatus = 143;
     private const int CannotExecuteExitStatus = 126;
@@ -68,6 +69,15 @@ internal static class TunnelProbeCommands
         CannotExecuteExitStatus or CommandNotFoundExitStatus => throw new TunnelProbeToolMissingException(),
         _ => ProbeStatus.Closed,
     };
+
+    /// <summary>Builds the command that asks the gateway whether it knows a name.</summary>
+    internal static string BuildResolveCommand(string host)
+        => $"getent hosts {InputValidator.EscapeShellArg(host)} >/dev/null 2>&1";
+
+    /// <summary>
+    /// False only when <c>getent</c> says the name is unknown; a gateway without it is not asked.
+    /// </summary>
+    internal static bool ReadResolveResult(int? exitStatus) => exitStatus != NameNotFoundExitStatus;
 
     /// <summary>Builds the command that prints up to <paramref name="maxBytes"/> bytes the service sends on connect.</summary>
     internal static string BuildBannerCommand(string host, int port, int maxBytes)

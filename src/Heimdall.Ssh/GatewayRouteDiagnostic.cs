@@ -41,7 +41,10 @@ public interface IGatewayDiagnosticSession : IDisposable
 /// <summary>Runs each hop in order, stops at the first failure, and releases the entire route.</summary>
 public static class GatewayRouteDiagnostic
 {
-    /// <summary>Runs with a per-step deadline and an optional final TCP destination.</summary>
+    /// <summary>
+    /// Runs with a per-step deadline and an optional final TCP destination. A hop, which may wait
+    /// on a person to sign in, takes <c>hopTimeout</c> instead when one is given.
+    /// </summary>
     public static async Task<IReadOnlyList<GatewayDiagnosticStep>> RunAsync(
         IReadOnlyList<SshConnectionParams> chain, Func<SshConnectionParams, string?> fingerprint,
         TimeSpan stepTimeout, string? targetHost, int targetPort,
@@ -49,7 +52,8 @@ public static class GatewayRouteDiagnostic
         Func<IGatewayDiagnosticSession>? createSession = null,
         Func<SshConnectionParams, string, bool>? isRevoked = null,
         IHostCertificateRules? certificateRules = null,
-        Func<SshConnectionParams, bool>? isTrustedOnlyThroughAuthority = null)
+        Func<SshConnectionParams, bool>? isTrustedOnlyThroughAuthority = null,
+        TimeSpan? hopTimeout = null)
     {
         ArgumentNullException.ThrowIfNull(chain);
         if (chain.Count == 0) throw new ArgumentException("A route must contain a gateway.", nameof(chain));
@@ -102,7 +106,7 @@ public static class GatewayRouteDiagnostic
             progress?.Report(new GatewayDiagnosticStep(hopIndex, isTarget, false, null, 0) { IsRunning = true });
             SshFailureCode? failure;
             using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(stepTimeout);
+            deadline.CancelAfter(isTarget ? stepTimeout : hopTimeout ?? stepTimeout);
             try
             {
                 deadline.Token.ThrowIfCancellationRequested();

@@ -191,6 +191,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         _localizer.LocaleChanged += OnLocaleChanged;
         _configManager.SettingsChanged += OnSettingsChanged;
         _host.Connection.PropertyChanged += _connectionPropertyChangedHandler;
+        _host.Connection.DetachedSessionsChanged += RefreshList;
         SubscribeToActiveSessions(_host.Connection.ActiveSessions);
         SyncSavedPresets(_settingsSnapshot);
     }
@@ -402,7 +403,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            foreach (var tab in _host.Connection.ActiveSessions)
+            foreach (var tab in _host.Connection.AllOpenSessions)
             {
                 foreach (var pane in SplitTreeHelper.EnumerateLeaves(tab.RootContent))
                 {
@@ -652,7 +653,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     private async Task SaveSessionForwardToProfileAsync(TunnelInfo tunnel)
     {
         string? profileId = null;
-        foreach (var tab in _host.Connection.ActiveSessions)
+        foreach (var tab in _host.Connection.AllOpenSessions)
         {
             if (tab.IsAdHoc)
             {
@@ -1208,7 +1209,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             tunnels.Add(BuildSupervisedSnapshot(sup));
         }
         var liveSshViews = new HashSet<EmbeddedSshView>();
-        foreach (var tab in _host.Connection.ActiveSessions)
+        foreach (var tab in _host.Connection.AllOpenSessions.Distinct())
         {
             foreach (var pane in SplitTreeHelper.EnumerateLeaves(tab.RootContent))
             {
@@ -2008,7 +2009,8 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     private int CountSessionsOnTunnel(int localPort)
     {
         int count = 0;
-        foreach (SessionTabViewModel tab in _host.Connection.ActiveSessions.ToList())
+        // A reattached tab is in both lists until its floating window closes: count it once.
+        foreach (SessionTabViewModel tab in _host.Connection.AllOpenSessions.Distinct().ToList())
         {
             foreach (var pane in Heimdall.Core.Models.SplitTreeHelper.EnumerateLeaves(tab.RootContent))
             {
@@ -2082,6 +2084,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         _localizer.LocaleChanged -= OnLocaleChanged;
         _configManager.SettingsChanged -= OnSettingsChanged;
         _host.Connection.PropertyChanged -= _connectionPropertyChangedHandler;
+        _host.Connection.DetachedSessionsChanged -= RefreshList;
         UnsubscribeFromActiveSessions();
     }
 }

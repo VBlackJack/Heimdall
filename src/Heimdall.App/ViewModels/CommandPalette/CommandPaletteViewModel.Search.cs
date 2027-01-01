@@ -44,6 +44,13 @@ public sealed partial class CommandPaletteViewModel
     partial void OnSearchTextChanged(string value)
     {
         var query = value?.Trim() ?? string.Empty;
+
+        // Saved sessions are the inventory's own rows: drop what the previous query put on them.
+        foreach (ServerItemViewModel server in _main.ServerList.InventoryInTreeOrder)
+        {
+            server.PaletteSectionOverride = null;
+        }
+
         if (string.IsNullOrEmpty(query))
         {
             var initialResults = new List<ServerItemViewModel>();
@@ -60,7 +67,7 @@ public sealed partial class CommandPaletteViewModel
                     initialResults.Add(new ServerItemViewModel
                     {
                         Id = $"session-{s.ServerId}",
-                        DisplayName = MergeArrowPrefix + s.Title,
+                        DisplayName = MergeArrowPrefix + _main.Connection.PickListNameFor(s),
                         RemoteServer = _localizer["SplitMergeActiveSession"],
                         ConnectionType = s.ConnectionType ?? "",
                         Group = _localizer["SplitActiveSessionsHeader"]
@@ -176,14 +183,18 @@ public sealed partial class CommandPaletteViewModel
         // Unified fuzzy ranking across tools (label + aliases), external tools,
         // and the server inventory. Lets queries like "calculator" or "encoder"
         // surface tool matches that the prefix-only path used to miss.
-        var scored = new List<(ServerItemViewModel Item, int Score)>();
+        // Strong: the query stands as typed in a name of the entry. Kept apart from the score,
+        // which can rank scattered letters above that.
+        List<(ServerItemViewModel Item, int Score, bool Strong)> scored = [];
 
         foreach (var desc in _main.ToolAvailability.ListedTools(_toolRegistry.All))
         {
             var score = ScoreToolDescriptor(desc, query);
             if (score > 0)
             {
-                scored.Add((BuildToolPaletteItem(desc), score));
+                bool strong = ContainsQuery(desc.ResolveLabel(_localizer.GetString), query)
+                    || desc.CommandPrefixes.Any(prefix => ContainsQuery(prefix, query));
+                scored.Add((BuildToolPaletteItem(desc), score, strong));
             }
         }
 
@@ -194,7 +205,7 @@ public sealed partial class CommandPaletteViewModel
             var score = FuzzyScoreString(ext.Name, query);
             if (score > 0)
             {
-                scored.Add((BuildExternalToolItem(ext), score));
+                scored.Add((BuildExternalToolItem(ext), score, ContainsQuery(ext.Name, query)));
             }
         }
 
@@ -206,7 +217,7 @@ public sealed partial class CommandPaletteViewModel
             var score = FuzzyScoreString(maskedCopyItem.DisplayName, query);
             if (score > 0)
             {
-                scored.Add((maskedCopyItem, score));
+                scored.Add((maskedCopyItem, score, ContainsQuery(maskedCopyItem.DisplayName, query)));
             }
         }
 
@@ -216,7 +227,7 @@ public sealed partial class CommandPaletteViewModel
             var score = FuzzyScoreString(lastCastItem.DisplayName, query);
             if (score > 0)
             {
-                scored.Add((lastCastItem, score));
+                scored.Add((lastCastItem, score, ContainsQuery(lastCastItem.DisplayName, query)));
             }
         }
 
@@ -226,7 +237,7 @@ public sealed partial class CommandPaletteViewModel
             var score = FuzzyScoreString(recoveredEditsItem.DisplayName, query);
             if (score > 0)
             {
-                scored.Add((recoveredEditsItem, score));
+                scored.Add((recoveredEditsItem, score, ContainsQuery(recoveredEditsItem.DisplayName, query)));
             }
         }
 
@@ -235,7 +246,8 @@ public sealed partial class CommandPaletteViewModel
             var score = FuzzyScore(server, query);
             if (score > 0)
             {
-                scored.Add((server, score));
+                bool strong = ContainsQuery(server.DisplayName, query) || ContainsQuery(server.RemoteServer, query);
+                scored.Add((server, score, strong));
             }
         }
 
@@ -244,65 +256,94 @@ public sealed partial class CommandPaletteViewModel
             var score = ScoreSnippetForQuery(snippet, query);
             if (score > 0)
             {
-                scored.Add((BuildSnippetItem(snippet), score));
+                bool strong = ContainsQuery(snippet.Title, query)
+                    || snippet.Tags.Any(tag => ContainsQuery(tag, query));
+                scored.Add((BuildSnippetItem(snippet), score, strong));
             }
         }
 
-        var matches = scored
-            .OrderByDescending(x => x.Score)
+        List<ServerItemViewModel> offers = BuildTypedDestinationOffers(query);
+
+        // Order is by score, except around connect offers: they follow the strong matches and
+        // precede the loose ones. In split mode a typed destination opens a tab instead of
+        // splitting, so it is offered only when nothing else matched.
+        bool offerAmongMatches = offers.Count > 0 && _splitPaletteSession is null;
+        List<(ServerItemViewModel Item, int Score, bool Strong)> kept = scored
+            .OrderByDescending(x => offerAmongMatches && x.Strong)
+            .ThenByDescending(x => x.Score)
             .Take(MaxFuzzyResults)
-            .Select(x => x.Item)
             .ToList();
+        List<ServerItemViewModel> matches = kept.Select(x => x.Item).ToList();
 
-        // Ad-hoc SSH URL parsing: "ssh user@host" or "user@host:port"
-        var adHoc = TryParseAdHocSsh(query);
-        if (adHoc is not null && matches.Count == 0)
+        if (offerAmongMatches)
         {
-            matches.Insert(0, adHoc);
+            // The list is drawn grouped, and a group gathers its rows wherever they are: loose
+            // matches get their own section, or one sharing a group with a strong match would
+            // be drawn above the connect rows.
+            foreach ((ServerItemViewModel item, _, _) in kept.Where(x => !x.Strong))
+            {
+                item.PaletteSectionOverride = _localizer["PaletteOtherMatchesHeader"];
+            }
+
+            matches.InsertRange(kept.Count(x => x.Strong), offers);
         }
-
-        // Bare IP / hostname: propose SSH and RDP ad-hoc connections.
-        // Order is biased by per-host history so users hitting the same host
-        // again with the same protocol see it on top (RDP-DISC-04).
-        if (matches.Count == 0 && LooksLikeHostOrIp(query))
+        else if (matches.Count == 0)
         {
-            var ssh = new ServerItemViewModel
-            {
-                Id = $"{AdHocProfileIds.Prefix}ssh-{query}",
-                IsTypedDestination = true,
-                DisplayName = _localizer.Format("QuickConnectSshTo", query),
-                RemoteServer = query,
-                Endpoint = query,
-                ConnectionType = "SSH",
-                Group = _localizer["PaletteQuickConnectHeader"]
-            };
-            var rdp = new ServerItemViewModel
-            {
-                Id = $"{AdHocProfileIds.Prefix}rdp-{query}",
-                IsTypedDestination = true,
-                DisplayName = _localizer.Format("QuickConnectRdpTo", query),
-                RemoteServer = query,
-                Endpoint = query,
-                ConnectionType = "RDP",
-                Group = _localizer["PaletteQuickConnectHeader"]
-            };
-
-            var lastProtocol = _recentConnections.GetLastProtocol(query);
-            if (string.Equals(lastProtocol, "RDP", StringComparison.OrdinalIgnoreCase))
-            {
-                matches.Add(rdp);
-                matches.Add(ssh);
-            }
-            else
-            {
-                matches.Add(ssh);
-                matches.Add(rdp);
-            }
+            matches.AddRange(offers);
         }
 
         Results = new ObservableCollection<ServerItemViewModel>(matches);
         SelectedItem = Results.FirstOrDefault();
     }
+
+    /// <summary>
+    /// The quick-connect rows a query stands for: the <c>user@host</c> row, or SSH and RDP for a
+    /// bare IP address or host name, the protocol last used for that host first. Empty for any
+    /// other query.
+    /// </summary>
+    private List<ServerItemViewModel> BuildTypedDestinationOffers(string query)
+    {
+        // Ad-hoc SSH URL parsing: "ssh user@host" or "user@host:port"
+        ServerItemViewModel? adHoc = TryParseAdHocSsh(query);
+        if (adHoc is not null)
+        {
+            return [adHoc];
+        }
+
+        if (!LooksLikeHostOrIp(query))
+        {
+            return [];
+        }
+
+        ServerItemViewModel ssh = new()
+        {
+            Id = $"{AdHocProfileIds.Prefix}ssh-{query}",
+            IsTypedDestination = true,
+            DisplayName = _localizer.Format("QuickConnectSshTo", query),
+            RemoteServer = query,
+            Endpoint = query,
+            ConnectionType = "SSH",
+            Group = _localizer["PaletteQuickConnectHeader"]
+        };
+        ServerItemViewModel rdp = new()
+        {
+            Id = $"{AdHocProfileIds.Prefix}rdp-{query}",
+            IsTypedDestination = true,
+            DisplayName = _localizer.Format("QuickConnectRdpTo", query),
+            RemoteServer = query,
+            Endpoint = query,
+            ConnectionType = "RDP",
+            Group = _localizer["PaletteQuickConnectHeader"]
+        };
+
+        string? lastProtocol = _recentConnections.GetLastProtocol(query);
+        return string.Equals(lastProtocol, "RDP", StringComparison.OrdinalIgnoreCase)
+            ? [rdp, ssh]
+            : [ssh, rdp];
+    }
+
+    private static bool ContainsQuery(string? text, string query)
+        => text?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>
     /// Scores how well a server matches a query using fuzzy matching.

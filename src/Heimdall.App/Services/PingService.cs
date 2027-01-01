@@ -152,6 +152,9 @@ public sealed class PingService : IPingService
     private static bool CutWhileSigning(Exception ex, BackgroundPromptRecorder recorder)
         => ex is OperationCanceledException && recorder.AgentSignaturePending;
 
+    /// <summary>The time given to a reply whose time cannot be read.</summary>
+    private const long UnreadLatencyMs = 0;
+
     private SshGatewayDto? _gateway;
     private SshClient? _sshClient;
     private readonly GatewayReconnectBackoff _backoff = new();
@@ -338,6 +341,17 @@ public sealed class PingService : IPingService
         }
     }
 
+    /// <summary>The command run on the gateway, its host already shell-escaped.</summary>
+    internal static string BuildTunnelPingCommand(string escapedHost, int timeoutSec) =>
+        $"env LC_ALL=C ping -c 1 -W {timeoutSec} {escapedHost}";
+
+    /// <summary>
+    /// The round-trip time of a reply, or null when the host did not answer. An exit status of 0
+    /// is a reply even when no time can be read.
+    /// </summary>
+    internal static long? ReadTunnelPingLatency(string? output, int? exitStatus) =>
+        PingStatsEngine.ParsePingLatency(output) ?? (exitStatus == 0 ? UnreadLatencyMs : null);
+
     private async Task<PingProbeResult> PingViaTunnelAsync(
         string host,
         int seq,
@@ -349,20 +363,19 @@ public sealed class PingService : IPingService
 
         var timeoutSec = Math.Max(1, timeoutMs / 1000);
         var escapedHost = InputValidator.EscapeShellArg(host.Trim());
-        var command = $"ping -c 1 -W {timeoutSec} {escapedHost}";
+        var command = BuildTunnelPingCommand(escapedHost, timeoutSec);
 
         try
         {
-            var output = await Task.Run(() =>
+            var (output, exitStatus) = await Task.Run(() =>
             {
                 using var cmd = _sshClient!.CreateCommand(command);
                 cmd.CommandTimeout = TimeSpan.FromMilliseconds(timeoutMs + 5000);
                 cmd.Execute();
-                return cmd.Result;
+                return (cmd.Result, cmd.ExitStatus);
             }, ct).ConfigureAwait(false);
 
-            var latency = PingStatsEngine.ParsePingLatency(output);
-            if (latency is long milliseconds)
+            if (ReadTunnelPingLatency(output, exitStatus) is long milliseconds)
             {
                 return new PingProbeResult(seq, timestamp, milliseconds, PingStatus.Success, 0, "OK", host);
             }

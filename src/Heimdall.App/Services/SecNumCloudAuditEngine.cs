@@ -193,11 +193,17 @@ public sealed class SecNumCloudAuditEngine
     /// <summary>HTTP security headers required by SecNumCloud hardening guidelines.</summary>
     private static readonly string[] RequiredSecurityHeaders =
     [
-        "Strict-Transport-Security",
+        HstsHeader,
         "Content-Security-Policy",
         "X-Frame-Options",
         "X-Content-Type-Options",
     ];
+
+    /// <summary>The header a server must not send over plain HTTP (RFC 6797 section 7.2).</summary>
+    private const string HstsHeader = "Strict-Transport-Security";
+
+    private const string RedirectHeader = "Location";
+    private const string HttpsUrlPrefix = "https://";
 
     // ── TLS protocol definitions (requires obsolete enum values) ─────
 
@@ -329,6 +335,10 @@ public sealed class SecNumCloudAuditEngine
         // A target that did not answer has no services: the chapters that read services get the reached hosts only.
         var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
 
+        // A subnet address that never answered is known by its name only: it is no host for any
+        // chapter. A listed target stays, so that it is reported as not tested.
+        var listedHosts = snapshot is null ? hosts : reachedHosts;
+
         // Phase 2: Network Security
         if (options.CheckNetwork)
         {
@@ -352,7 +362,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseAccess"));
             var chapter = BuildAccessChapter();
-            await RunAccessChecksAsync(chapter, reachedHosts, hosts, snapshot, ct).ConfigureAwait(false);
+            await RunAccessChecksAsync(chapter, reachedHosts, listedHosts, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -586,8 +596,24 @@ public sealed class SecNumCloudAuditEngine
 
         // A target that did not answer has no services: it is reported as not tested, never counted as clean.
         var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
-        var unreachedHosts = hosts.Where(h => !h.IsAlive).ToList();
+        // In a subnet these addresses are left out and counted; in a target list they were asked for.
+        var silentHosts = hosts.Where(h => !h.IsAlive).ToList();
+        List<HostScanResult> unreachedHosts = snapshot is null ? silentHosts : [];
+        var nameOnlyCount = snapshot is null ? 0 : silentHosts.Count;
+        var onlyRefusals = snapshot is not null
+            && reachedHosts.Count > 0
+            && reachedHosts.All(h => h.AnsweredByRefusalOnly);
         string NoHostSummary() => NoReachedHostSummary(snapshot);
+        string WithSubnetNotes(string summary)
+        {
+            if (nameOnlyCount > 0)
+            {
+                summary += " " + _countLocalizer.FormatCount(
+                    nameOnlyCount, "AuditCheckNet01NameOnlyOne", "AuditCheckNet01NameOnly", nameOnlyCount);
+            }
+
+            return onlyRefusals ? summary + " " + _l("AuditCheckNet01OnlyRefusals") : summary;
+        }
 
         // NET-01: Open ports inventory
         var net01 = chapter.Checks[0];
@@ -622,7 +648,7 @@ public sealed class SecNumCloudAuditEngine
             if (reachedHosts.Count == 0)
             {
                 net01.Status = AuditStatus.Skipped;
-                net01.SetSummary(() => NoHostSummary());
+                net01.SetSummary(() => WithSubnetNotes(NoHostSummary()));
             }
             else if (unreachedHosts.Count > 0)
             {
@@ -638,7 +664,8 @@ public sealed class SecNumCloudAuditEngine
             else
             {
                 net01.Status = AuditStatus.Pass;
-                net01.SetSummary(() => string.Format(_l("AuditCheckNet01Summary"), OpenPortsText(), CountHosts(reachedHosts.Count)));
+                net01.SetSummary(() => WithSubnetNotes(
+                    string.Format(_l("AuditCheckNet01Summary"), OpenPortsText(), CountHosts(reachedHosts.Count))));
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -839,13 +866,44 @@ public sealed class SecNumCloudAuditEngine
                         host.IpAddress, svc.Port, useTls, ct).ConfigureAwait(false);
                     checkedCount++;
 
+                    // A plain port that sends the client to HTTPS is asked for nothing else.
+                    if (!useTls
+                        && headers.TryGetValue(RedirectHeader, out var location)
+                        && location.StartsWith(HttpsUrlPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (!webServices.Any(s => TlsPorts.Contains(s.Port)))
+                        {
+                            check.Evidence.Add(new AuditEvidence(
+                                host.IpAddress,
+                                () => string.Format(_l("AuditEvidenceRedirectNoHttpsPort"), svc.Port)));
+                        }
+
+                        continue;
+                    }
+
                     var missing = RequiredSecurityHeaders
-                        .Where(h => !headers.ContainsKey(h))
+                        .Where(h => !headers.ContainsKey(h) && (useTls || h != HstsHeader))
                         .ToList();
+                    if (useTls && missing.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    // One failing service per port, whatever the number of evidence lines.
+                    missingCount++;
+                    var rawData = string.Join("\n", headers.Select(kv => $"{kv.Key}: {kv.Value}"));
+                    if (!useTls)
+                    {
+                        check.Evidence.Add(new AuditEvidence(
+                            host.IpAddress,
+                            () => string.Format(_l("AuditEvidenceNoHttpsRedirect"), svc.Port))
+                        {
+                            RawData = rawData,
+                        });
+                    }
 
                     if (missing.Count > 0)
                     {
-                        missingCount++;
                         check.Evidence.Add(new AuditEvidence(
                             host.IpAddress,
                             () => _countLocalizer.FormatCount(
@@ -855,8 +913,7 @@ public sealed class SecNumCloudAuditEngine
                                 svc.Port,
                                 string.Join(", ", missing)))
                         {
-                            RawData = string.Join("\n",
-                                headers.Select(kv => $"{kv.Key}: {kv.Value}")),
+                            RawData = rawData,
                         });
                     }
                 }

@@ -63,13 +63,20 @@ public partial class ConnectionViewModel : ObservableObject
 
     private readonly ISessionWindowService _sessionWindows;
 
+    private readonly LocalCopyRegistry? _localCopies;
+
+    /// <summary>How long the exit waits for a cancelled local copy to remove its partial file.</summary>
+    private static readonly TimeSpan LocalCopyStopTimeout = TimeSpan.FromSeconds(10);
+
     public ConnectionViewModel(
         LocalizationManager localizer,
         IDialogService dialogService,
         ISplitService splitService,
         IPaneCloseArbiter closeArbiter,
-        ISessionWindowService sessionWindows)
+        ISessionWindowService sessionWindows,
+        LocalCopyRegistry? localCopies = null)
     {
+        _localCopies = localCopies;
         _localizer = localizer;
         _dialogService = dialogService;
         _splitService = splitService;
@@ -261,12 +268,30 @@ public partial class ConnectionViewModel : ObservableObject
         session.CloseAccessibleName = _localizer.Format("A11yCloseSessionTabNamed", name);
     }
 
+    /// <summary>
+    /// The name a list of tabs to pick from shows for <paramref name="session"/>: its title, or
+    /// the numbered name when another tab of the strip carries the same one.
+    /// </summary>
+    internal string PickListNameFor(SessionTabViewModel session)
+        => !string.IsNullOrEmpty(session.AccessibleName)
+            && ActiveSessions.Count(tab => string.Equals(tab.DisplayTitle, session.DisplayTitle, StringComparison.Ordinal)) > 1
+                ? session.AccessibleName
+                : session.DisplayTitle;
+
     /// <summary>The service that owns the floating session windows.</summary>
     internal ISessionWindowService SessionWindows => _sessionWindows;
 
     /// <summary>Every open session: the tabs in the strip and those detached to their own window.</summary>
     internal IEnumerable<SessionTabViewModel> AllOpenSessions =>
         ActiveSessions.Concat(_sessionWindows.DetachedSessions);
+
+    /// <summary>
+    /// Raised when a floating session window has been shown or has closed. A detached tab leaves the
+    /// strip before its window exists, so the change of the strip alone does not say where it went.
+    /// </summary>
+    internal event Action? DetachedSessionsChanged;
+
+    internal void NotifyDetachedSessionsChanged() => DetachedSessionsChanged?.Invoke();
 
     /// <summary>
     /// Adds a new embedded connection, and shows the open-sessions notice when it goes past
@@ -510,7 +535,7 @@ public partial class ConnectionViewModel : ObservableObject
         if (confirm && anyConnected)
         {
             string title = _localizer["ConfirmCloseSessionTitle"];
-            string message = _localizer.Format("ConfirmCloseSessionMessage", session.Title);
+            string message = _localizer.Format("ConfirmCloseSessionMessage", session.DisplayTitle);
 
             // The confirmation is a modal that pumps messages: a second click on the tab's close
             // button lands while the first question is still open. One tab asks one question.
@@ -611,14 +636,34 @@ public partial class ConnectionViewModel : ObservableObject
         // pane recorded stands for this exit.
         if (workspaceLocked)
         {
+            if (_localCopies is { HasRunning: true })
+            {
+                Core.Logging.FileLogger.Warn("[LocalFileBrowser] exit while locked: the running local copies are stopped");
+                await StopLocalCopiesAsync();
+            }
+
             return true;
+        }
+
+        // Asked of the application, not of the views: a copy goes on after its tab has closed.
+        if (_localCopies is { HasRunning: true }
+            && !await _dialogService.ShowConfirmAsync(
+                _localizer["FileBrowserCopyExitTitle"],
+                _localizer["FileBrowserCopyExitMessage"],
+                "warning",
+                _localizer["FileBrowserCopyExitConfirm"],
+                _localizer["BtnCancel"]))
+        {
+            return false;
         }
 
         List<ExitCloseHost> hosts =
         [
             .. AllOpenSessions.SelectMany(session =>
                 Core.Models.SplitTreeHelper.EnumerateLeaves(session.RootContent)
-                    .Select(pane => new ExitCloseHost(pane.HostControl, pane.Title)))
+                    // A tab with one pane is named as its tab is, renamed or not.
+                    .Select(pane => new ExitCloseHost(
+                        pane.HostControl, session.IsSplit ? pane.Title : session.DisplayTitle)))
         ];
 
         CloseRequest? sweepRequest = null;
@@ -649,7 +694,27 @@ public partial class ConnectionViewModel : ObservableObject
             }
         }
 
+        // Stopped only once nothing else can keep the window open.
+        if (confirmed)
+        {
+            await StopLocalCopiesAsync();
+        }
+
         return confirmed;
+    }
+
+    private async Task StopLocalCopiesAsync()
+    {
+        if (_localCopies is null)
+        {
+            return;
+        }
+
+        Task stopped = _localCopies.CancelAllAsync();
+        if (await Task.WhenAny(stopped, Task.Delay(LocalCopyStopTimeout)) != stopped)
+        {
+            Core.Logging.FileLogger.Warn("[LocalFileBrowser] a local copy did not stop before the exit");
+        }
     }
 
     /// <summary>
@@ -709,7 +774,7 @@ public partial class ConnectionViewModel : ObservableObject
 
         _dialogService.ShowInfo(
             _localizer[CloseGuardLocaleKeys.BlockedTitle],
-            _localizer.Format(result.ReasonKey, session.Title));
+            _localizer.Format(result.ReasonKey, session.DisplayTitle));
     }
 
     /// <summary>
@@ -759,7 +824,7 @@ public partial class ConnectionViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        if (!ActiveSessions.Contains(session))
+        if (!AllOpenSessions.Contains(session))
         {
             return;
         }

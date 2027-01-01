@@ -34,6 +34,18 @@ public enum FtpsCertificateRejectionReason
 
     /// <summary>The user answered the first-use prompt with Reject.</summary>
     RejectedByUser,
+
+    /// <summary>
+    /// A certificate met for the first time has expired or is not valid yet. Refused without a
+    /// prompt: a pin of it would be refused at the next connection.
+    /// </summary>
+    OutsideValidityPeriod,
+
+    /// <summary>
+    /// A certificate met for the first time, inside its validity period, has a chain status a pin
+    /// cannot override. Refused without a prompt.
+    /// </summary>
+    NonOverridableChainError,
 }
 
 public sealed class FtpsCertificateRejectedException : Exception
@@ -77,4 +89,10 @@ public sealed class FtpsCertificateRejectedException : Exception
     /// held in memory, is listed nowhere and is dropped only when the application closes.
     /// </summary>
     public bool IsSessionPin { get; init; }
+
+    /// <summary>Start of the validity period of a certificate refused on first use.</summary>
+    public DateTimeOffset? NotBefore { get; init; }
+
+    /// <summary>End of the validity period of a certificate refused on first use.</summary>
+    public DateTimeOffset? NotAfter { get; init; }
 }

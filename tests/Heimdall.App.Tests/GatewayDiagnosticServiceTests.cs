@@ -93,4 +93,32 @@ public sealed class GatewayDiagnosticServiceTests
         Assert.Equal(@"C:\certs\ops-cert.pub", hop.CertificatePath);
         Assert.Equal("SHA256:testfp", hop.AgentKeyFingerprint);
     }
+
+    // A real tunnel gives a hop two minutes to sign in once the server has shown its host key, so
+    // a key to confirm in an agent must not be reported as a network timeout after 15 seconds.
+    [Fact]
+    public void ADiagnosticHop_IsGivenTheSignInTimeOfATunnel()
+    {
+        SshGatewayDto gateway = new()
+        {
+            Id = "g-agent",
+            Name = "Bastion",
+            Host = "bastion.internal",
+            Port = 22,
+            User = "ops",
+        };
+
+        List<SshConnectionParams> chain = GatewayDiagnosticService.BuildChainParams(
+            [gateway],
+            new AppSettings(),
+            localizer: null,
+            CancellationToken.None);
+
+        SshConnectionParams hop = Assert.Single(chain);
+        Assert.Equal(TimeSpan.FromMinutes(2), hop.AuthenticationTimeout);
+        Assert.Equal(
+            hop.ConnectTimeout + TimeSpan.FromMinutes(2),
+            GatewayDiagnosticService.ResolveHopTimeout(chain));
+        Assert.Equal(hop.ConnectTimeout, GatewayDiagnosticService.ResolveStepTimeout(chain));
+    }
 }

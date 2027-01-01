@@ -250,7 +250,7 @@
                      Background="Transparent"
                      BorderThickness="0"
                      IsHitTestVisible="False"
-                     Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                     Visibility="{Binding IsBusy, Converter={StaticResource BoolToVisibilityConverter}}"/>
 
         <!-- Row 2 overlay: Empty directory message -->
         <TextBlock x:Name="EmptyDirectoryText"
@@ -268,16 +268,27 @@
                 Background="{DynamicResource SurfaceBrush}"
                 BorderBrush="{DynamicResource BorderBrush}"
                 BorderThickness="0,1,0,0">
+            <DockPanel>
+            <Button x:Name="CancelPasteButton"
+                    DockPanel.Dock="Right"
+                    Margin="8,0,0,0"
+                    Style="{DynamicResource GhostButtonStyle}"
+                    FontSize="{StaticResource FontSizeCaption}"
+                    Content="{loc:Translate BtnCancel}"
+                    ToolTip="{loc:Translate FileBrowserPasteCancelButton}"
+                    AutomationProperties.Name="{loc:Translate FileBrowserPasteCancelButton}"
+                    Click="OnCancelPasteClick"
+                    Visibility="{Binding IsPasteRunning, Converter={StaticResource BoolToVisibilityConverter}}"/>
             <TextBlock x:Name="StatusBarText"
                        Text="{Binding StatusText, NotifyOnTargetUpdated=True}"
                        ToolTip="{Binding StatusText}"
                        FontSize="{StaticResource FontSizeCaption}"
                        TextTrimming="CharacterEllipsis"
-                       AutomationProperties.LiveSetting="Polite"
                        behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                        <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding IsErrorStatus}" Value="True">
                                 <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
@@ -287,6 +298,7 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            </DockPanel>
         </Border>
     </Grid>
 </UserControl>

@@ -582,7 +582,8 @@ public partial class NetworkCartographyView : UserControl, IToolView
                 is { } vlan ? $"VLAN {vlan.VlanId} ({vlan.Subnet})" : "-",
             Manufacturer = host.Manufacturer ?? "-",
             MacAddress = host.MacAddress ?? "-",
-            Latency = host.PingLatencyMs > 0 ? $"{host.PingLatencyMs}ms" : "-",
+            Latency = !host.IsAlive ? L("ToolNetMapNotAnswering")
+                : host.PingLatencyMs > 0 ? $"{host.PingLatencyMs}ms" : "-",
             NetBiosName = host.NetBiosName,
             NetBiosDomain = host.NetBiosDomain,
             SnmpSysName = host.SnmpInfo?.SysName,

@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:behaviors="clr-namespace:Heimdall.App.Behaviors"
         xmlns:converters="clr-namespace:Heimdall.App.Converters"
+        xmlns:controls="clr-namespace:Heimdall.App.Controls"
         xmlns:config="clr-namespace:Heimdall.Core.Configuration;assembly=Heimdall.Core"
         xmlns:models="clr-namespace:Heimdall.Core.Models;assembly=Heimdall.Core"
         xmlns:loc="clr-namespace:Heimdall.App.Localization"
@@ -280,7 +281,8 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <Grid Margin="{StaticResource SpacingLg}">
+    <Grid>
+    <Grid x:Name="DlgSrv_Form" Margin="{StaticResource SpacingLg}">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -3350,5 +3352,7 @@
                     Click="OnSaveClick"
                     Style="{DynamicResource PrimaryButtonStyle}"/>
         </StackPanel>
+    </Grid>
+    <controls:WorkspaceLockPanel x:Name="LockPanel" DataContext="{x:Null}"/>
     </Grid>
 </Window>

@@ -380,7 +380,8 @@ public partial class SnmpWalkerView : UserControl, IToolView
             or nameof(SnmpWalkerViewModel.StatusText)
             or nameof(SnmpWalkerViewModel.ShowError)
             or nameof(SnmpWalkerViewModel.ErrorText)
-            or nameof(SnmpWalkerViewModel.ShowResults))
+            or nameof(SnmpWalkerViewModel.ShowResults)
+            or nameof(SnmpWalkerViewModel.CommunityOutcomeText))
         {
             RefreshUiFromVm();
         }
@@ -416,8 +417,23 @@ public partial class SnmpWalkerView : UserControl, IToolView
             _viewState.Reset(showEmptyState: true);
         }
 
+        ShowCommunityOutcome();
         ApplyWalkButtonText();
         BtnWalk.IsEnabled = !_isTestingCommunities;
+    }
+
+    private void ShowCommunityOutcome()
+    {
+        if (TxtCommunityOutcome.Text == _vm.CommunityOutcomeText)
+        {
+            return;
+        }
+
+        TxtCommunityOutcome.Text = _vm.CommunityOutcomeText;
+        TxtCommunityOutcome.Visibility = _vm.CommunityOutcomeText.Length == 0
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        Behaviors.LiveRegionBehavior.Announce(TxtCommunityOutcome);
     }
 
     private void SyncResults()

@@ -140,6 +140,12 @@ internal static class Program
                 Directory.CreateDirectory(directory);
             }
 
+            // Written before the marker, so a test that saw the marker can read them.
+            if (args.Length > 0)
+            {
+                File.WriteAllLines($"{markerPath}.{role}.args", args);
+            }
+
             // Appended, so one marker file can carry the whole sequence in order.
             if (!TryAppendMarker(markerPath, $"{role}|{exitCode}{Environment.NewLine}"))
             {

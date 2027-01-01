@@ -247,6 +247,58 @@ public sealed class FloatingSessionWindowLifecycleTests
         });
     }
 
+    // At exit the main window closes first and WPF clears Application.MainWindow: the session must
+    // still go back to the main collection, which the restore snapshot is read from.
+    [StaFact]
+    [Trait("Category", "RequiresDesktop")]
+    public void Close_WhenTheMainWindowIsAlreadyGone_StillHandsTheSessionBack()
+    {
+        WpfTestHost.Invoke(() =>
+        {
+            DecliningDialogProxy dialogProxy = new();
+            ISplitService splitService = DispatchProxy.Create<ISplitService, RejectingSplitProxy>();
+            ConnectionViewModel connection = new(
+                WpfTestHost.Localizer,
+                dialogProxy.Create(),
+                splitService,
+                new PaneCloseArbiter(),
+                new SessionWindowService());
+            MainViewModel main = CreateMainViewModel(connection);
+            Window mainWindow = new()
+            {
+                DataContext = main
+            };
+            Window? previousMainWindow = Application.Current.MainWindow;
+            SessionTabViewModel session = new()
+            {
+                Title = "Detached at exit",
+                CustomTitle = "Renamed by me",
+                ConnectionType = "SSH",
+                Status = "Connected",
+                HostControl = new Border()
+            };
+
+            try
+            {
+                Application.Current.MainWindow = mainWindow;
+                FloatingSessionWindow window = new(session, WpfTestHost.Localizer, new PaneCloseArbiter());
+                Assert.Equal(
+                    string.Format(WpfTestHost.Localizer["SessionDetachTitle"], "Renamed by me"),
+                    window.Title);
+                Application.Current.MainWindow = null;
+
+                window.Close();
+
+                Assert.Same(session, Assert.Single(connection.ActiveSessions));
+            }
+            finally
+            {
+                Application.Current.MainWindow = previousMainWindow;
+                mainWindow.Close();
+            }
+        });
+    }
+
     private static MainViewModel CreateMainViewModel(ConnectionViewModel connection)
     {
         MainViewModel main = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));

@@ -545,6 +545,35 @@ public sealed class EmbeddedSftpViewModelTests
     }
 
     [Fact]
+    public async Task UploadEntriesAsync_UploadsTheBatchThroughOneScope()
+    {
+        EmbeddedSftpViewModel viewModel = new(new FakeUiDispatcher())
+        {
+            CurrentPath = "/srv"
+        };
+        LoggingRemoteBrowserTests.ScopedRemoteBrowser browser = new();
+        SetBrowser(viewModel, browser);
+
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string first = Path.Combine(root, "a.txt");
+        string second = Path.Combine(root, "b.txt");
+        await File.WriteAllTextAsync(first, "payload");
+        await File.WriteAllTextAsync(second, "payload");
+
+        try
+        {
+            await viewModel.UploadEntriesAsync([first, second], "/srv");
+
+            Assert.Equal(["/srv/a.txt", "/srv/b.txt"], browser.ScopedUploads);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UploadEntriesAsync_RemoteDirectoryAlreadyExists_MergesAndUploadsFiles()
     {
         FakeUiDispatcher dispatcher = new();
@@ -1230,6 +1259,23 @@ public sealed class EmbeddedSftpViewModelTests
         Assert.NotEqual(localizer.Format("SftpStatusLinkNotADirectory", "link"), viewModel.StatusText);
         release.SetResult([]);
         await blocked.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task NavigateToUntrustedPath_SaysWhenAnotherLoadHeldThePane()
+    {
+        FakeUiDispatcher dispatcher = new();
+        EmbeddedSftpViewModel viewModel = new(dispatcher) { CurrentPath = "/srv", IsConnected = true };
+        SetLocalizer(viewModel, await CreateLocalizerAsync("en"));
+        TaskCompletionSource<IReadOnlyList<SftpFileInfo>> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetBrowser(viewModel, new FakeRemoteBrowser { ListDirectoryHandler = (_, _) => release.Task });
+        Task blocked = viewModel.LoadDirectoryAsync("/srv/elsewhere");
+
+        Assert.False(await viewModel.NavigateToUntrustedPath("/srv/followed").WaitAsync(TimeSpan.FromSeconds(5)));
+
+        release.SetResult([]);
+        await blocked.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(await viewModel.NavigateToUntrustedPath("/srv/followed").WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     /// <remarks>

@@ -113,6 +113,8 @@ public sealed partial class CommandLibraryViewModel
     /// </summary>
     public async Task LoadRunbooksAsync()
     {
+        if (IsLibraryUnavailable) return;
+
         var selectedId = SelectedRunbook?.Source.Id;
         try
         {
@@ -157,6 +159,8 @@ public sealed partial class CommandLibraryViewModel
     [RelayCommand(CanExecute = nameof(IsLibraryIdle))]
     public async Task NewRunbookAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         var vm = PrepareRunbookDialog(
             RunbookDialogViewModel.ForNew(LocalizeKey, FindRunbookAction),
             "ToolCmdLibRunbookDialogTitleNew");
@@ -167,6 +171,8 @@ public sealed partial class CommandLibraryViewModel
     [RelayCommand(CanExecute = nameof(CanChangeSelectedRunbook))]
     public async Task EditRunbookAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         var entry = SelectedRunbook;
         if (entry is null) return;
 
@@ -180,6 +186,8 @@ public sealed partial class CommandLibraryViewModel
     [RelayCommand(CanExecute = nameof(CanChangeSelectedRunbook))]
     public async Task DuplicateRunbookAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         var entry = SelectedRunbook;
         if (entry is null) return;
 
@@ -197,6 +205,8 @@ public sealed partial class CommandLibraryViewModel
     [RelayCommand(CanExecute = nameof(CanChangeSelectedRunbook))]
     public async Task DeleteRunbookAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         var entry = SelectedRunbook;
         if (entry is null) return;
 

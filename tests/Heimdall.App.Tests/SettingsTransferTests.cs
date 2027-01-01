@@ -431,6 +431,24 @@ public sealed class SettingsTransferTests
         Assert.Single(changed, item => item.Key == nameof(AppSettings.TerminalHighlightRules));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnEmptiedHighlightList_TravelsWithItsFlag_AndAFileWithoutTheFlagMeansTheDefaults(bool fileHasTheFlag)
+    {
+        AppSettings source = new() { TerminalHighlightRules = [], TerminalHighlightRulesEmptied = true };
+        JsonObject exported = SettingsTransfer.Export(source, includeUserPaths: false, Profile, out _);
+        if (!fileHasTheFlag)
+        {
+            exported[SettingsTransfer.SettingsProperty]!.AsObject().Remove(nameof(AppSettings.TerminalHighlightRulesEmptied));
+        }
+
+        AppSettings current = new() { TerminalHighlightRulesEmptied = !fileHasTheFlag };
+        (AppSettings merged, _) = SettingsTransfer.Import(current, exported);
+
+        Assert.Equal(fileHasTheFlag, merged.TerminalHighlightRulesEmptied);
+    }
+
     [Fact]
     public void AnythingElseIsRefusedAsAFile()
     {

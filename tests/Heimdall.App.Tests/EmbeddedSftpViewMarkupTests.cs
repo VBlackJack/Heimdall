@@ -119,14 +119,23 @@ public sealed class EmbeddedSftpViewMarkupTests
 
         XElement bar = Assert.Single(statusTexts);
         Assert.Equal("StatusBarText", (string?)bar.Attribute(Xaml + "Name"));
-        Assert.Equal("Polite", (string?)bar.Attribute("AutomationProperties.LiveSetting"));
+        // A value written on the element is a local value, which no style trigger can replace.
+        Assert.Null(bar.Attribute("AutomationProperties.LiveSetting"));
+        XElement style = bar.Descendants(Presentation + "Style").Single();
+        Assert.Contains(
+            style.Elements(Presentation + "Setter"),
+            setter => (string?)setter.Attribute("Property") == "AutomationProperties.LiveSetting"
+                && (string?)setter.Attribute("Value") == "Polite");
+        XElement errorTrigger = Assert.Single(
+            style.Descendants(Presentation + "DataTrigger"),
+            trigger => (string?)trigger.Attribute("Binding") == "{Binding IsErrorStatus}");
+        Assert.Contains(
+            errorTrigger.Elements(Presentation + "Setter"),
+            setter => (string?)setter.Attribute("Property") == "AutomationProperties.LiveSetting"
+                && (string?)setter.Attribute("Value") == "Assertive");
         Assert.Equal(
             "True",
             bar.Attributes().FirstOrDefault(a => a.Name.LocalName == "LiveRegionBehavior.AnnounceOnTargetUpdated")?.Value);
-        Assert.Contains(
-            "Assertive",
-            bar.ToString(),
-            StringComparison.Ordinal);
         Assert.NotNull(ViewSource.NamedElement(markup, "StatusErrorIcon"));
     }
 

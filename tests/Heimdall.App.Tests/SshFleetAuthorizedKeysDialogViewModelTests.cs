@@ -110,5 +110,32 @@ public sealed class SshFleetAuthorizedKeysDialogViewModelTests : IDisposable
         Assert.False(sawAllowLast);
         Assert.Single(vm.Matches);
         Assert.Contains("Matches found: 2", vm.BuildMarkdownReport(), StringComparison.OrdinalIgnoreCase);
+
+        // The report is evidence: the entry just removed is not listed as still authorized.
+        string[] csv = vm.BuildCsvReport().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("REVOKED", Assert.Single(csv, line => line.Contains("app1.internal", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains("MATCH", Assert.Single(csv, line => line.Contains("web2.internal", StringComparison.Ordinal)), StringComparison.Ordinal);
+        string[] markdown = vm.BuildMarkdownReport().Split('\n');
+        Assert.Contains(markdown, line => line.StartsWith('|') && line.Contains("app1.internal", StringComparison.Ordinal) && line.Contains("REVOKED", StringComparison.Ordinal));
+        Assert.DoesNotContain(markdown, line => line.Contains("web2.internal", StringComparison.Ordinal) && line.Contains("REVOKED", StringComparison.Ordinal));
+        Assert.Contains(markdown, line => line.StartsWith("- Scanned (UTC): ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExportReport_TargetThatCannotBeWritten_SaysSoInTheStatusLine()
+    {
+        var localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        var vm = new SshFleetAuthorizedKeysDialogViewModel(services: null, new ConfigManager(_rootDir), localizer);
+
+        // A directory cannot be written as a file.
+        vm.ExportReport(_rootDir, "report");
+
+        Assert.True(vm.IsStatusError);
+        Assert.Equal("The report could not be written. Check that the file is not open and that the folder allows writing.", vm.StatusMessage);
+
+        vm.ExportReport(Path.Combine(_rootDir, "report.csv"), "report");
+
+        Assert.False(vm.HasStatusMessage);
     }
 }

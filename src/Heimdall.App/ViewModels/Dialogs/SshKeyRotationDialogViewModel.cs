@@ -250,6 +250,12 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
             AppendStep(_localizer["SshKeyRotateStepGenerate"]);
             string comment = $"{_target.SshUsername}@{_target.RemoteServer}-rotated-{DateTime.UtcNow:yyyyMMdd}";
             string newKeyPassphrase = NewKeyPassphrase;
+
+            // Sealed before anything is written or deployed: an idle lock during the run drops the
+            // vault key, and sealing at save time would then fail with the new key on the server.
+            string? sealedNewKeyPassphrase = string.IsNullOrEmpty(newKeyPassphrase)
+                ? null
+                : CredentialProtector.Protect(newKeyPassphrase);
             GeneratedSshKeyPair pair = await Task.Run(
                 () => SshKeyPairGenerator.Generate(
                     SelectedAlgorithm.Algorithm,
@@ -320,6 +326,7 @@ public sealed partial class SshKeyRotationDialogViewModel : ObservableObject
                     fullNewPrivatePath,
                     pair,
                     newKeyPassphrase,
+                    sealedNewKeyPassphrase,
                     targetPort,
                     connectHost,
                     connectPort,

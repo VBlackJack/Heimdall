@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+using System.Diagnostics.CodeAnalysis;
+
 namespace Heimdall.Core.Ssh;
 
 /// <summary>
@@ -69,6 +71,31 @@ public static class TerminalDropPathValidator
         }
 
         return segments.Length == 0 ? "/" : "/" + string.Join('/', segments);
+    }
+
+    /// <summary>
+    /// Accepts a directory reported by OSC 7 under the rules of
+    /// <see cref="SanitizeRemoteDirectory"/>. A path with outer white space is refused rather than
+    /// trimmed, because trimming it would name another directory.
+    /// </summary>
+    public static bool TryValidateRemoteDirectory(string? reported, [NotNullWhen(true)] out string? directory)
+    {
+        directory = null;
+        if (string.IsNullOrEmpty(reported)
+            || char.IsWhiteSpace(reported[0])
+            || char.IsWhiteSpace(reported[^1]))
+        {
+            return false;
+        }
+
+        string sanitized = SanitizeRemoteDirectory(reported);
+        if (string.Equals(sanitized, DefaultRemoteDirectory, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        directory = sanitized;
+        return true;
     }
 
     /// <summary>

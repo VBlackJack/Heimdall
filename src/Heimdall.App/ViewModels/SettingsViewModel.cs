@@ -409,9 +409,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     {
         HighlightRuleValidationError = string.Empty;
         var pattern = NewHighlightRulePattern?.Trim() ?? string.Empty;
-        if (!TerminalHighlightRuleDefaults.TryValidateRule(pattern, out var error))
+        if (!TerminalHighlightRuleDefaults.TryValidateRule(pattern, out TerminalHighlightRuleRefusal refusal, out string? syntaxError))
         {
-            HighlightRuleValidationError = _localizer.Format("SettingsTerminalHighlightInvalidRegex", error ?? string.Empty);
+            HighlightRuleValidationError = _localizer.Format(
+                "SettingsTerminalHighlightInvalidRegex",
+                DescribeHighlightRefusal(refusal, syntaxError));
             return;
         }
 
@@ -438,6 +440,17 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         NewHighlightRulePattern = string.Empty;
         MarkEditTheComparisonCannotSee();
     }
+
+    private string DescribeHighlightRefusal(TerminalHighlightRuleRefusal refusal, string? syntaxError) => refusal switch
+    {
+        TerminalHighlightRuleRefusal.Empty => _localizer["SettingsTerminalHighlightPatternRequired"],
+        TerminalHighlightRuleRefusal.TooLong => _localizer.Format(
+            "SettingsTerminalHighlightPatternTooLong",
+            TerminalHighlightRuleDefaults.MaxPatternLength),
+        TerminalHighlightRuleRefusal.Unsafe => _localizer["SettingsTerminalHighlightPatternUnsafe"],
+        TerminalHighlightRuleRefusal.Timeout => _localizer["SettingsTerminalHighlightPatternTimeout"],
+        _ => syntaxError ?? string.Empty
+    };
 
     [RelayCommand]
     private void RemoveHighlightRule(TerminalHighlightRuleDto? rule)
@@ -2098,9 +2111,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             TerminalAllowOsc52Clipboard = settings.TerminalAllowOsc52Clipboard;
             TerminalCopyOnSelect = settings.TerminalCopyOnSelect;
             TerminalHighlightRules.Clear();
-            var rulesToLoad = settings.TerminalHighlightRules is { Count: > 0 }
-                ? settings.TerminalHighlightRules
-                : TerminalHighlightRuleDefaults.CreateDefaultRules();
+            var rulesToLoad = TerminalHighlightRuleDefaults.ConfiguredOrDefault(
+                settings.TerminalHighlightRules,
+                settings.TerminalHighlightRulesEmptied);
             foreach (var rule in rulesToLoad)
             {
                 if (rule is null) continue;
@@ -2653,6 +2666,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 Enabled = rule.Enabled
             })
             .ToList();
+        settings.TerminalHighlightRulesEmptied = settings.TerminalHighlightRules.Count == 0;
         settings.TerminalColorScheme = TerminalColorScheme;
         settings.PowerShellExecutionPolicy = PowerShellExecutionPolicy;
 
@@ -2690,8 +2704,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
         // Command Library Git Sync
         settings.CmdLibGitSyncEnabled = CmdLibGitSyncEnabled;
-        settings.CmdLibGitSyncUrl = string.IsNullOrWhiteSpace(CmdLibGitSyncUrl) ? null : CmdLibGitSyncUrl;
-        settings.CmdLibGitSyncBranch = CmdLibGitSyncBranch;
+        // Saved as the connection test sends them: a pasted space is invisible and fails every sync.
+        settings.CmdLibGitSyncUrl = string.IsNullOrWhiteSpace(CmdLibGitSyncUrl) ? null : CmdLibGitSyncUrl.Trim();
+        settings.CmdLibGitSyncBranch = string.IsNullOrWhiteSpace(CmdLibGitSyncBranch)
+            ? AppSettings.DefaultCmdLibGitSyncBranch
+            : CmdLibGitSyncBranch.Trim();
         settings.CmdLibGitSyncAuthorName = CmdLibGitSyncAuthorName;
         settings.CmdLibGitSyncAuthorEmail = CmdLibGitSyncAuthorEmail;
         settings.CmdLibGitSyncOnStartup = CmdLibGitSyncOnStartup;
@@ -4670,26 +4687,62 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     {
         IsVaultHelloBusy = true;
         VaultHelloStatusText = _localizer["SettingsVaultHelloStatusEnrolling"];
+        string? failureKey = null;
+        bool enrolled = false;
         try
         {
             await _vaultLifecycle.EnrollHelloAsync(cancellationToken);
+            enrolled = true;
         }
-        catch (VaultHelloException)
+        catch (VaultHelloException ex)
         {
-            VaultHelloStatusText = _localizer["SettingsVaultHelloStatusUnavailable"];
-            return;
+            failureKey = ex.Reason switch
+            {
+                // The user chose not to: the card keeps saying that Hello is available.
+                VaultHelloFailureReason.UserCanceled or VaultHelloFailureReason.UserPrefersPassword => null,
+                VaultHelloFailureReason.Unavailable => "SettingsVaultHelloStatusUnavailable",
+                _ => "SettingsVaultHelloStatusEnrollFailed"
+            };
         }
         catch (InvalidOperationException)
         {
-            VaultHelloStatusText = _localizer["SettingsVaultHelloStatusUnlockRequired"];
-            return;
+            failureKey = "SettingsVaultHelloStatusUnlockRequired";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"Windows Hello vault enrollment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            failureKey = "SettingsVaultHelloStatusEnrollFailed";
         }
         finally
         {
+            // Whatever was thrown: nothing else clears the flag, and the card is unusable while set.
             IsVaultHelloBusy = false;
         }
 
+        if (enrolled)
+        {
+            await RefreshVaultStatusAsync();
+            return;
+        }
+
+        ShowVaultHelloOutcome(failureKey);
+    }
+
+    private async Task RefreshAfterVaultHelloChangeAsync()
+    {
+        IsVaultHelloBusy = false;
         await RefreshVaultStatusAsync();
+    }
+
+    // Ending the busy state rewrites the status from the card's state, so a failure is said after it.
+    private void ShowVaultHelloOutcome(string? failureKey)
+    {
+        IsVaultHelloBusy = false;
+        if (failureKey is not null)
+        {
+            VaultHelloStatusText = _localizer[failureKey];
+        }
     }
 
     private bool CanRunDisableVaultHello() => CanDisableVaultHello;
@@ -4703,12 +4756,20 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         {
             await _vaultLifecycle.RemoveHelloAsync(cancellationToken);
         }
-        finally
+        catch (OperationCanceledException)
         {
             IsVaultHelloBusy = false;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"Windows Hello vault removal failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            ShowVaultHelloOutcome("SettingsVaultHelloStatusRemoveFailed");
+            return;
         }
 
-        await RefreshVaultStatusAsync();
+        await RefreshAfterVaultHelloChangeAsync();
     }
 
     public async Task RefreshVaultStatusAsync()

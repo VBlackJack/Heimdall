@@ -301,12 +301,18 @@ public partial class EmbeddedSshView
 
     private void ShowReconnectOverlay()
     {
+        bool keyboardElsewhere = SessionFocusPolicy.IsKeyboardElsewhere(this, TerminalWebView.Handle);
         SetOverlayVisibility(AutoReconnectOverlay, Visibility.Collapsed);
         SetOverlayVisibility(ReconnectOverlay, Visibility.Visible);
         BeginInvokeIfAvailable(
             () =>
             {
                 if (_disposed || ReconnectOverlay.Visibility != Visibility.Visible)
+                {
+                    return;
+                }
+
+                if (keyboardElsewhere)
                 {
                     return;
                 }
@@ -361,6 +367,7 @@ public partial class EmbeddedSshView
     {
         ArgumentOutOfRangeException.ThrowIfNegative(attempt);
         _autoReconnectAttempt = attempt;
+        _createdByAutoReconnect = attempt > 0;
     }
 
     private void RaiseReconnectRequested(ReconnectRequestContext context)
@@ -381,6 +388,9 @@ public partial class EmbeddedSshView
         }
 
         StopAutoReconnectTimer();
+
+        // Read before any overlay change hides the terminal.
+        bool keyboardElsewhere = SessionFocusPolicy.IsKeyboardElsewhere(this, TerminalWebView.Handle);
         HideReconnectOverlay();
         HideConnectingOverlay();
 
@@ -397,6 +407,11 @@ public partial class EmbeddedSshView
             () =>
             {
                 if (_disposed || AutoReconnectOverlay.Visibility != Visibility.Visible)
+                {
+                    return;
+                }
+
+                if (keyboardElsewhere)
                 {
                     return;
                 }

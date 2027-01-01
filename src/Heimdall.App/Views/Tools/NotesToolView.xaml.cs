@@ -569,18 +569,7 @@ public partial class NotesToolView : UserControl, IToolView
         => _useMilkdown ? _lastMilkdownContent : Editor.Text;
 
     private static string ExtractHeaderTitle(string markdown, string filePath)
-    {
-        foreach (var rawLine in (markdown ?? string.Empty).Split('\n'))
-        {
-            var line = rawLine.Trim();
-            if (line.StartsWith("# ", StringComparison.Ordinal))
-            {
-                return line[2..].Trim();
-            }
-        }
-
-        return Path.GetFileNameWithoutExtension(filePath);
-    }
+        => NotesStorageService.ExtractTitle(filePath, markdown ?? string.Empty);
 
     private void SetStatus(string message, bool isError = false)
         => _vm.SetStatus(message, isError);
