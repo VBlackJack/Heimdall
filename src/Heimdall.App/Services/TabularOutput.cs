@@ -236,7 +236,14 @@ public sealed class TabularOutput
     {
         DataTable table = new();
         using StringReader reader = new(csv);
-        string? headerLine = reader.ReadLine();
+        // Some programs (typeperf.exe) print an empty line before the header.
+        string? headerLine;
+        do
+        {
+            headerLine = reader.ReadLine();
+        }
+        while (headerLine is not null && string.IsNullOrWhiteSpace(headerLine));
+
         if (headerLine is null)
         {
             return table;
