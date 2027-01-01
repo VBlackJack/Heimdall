@@ -47,10 +47,16 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
     /// </summary>
     internal IPAddress TftpBindAddress { get; init; } = IPAddress.Any;
 
+    /// <summary>
+    /// Why HTTP did not start in the last <see cref="StartAsync"/>, or <c>null</c> when it did.
+    /// It is the only account of a start that returned <c>false</c>, which raises no event.
+    /// </summary>
+    public FileShareHttpFailure? LastHttpFailure { get; private set; }
+
     /// <summary>True while either the HTTP or TFTP listener is running.</summary>
     public bool IsSharing => _server is { IsHttpRunning: true } or { IsTftpRunning: true };
 
-    /// <summary>Tokenized base URL of the running HTTP listener, or <c>null</c> when stopped.</summary>
+    /// <summary>Tokenized base URL of the running HTTP listener, or <c>null</c> when HTTP is not running.</summary>
     public string? BaseUrl { get; private set; }
 
     /// <summary>Filesystem directory currently being shared, or <c>null</c> when stopped.</summary>
@@ -58,8 +64,9 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
 
     /// <summary>
     /// Raised once after <see cref="StartAsync"/> successfully brings up at
-    /// least one of the HTTP or TFTP listeners. Carries the base URL,
-    /// resolved local IP, ports, and pre-formatted helper command lines.
+    /// least one of the HTTP or TFTP listeners. Carries the resolved local IP,
+    /// ports and pre-formatted helper command lines, with no HTTP address or
+    /// command when HTTP did not start.
     /// </summary>
     public event EventHandler<FileShareStartedEventArgs>? SharingStarted;
 
@@ -80,8 +87,9 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
     /// Brings up the HTTP and TFTP listeners over <paramref name="directory"/>
     /// using ports resolved from <paramref name="settings"/> (or the framework
     /// defaults when <paramref name="settings"/> is <c>null</c>). Returns
-    /// <c>true</c> if at least one listener came up; <c>false</c> when both
-    /// failed (in which case no event is raised and the server is disposed).
+    /// <c>true</c> if at least one listener came up, which can be TFTP alone (see
+    /// <see cref="LastHttpFailure"/>); <c>false</c> when none did (in which case
+    /// no event is raised and the server is disposed).
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// Thrown when a share is already active. Callers must <see cref="StopAsync"/>
@@ -112,11 +120,13 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
             }
 
             // Ports stay fixed and predictable for firewall-pinned enterprise and SecNumCloud
-            // networks; a collision fails the share cleanly instead of publishing an unreachable URL.
+            // networks; when the HTTP port is taken, no HTTP address is published and the
+            // failure is reported, even if TFTP came up.
             int httpPort = settings?.EphemeralHttpPort ?? DefaultPorts.Http;
             int tftpPort = settings?.EphemeralTftpPort ?? DefaultPorts.Tftp;
             bool enableTftp = settings?.FileShareEnableTftp ?? false;
 
+            LastHttpFailure = null;
             try
             {
                 await server.StartHttpServerAsync(directory, httpPort).ConfigureAwait(true);
@@ -124,6 +134,7 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
             catch (Exception ex)
             {
                 FileLogger.Error("Failed to start HTTP server", ex);
+                LastHttpFailure = new FileShareHttpFailure(httpPort, ex.Message);
             }
 
             if (enableTftp)
@@ -145,12 +156,25 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
             }
 
             string localIp = EphemeralFileServer.GetLocalIpAddress();
-            string httpHost = server.IsHttpLocalOnly ? "localhost" : localIp;
-            string publishedBaseUrl = $"http://{httpHost}:{httpPort}";
-            string baseUrl = server.BuildUrl(publishedBaseUrl);
             string folderName = Path.GetFileName(directory) ?? directory;
-            string wgetUrl = server.BuildUrl(publishedBaseUrl, "<filename>");
-            string curlUrl = $"{publishedBaseUrl}/<filename>";
+            string? publishedBaseUrl = null;
+            string? baseUrl = null;
+            string? wgetCommand = null;
+            string? curlCommand = null;
+            string? urlAclCommand = null;
+
+            if (server.IsHttpRunning)
+            {
+                string httpHost = server.IsHttpLocalOnly ? "localhost" : localIp;
+                publishedBaseUrl = $"http://{httpHost}:{httpPort}";
+                baseUrl = server.BuildUrl(publishedBaseUrl);
+                wgetCommand = $"wget \"{server.BuildUrl(publishedBaseUrl, "<filename>")}\"";
+                curlCommand = $"curl -H \"Authorization: Bearer {server.AccessToken}\" -O \"{publishedBaseUrl}/<filename>\"";
+                if (server.IsHttpLocalOnly)
+                {
+                    urlAclCommand = $"netsh http add urlacl url=http://+:{httpPort}/ user=<user>";
+                }
+            }
 
             server.FileServed += OnInnerFileServed;
 
@@ -160,8 +184,10 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
             NotifyShareStateChanged();
 
             FileLogger.Info(
-                $"[FileShareService] Sharing {directory} at {publishedBaseUrl}"
-                + (server.IsHttpLocalOnly ? " (localhost-only fallback)" : ""));
+                publishedBaseUrl is null
+                    ? $"[FileShareService] Sharing {directory} over TFTP only"
+                    : $"[FileShareService] Sharing {directory} at {publishedBaseUrl}"
+                        + (server.IsHttpLocalOnly ? " (localhost-only fallback)" : ""));
 
             SharingStarted?.Invoke(this, new FileShareStartedEventArgs
             {
@@ -171,10 +197,13 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
                 LocalIpAddress = localIp,
                 HttpPort = httpPort,
                 TftpPort = tftpPort,
-                WgetCommand = $"wget \"{wgetUrl}\"",
-                CurlCommand = $"curl -H \"Authorization: Bearer {server.AccessToken}\" -O \"{curlUrl}\"",
+                WgetCommand = wgetCommand,
+                CurlCommand = curlCommand,
                 TftpCommand = server.IsTftpRunning ? $"tftp {localIp} -c get <filename>" : null,
-                IsTftpEnabled = server.IsTftpRunning
+                IsTftpEnabled = server.IsTftpRunning,
+                IsHttpLocalOnly = server.IsHttpRunning && server.IsHttpLocalOnly,
+                UrlAclCommand = urlAclCommand,
+                HttpFailure = LastHttpFailure
             });
 
             return true;
@@ -249,8 +278,11 @@ public sealed class FileShareService : IAsyncDisposable, INotifyPropertyChanged
 /// </summary>
 public sealed class FileShareStartedEventArgs : EventArgs
 {
-    /// <summary>Tokenized base URL of the HTTP listener, e.g. <c>http://192.168.1.10:8080/?token=...</c>.</summary>
-    public required string BaseUrl { get; init; }
+    /// <summary>
+    /// Tokenized base URL of the HTTP listener, e.g. <c>http://192.168.1.10:8080/?token=...</c>,
+    /// or <c>null</c> when HTTP did not start.
+    /// </summary>
+    public required string? BaseUrl { get; init; }
 
     /// <summary>Absolute filesystem path that is being shared.</summary>
     public required string Directory { get; init; }
@@ -267,15 +299,30 @@ public sealed class FileShareStartedEventArgs : EventArgs
     /// <summary>TFTP listener port.</summary>
     public required int TftpPort { get; init; }
 
-    /// <summary>Pre-formatted <c>wget</c> command template with a <c>&lt;filename&gt;</c> placeholder.</summary>
-    public required string WgetCommand { get; init; }
+    /// <summary>Pre-formatted <c>wget</c> command template with a <c>&lt;filename&gt;</c> placeholder, <c>null</c> without HTTP.</summary>
+    public required string? WgetCommand { get; init; }
 
-    /// <summary>Pre-formatted <c>curl</c> command template with a <c>&lt;filename&gt;</c> placeholder.</summary>
-    public required string CurlCommand { get; init; }
+    /// <summary>Pre-formatted <c>curl</c> command template with a <c>&lt;filename&gt;</c> placeholder, <c>null</c> without HTTP.</summary>
+    public required string? CurlCommand { get; init; }
 
     /// <summary>Pre-formatted <c>tftp</c> command template when the unauthenticated listener is enabled.</summary>
     public string? TftpCommand { get; init; }
 
     /// <summary>Whether the TFTP listener was explicitly enabled and started for this share.</summary>
     public required bool IsTftpEnabled { get; init; }
+
+    /// <summary>
+    /// HTTP listens on localhost only, because Windows refused the network prefix: other
+    /// machines cannot reach <see cref="BaseUrl"/>.
+    /// </summary>
+    public required bool IsHttpLocalOnly { get; init; }
+
+    /// <summary>The command that reserves the port for the network, when HTTP is local only.</summary>
+    public string? UrlAclCommand { get; init; }
+
+    /// <summary>Why HTTP did not start, or <c>null</c> when it did.</summary>
+    public FileShareHttpFailure? HttpFailure { get; init; }
 }
+
+/// <summary>An HTTP listener that did not start: its port and the reason the system gave.</summary>
+public sealed record FileShareHttpFailure(int Port, string Reason);
