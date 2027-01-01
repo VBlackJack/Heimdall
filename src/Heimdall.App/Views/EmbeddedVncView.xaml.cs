@@ -74,6 +74,9 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     // sessions already held one.
     private bool _sleepPreventionActive;
 
+    // The process behind the page is gone: nothing more can be sent to it or shown in it.
+    private bool _viewerLost;
+
     /// <summary>Raised when the VNC session connects successfully. Parameter: ServerId.</summary>
     public event Action<string>? SessionConnected;
 
@@ -376,6 +379,7 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
             core.Settings.IsPinchZoomEnabled = false;
 
             core.WebMessageReceived += OnWebMessageReceived;
+            core.ProcessFailed += OnWebViewProcessFailed;
 
             // Map local Assets folder to a virtual HTTPS host so noVNC runs
             // under a proper origin instead of file:// (Microsoft recommended pattern
@@ -818,11 +822,79 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         EndAttempt(text, offerEntry: false);
     }
 
+    private void OnWebViewProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        Core.Logging.FileLogger.Warn($"EmbeddedVNC WebView2 process failed: {e.ProcessFailedKind}");
+        HandleViewerProcessFailed(e.ProcessFailedKind);
+    }
+
+    /// <summary>
+    /// Ends the session when the process behind the page is gone: a dead page cannot send
+    /// "disconnected:", so the tab would stay Connected over a blank pane.
+    /// </summary>
+    internal void HandleViewerProcessFailed(CoreWebView2ProcessFailedKind kind)
+    {
+        if (_disposed || _viewerLost || !TerminalSurfaceFailurePolicy.IsFatal(kind))
+        {
+            return;
+        }
+
+        _viewerLost = true;
+        _webViewReady = false;
+        _passwordFlow?.OnAttemptEnded();
+        EmitDisconnect("remote");
+        ReleaseSleepPrevention();
+
+        // An unresponsive page leaves the relay running.
+        ReleaseProxy();
+
+        string text = L10n("ErrorVncViewerStopped");
+        _attemptEndedText = text;
+        _offerPasswordEntry = false;
+        StatusTextBlock.Text = text;
+        Behaviors.LiveRegionBehavior.Announce(StatusTextBlock);
+        if (_session?.ServerId is not null)
+        {
+            SessionDisconnected?.Invoke(_session.ServerId);
+        }
+
+        ShowReconnectOverlay(text);
+    }
+
+    private void ReleaseProxy()
+    {
+        if (_proxy is null)
+        {
+            return;
+        }
+
+        _proxy.TargetConnectFailed -= OnProxyTargetConnectFailed;
+        _proxy.Dispose();
+        _proxy = null;
+    }
+
+    // The control throws on this property once its browser process is gone.
+    private CoreWebView2? TryGetCoreWebView2()
+    {
+        try
+        {
+            return VncWebView.CoreWebView2;
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private void PostWebMessage(string message) => PageMessageSink(message);
 
     private void PostToLivePage(string message)
     {
-        if (VncWebView.CoreWebView2 is { } core
+        if (TryGetCoreWebView2() is { } core
             && VncDocumentPolicy.CanExchangeMessages(_webViewReady, core.Source))
         {
             core.PostWebMessageAsString(message);
@@ -930,7 +1002,11 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     {
         ReconnectOverlay.Visibility = Visibility.Collapsed;
         ReconnectButton.Visibility = Visibility.Collapsed;
-        VncWebView.Visibility = Visibility.Visible;
+        if (!_viewerLost)
+        {
+            VncWebView.Visibility = Visibility.Visible;
+        }
+
         RequestReconnect?.Invoke(_session?.ServerId ?? "");
     }
 
@@ -1190,19 +1266,15 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
         _lockdown?.Dispose();
         _lockdown = null;
 
-        if (VncWebView.CoreWebView2 is not null)
+        if (TryGetCoreWebView2() is { } core)
         {
-            VncWebView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
+            core.WebMessageReceived -= OnWebMessageReceived;
+            core.ProcessFailed -= OnWebViewProcessFailed;
             // Detach to prevent handler leak identified by audit-2026-04-22 (PERF-01).
-            VncWebView.CoreWebView2.NavigationStarting -= OnWebViewNavigationStarting;
+            core.NavigationStarting -= OnWebViewNavigationStarting;
         }
 
-        if (_proxy is not null)
-        {
-            _proxy.TargetConnectFailed -= OnProxyTargetConnectFailed;
-            _proxy.Dispose();
-            _proxy = null;
-        }
+        ReleaseProxy();
 
         try
         {

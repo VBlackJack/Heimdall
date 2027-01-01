@@ -226,6 +226,65 @@ public sealed class EmbeddedVncFailureStatesTests
         Assert.Equal("StatusVncDisconnected", status);
     }
 
+    // A dead page cannot send "disconnected:", so the view has to end the session itself.
+    // Kills: a crash that leaves the tab Connected, the proxy running and the machine kept awake.
+    [StaTheory]
+    [InlineData("BrowserProcessExited")]
+    [InlineData("RenderProcessExited")]
+    [InlineData("RenderProcessUnresponsive")]
+    public void AViewerProcessThatDies_EndsTheSessionWithReconnect(string kind)
+    {
+        List<string> disconnected = [];
+        Visibility overlay = Visibility.Collapsed;
+        string? message = null;
+        bool keptAwake = true;
+        object? proxy = null;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            view.SessionDisconnected += disconnected.Add;
+            SetPrivateField(view, "_proxy", new WebSocketVncProxy("127.0.0.1", 5901));
+            view.HandlePageMessage("connected:");
+
+            FailViewerProcess(view, kind);
+            FailViewerProcess(view, kind);
+
+            overlay = view.ReconnectOverlay.Visibility;
+            message = view.ReconnectMessageText.Text;
+            keptAwake = (bool)GetPrivateField(view, "_sleepPreventionActive")!;
+            proxy = GetPrivateField(view, "_proxy");
+        });
+
+        Assert.Equal(["s1"], disconnected);
+        Assert.Equal(Visibility.Visible, overlay);
+        Assert.Equal("ErrorVncViewerStopped", message);
+        Assert.False(keptAwake);
+        Assert.Null(proxy);
+    }
+
+    // WebView2 restarts these helpers by itself and the page carries on.
+    [StaFact]
+    public void AGraphicsProcessThatDies_ChangesNothing()
+    {
+        List<string> disconnected = [];
+        Visibility overlay = Visibility.Visible;
+
+        WpfTestHost.Invoke(() =>
+        {
+            using EmbeddedVncView view = Build();
+            view.SessionDisconnected += disconnected.Add;
+            view.ReconnectOverlay.Visibility = Visibility.Collapsed;
+
+            FailViewerProcess(view, "GpuProcessExited");
+
+            overlay = view.ReconnectOverlay.Visibility;
+        });
+
+        Assert.Empty(disconnected);
+        Assert.Equal(Visibility.Collapsed, overlay);
+    }
+
     /// <summary>A view as InitializeSessionAsync leaves it, without the WebView2 it starts.</summary>
     private static EmbeddedVncView Build()
     {
@@ -235,6 +294,19 @@ public sealed class EmbeddedVncFailureStatesTests
         SetPrivateField(view, "_passwordFlow", new VncPasswordFlow(null, null));
         return view;
     }
+
+    // By name: this project does not reference the WebView2 assembly that declares the kinds.
+    private static void FailViewerProcess(EmbeddedVncView view, string kind)
+    {
+        MethodInfo handler = typeof(EmbeddedVncView).GetMethod(
+            "HandleViewerProcessFailed", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("HandleViewerProcessFailed not found.");
+        handler.Invoke(view, [Enum.Parse(handler.GetParameters()[0].ParameterType, kind)]);
+    }
+
+    private static object? GetPrivateField(object target, string fieldName)
+        => (target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException($"Field {fieldName} not found.")).GetValue(target);
 
     private static void SetPrivateField(object target, string fieldName, object value)
     {

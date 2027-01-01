@@ -3285,6 +3285,7 @@
   "VncFallbackMessage": "WebView2 n'a pas pu \u00eatre initialis\u00e9 sur cette machine, l'\u00e9cran distant ne peut donc pas s'afficher. Installez Microsoft Edge et red\u00e9marrez Heimdall, ou t\u00e9l\u00e9chargez l'\u00e9dition Self-Contained (https://github.com/VBlackJack/Heimdall/releases), qui embarque tout ce dont elle a besoin.",
   "VncDisconnectedOverlay": "Session VNC d\u00e9connect\u00e9e de mani\u00e8re inattendue",
   "VncViewerNotFound": "Fichier HTML du visualiseur VNC introuvable.",
+  "ErrorVncViewerStopped": "Le visualiseur VNC s'est arr\u00eat\u00e9 de fa\u00e7on inattendue. Reconnectez-vous pour le relancer.",
   "VncClipboardSync": "Presse-papiers",
   "TooltipVncClipboard": "Envoyer le presse-papiers local vers la session",
   "A11yVncClipboard": "Presse-papiers",

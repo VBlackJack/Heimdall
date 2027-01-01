@@ -3287,6 +3287,7 @@
   "VncFallbackMessage": "WebView2 could not be initialized on this machine, so the remote screen cannot be displayed. Install Microsoft Edge and restart Heimdall, or download the Self-Contained edition (https://github.com/VBlackJack/Heimdall/releases), which bundles everything it needs.",
   "VncDisconnectedOverlay": "VNC session disconnected unexpectedly",
   "VncViewerNotFound": "VNC viewer HTML not found.",
+  "ErrorVncViewerStopped": "The VNC viewer stopped unexpectedly. Reconnect to start it again.",
   "VncClipboardSync": "Clipboard",
   "TooltipVncClipboard": "Send the local clipboard to the session",
   "A11yVncClipboard": "Clipboard",

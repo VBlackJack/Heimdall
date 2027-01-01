@@ -3287,6 +3287,7 @@
   "VncFallbackMessage": "No se pudo inicializar WebView2 en este equipo, as\u00ed que no se puede mostrar la pantalla remota. Instala Microsoft Edge y reinicia Heimdall, o descarga la edici\u00f3n autocontenida (https://github.com/VBlackJack/Heimdall/releases), que incluye todo lo necesario.",
   "VncDisconnectedOverlay": "La sesi\u00f3n VNC se desconect\u00f3 de forma inesperada",
   "VncViewerNotFound": "No se encontr\u00f3 el HTML del visor VNC.",
+  "ErrorVncViewerStopped": "El visor VNC se detuvo de forma inesperada. Vuelva a conectar para iniciarlo de nuevo.",
   "VncClipboardSync": "Portapapeles",
   "TooltipVncClipboard": "Enviar el portapapeles local a la sesi\u00f3n",
   "A11yVncClipboard": "Portapapeles",
