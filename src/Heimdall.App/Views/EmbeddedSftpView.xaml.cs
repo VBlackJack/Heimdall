@@ -2403,7 +2403,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
                 if (openedImplicitly && BinaryFileSniffer.LooksBinary(localPath))
                 {
+                    // Nothing is loading any more, however the download question is answered.
                     CleanupEditTempDir(tempPath);
+                    UpdateBackgroundStatus(L("SftpStatusReady"));
                     await OfferDownloadForBinaryFileAsync(file);
                     return;
                 }
