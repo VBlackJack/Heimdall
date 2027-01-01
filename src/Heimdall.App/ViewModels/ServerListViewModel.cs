@@ -3165,7 +3165,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 var updatedDto = await _profileLookup.FindAsync(server.Id).ConfigureAwait(true);
                 if (updatedDto is not null)
                 {
-                    server.UpdateFromDto(updatedDto);
+                    server.UpdateFromDto(
+                        updatedDto,
+                        ResolveProject(BuildProjectMap(settings), updatedDto.ProjectId),
+                        SessionGatewayContext.FromSettings(settings),
+                        _localizer);
                 }
 
                 // Other profiles that moved to the new key changed on disk too.
@@ -3178,7 +3182,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                         : await _profileLookup.FindAsync(movedId).ConfigureAwait(true);
                     if (movedRow is not null && movedDto is not null)
                     {
-                        movedRow.UpdateFromDto(movedDto);
+                        movedRow.UpdateFromDto(
+                            movedDto,
+                            ResolveProject(BuildProjectMap(settings), movedDto.ProjectId),
+                            SessionGatewayContext.FromSettings(settings),
+                            _localizer);
                     }
                 }
 
