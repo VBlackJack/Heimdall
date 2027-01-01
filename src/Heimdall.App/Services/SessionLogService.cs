@@ -581,8 +581,9 @@ public sealed class SessionLogService : ISessionLogService
             Interlocked.Add(ref _pendingChars, entry.Length);
         }
 
-        // Assumes _ioLock is held and the writer closed. The marker is counted after the footer
-        // was accepted, so that it cannot be what keeps the footer out.
+        // Assumes _ioLock is held and the writer closed. The footer is short and is the last entry,
+        // so it is queued whatever the buffer holds: refused, it would be lost and reported as
+        // dropped output.
         private void QueueFooter(string footer)
         {
             long dropped = Interlocked.Exchange(ref _droppedChars, 0);
@@ -592,8 +593,8 @@ public sealed class SessionLogService : ISessionLogService
                 _queue.Enqueue(marker);
             }
 
-            Enqueue(footer);
-            Interlocked.Add(ref _pendingChars, marker?.Length ?? 0);
+            _queue.Enqueue(footer);
+            Interlocked.Add(ref _pendingChars, footer.Length + (marker?.Length ?? 0));
         }
 
         private string DroppedMarker(long dropped)
