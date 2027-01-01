@@ -1551,7 +1551,7 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             {
                 return new UsernamePasswordCredentials
                 {
-                    Username = Settings?.GitUserName ?? usernameFromUrl ?? "git",
+                    Username = ChooseLogin(usernameFromUrl, Settings?.GitUserName),
                     Password = token
                 };
             }
@@ -1560,6 +1560,17 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
             return new DefaultCredentials();
         };
     }
+
+    /// <summary>
+    /// The login sent with the token: the one written in the repository URL, else the commit
+    /// author name, else the placeholder the token-only servers accept.
+    /// </summary>
+    internal static string ChooseLogin(string? usernameFromUrl, string? authorName)
+        => string.IsNullOrWhiteSpace(usernameFromUrl)
+            ? authorName ?? DefaultLogin
+            : usernameFromUrl;
+
+    private const string DefaultLogin = "git";
 
     private Signature GetSignature()
     {

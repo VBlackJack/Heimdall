@@ -5832,6 +5832,7 @@
   "SettingsCmdLibSyncTitle": "Synchronisation Git de la biblioth\u00e8que de commandes",
   "SettingsCmdLibSyncEnable": "Activer la synchronisation Git",
   "SettingsCmdLibSyncUrl": "URL du d\u00e9p\u00f4t",
+  "SettingsCmdLibSyncUrlHint": "Un identifiant peut \u00eatre \u00e9crit avant le nom du serveur, comme dans https://identifiant@serveur/depot.",
   "SettingsCmdLibSyncBranch": "Branche",
   "SettingsCmdLibSyncToken": "Jeton d'acc\u00e8s",
   "SettingsCmdLibSyncTokenSavedImmediately": "Le jeton d'acc\u00e8s est enregistr\u00e9 quand vous quittez le champ, pas par Enregistrer ; les autres champs le sont par Enregistrer.",

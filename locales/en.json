@@ -5832,6 +5832,7 @@
   "SettingsCmdLibSyncTitle": "Command Library Git Sync",
   "SettingsCmdLibSyncEnable": "Enable Git Sync",
   "SettingsCmdLibSyncUrl": "Repository URL",
+  "SettingsCmdLibSyncUrlHint": "A login can be written before the server name, as in https://login@server/repository.",
   "SettingsCmdLibSyncBranch": "Branch",
   "SettingsCmdLibSyncToken": "Access Token",
   "SettingsCmdLibSyncTokenSavedImmediately": "The access token is saved when you leave the field, not by Save; the other fields are saved by Save.",

@@ -6866,7 +6866,8 @@
                                         <StackPanel Style="{StaticResource SettingsDependentPanelStyle}" IsEnabled="{Binding Settings.CmdLibGitSyncEnabled}" Margin="0,4,0,0">
                                             <StackPanel Margin="0,0,0,8">
                                                 <TextBlock x:Name="Mw_SettingsCmdLibSyncLblUrl" Text="{loc:Translate SettingsCmdLibSyncUrl}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,0,4"/>
-                                                <TextBox AutomationProperties.LabeledBy="{x:Reference Mw_SettingsCmdLibSyncLblUrl}" Text="{Binding Settings.CmdLibGitSyncUrl, UpdateSourceTrigger=LostFocus}" FontSize="{StaticResource FontSizeBody}"/>
+                                                <TextBox AutomationProperties.LabeledBy="{x:Reference Mw_SettingsCmdLibSyncLblUrl}" Text="{Binding Settings.CmdLibGitSyncUrl, UpdateSourceTrigger=LostFocus}" FontSize="{StaticResource FontSizeBody}" AutomationProperties.HelpText="{loc:Translate SettingsCmdLibSyncUrlHint}"/>
+                                                <TextBlock Text="{loc:Translate SettingsCmdLibSyncUrlHint}" Foreground="{DynamicResource TextTertiaryBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                 <controls:SettingDefaultMarker DataContext="{Binding Settings.Defaults[CmdLibGitSyncUrl]}"/>
                                             </StackPanel>
                                             <StackPanel Margin="0,0,0,8">

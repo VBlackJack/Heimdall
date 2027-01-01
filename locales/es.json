@@ -5832,6 +5832,7 @@
   "SettingsCmdLibSyncTitle": "Sincronizaci\u00f3n Git de la biblioteca de comandos",
   "SettingsCmdLibSyncEnable": "Activar sincronizaci\u00f3n Git",
   "SettingsCmdLibSyncUrl": "URL del repositorio",
+  "SettingsCmdLibSyncUrlHint": "Se puede escribir un usuario antes del nombre del servidor, como en https://usuario@servidor/repositorio.",
   "SettingsCmdLibSyncBranch": "Rama",
   "SettingsCmdLibSyncToken": "Token de acceso",
   "SettingsCmdLibSyncTokenSavedImmediately": "El token de acceso se guarda al salir del campo, no con Guardar; los dem\u00e1s campos se guardan con Guardar.",
