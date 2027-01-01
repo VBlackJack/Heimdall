@@ -168,6 +168,24 @@ public sealed class CredentialAutofillTests : IDisposable
         Assert.Equal(expected, actual);
     }
 
+    // A Russian prompt: the choices link comes first and no label is one we know.
+    [Fact]
+    public void FindConfirmationButton_NoKnownLabel_PressesNothing()
+        => Assert.Equal(-1, CredentialAutofill.FindConfirmationButton(
+        [
+            ("\u0414\u0440\u0443\u0433\u0438\u0435 \u0432\u0430\u0440\u0438\u0430\u043d\u0442\u044b", true),
+            ("\u041e\u041a", true),
+            ("\u041e\u0442\u043c\u0435\u043d\u0430", true),
+        ]));
+
+    [Fact]
+    public void FindConfirmationButton_PicksTheEnabledKnownLabel()
+    {
+        Assert.Equal(1, CredentialAutofill.FindConfirmationButton([("More choices", true), ("OK", true)]));
+        Assert.Equal(-1, CredentialAutofill.FindConfirmationButton([("More choices", true), ("OK", false)]));
+        Assert.Equal(-1, CredentialAutofill.FindConfirmationButton([]));
+    }
+
     [Fact]
     public void TryAutofillConfirmedPasswordField_NoConfirmedField_FailsWithoutWritingOrSubmitting()
     {

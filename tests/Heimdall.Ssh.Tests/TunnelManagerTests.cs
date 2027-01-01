@@ -1904,6 +1904,25 @@ public class TunnelManagerTests : IDisposable
         Assert.Equal(0, _manager.SweepDeadTunnels());
     }
 
+    // A tunnel carried by Plink raises no forwarded-port exception, so without this record the RDP
+    // control retries a closed local port until its attempts run out.
+    [Fact]
+    public void SweepDeadTunnels_RecordsThatTheForwardedPortOfALostTunnelIsGone()
+    {
+        bool alive = true;
+        Assert.True(_manager.TryRegisterExternalTunnel(MakeInfo(45182), new FakeHandle(), () => alive, out _));
+        List<TunnelForwardedPortFailure> failures = [];
+        _manager.ForwardedPortFailed += failures.Add;
+
+        Assert.Equal(0, _manager.SweepDeadTunnels());
+        alive = false;
+        Assert.Equal(1, _manager.SweepDeadTunnels());
+
+        TunnelForwardedPortFailure failure = Assert.Single(failures);
+        Assert.Equal((45182, "target.internal", 3389), (failure.LocalPort, failure.RemoteHost, failure.RemotePort));
+        Assert.True(failure.TunnelLost);
+    }
+
     [Fact]
     public void SweepDeadTunnels_LeavesALiveTunnelAlone()
     {
