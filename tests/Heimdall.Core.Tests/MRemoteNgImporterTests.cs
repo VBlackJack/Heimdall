@@ -89,7 +89,8 @@ public class MRemoteNgImporterTests
         Assert.Equal("web01.example.com", web.RemoteServer);
         Assert.Equal(3389, web.RemotePort);
         Assert.Equal("RDP", web.ConnectionType);
-        Assert.Equal("admin@corp.local", web.RdpUsername);
+        Assert.Equal("admin", web.RdpUsername);
+        Assert.Equal("corp.local", web.RdpDomain);
     }
 
     [Fact]
@@ -612,7 +613,7 @@ public class MRemoteNgImporterTests
         // The node's own RDP / 3389 / "stale" are ignored: the container says SSH on 2222.
         Assert.Equal("SSH", child.ConnectionType);
         Assert.Equal(2222, child.SshPort);
-        Assert.Equal("admin@corp.local", child.SshUsername);
+        Assert.Equal("admin", child.SshUsername);
         Assert.Null(child.RdpUsername);
     }
 
@@ -639,7 +640,37 @@ public class MRemoteNgImporterTests
         // the answer is "Prod", two levels up.
         Assert.Equal("SSH", grandchild.ConnectionType);
         Assert.Equal(2222, grandchild.SshPort);
-        Assert.Equal("admin@corp.local", grandchild.SshUsername);
+        Assert.Equal("admin", grandchild.SshUsername);
+    }
+
+    [Theory]
+    [InlineData("SSH2", "root", "CORP", "root", null)]
+    [InlineData("Telnet", "root", "CORP", "root", null)]
+    [InlineData("HTTPS", "root", "CORP", "root", null)]
+    [InlineData("RDP", "root", "CORP", "root", "CORP")]
+    [InlineData("RDP", "CORP\\root", "OTHER", "CORP\\root", null)]
+    [InlineData("RDP", "root@corp.local", "CORP", "root@corp.local", null)]
+    [InlineData("RDP", "", "CORP", null, null)]
+    public void Parse_LoginAndDomain_GoToTheFieldsTheProtocolReads(
+        string protocol,
+        string username,
+        string domain,
+        string? expectedLogin,
+        string? expectedDomain)
+    {
+        string xml = $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <mrng:Connections xmlns:mrng="http://mremoteng.org" Name="Connections">
+              <Node Name="Box" Type="Connection" Hostname="box.example.com" Protocol="{protocol}"
+                    Username="{username}" Domain="{domain}" />
+            </mrng:Connections>
+            """;
+
+        ServerProfileDto server = Assert.Single(MRemoteNgImporter.Parse(xml).Servers);
+
+        string? login = server.RdpUsername ?? server.SshUsername ?? server.TelnetUsername ?? server.WebUsername;
+        Assert.Equal(expectedLogin, login);
+        Assert.Equal(expectedDomain, server.RdpDomain);
     }
 
     [Fact]
