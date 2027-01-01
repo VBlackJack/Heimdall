@@ -60,6 +60,30 @@ MAILTO=root@example.com
         Assert.Equal("MAILTO = root@example.com", entries[0].Command);
     }
 
+    [Theory]
+    [InlineData("MAILTO = root")]
+    [InlineData("PATH = /usr/bin")]
+    [InlineData("MAILTO\t=\troot")]
+    [InlineData("\"MAIL TO\" = root")]
+    [InlineData("'MAILTO'=root")]
+    public void ParseDocument_VariableWithSpacesAroundTheSign_IsNotAnUnreadLine(string line)
+    {
+        CrontabParseResult result = CrontabParser.ParseDocument(line);
+
+        Assert.Empty(result.Entries);
+        Assert.Equal(0, result.UnreadLineCount);
+    }
+
+    [Fact]
+    public void ParseDocument_TabSeparatedJobWithAnAssignment_IsKeptAsAnEntry()
+    {
+        CrontabParseResult result = CrontabParser.ParseDocument("0\t1\t*\t*\t*\tFOO=bar /x");
+
+        CrontabEntry entry = Assert.Single(result.Entries);
+        Assert.Equal("FOO=bar /x", entry.Command);
+        Assert.Equal(0, result.UnreadLineCount);
+    }
+
     [Fact]
     public void Parse_TabsAndExtraSpaces_AreCollapsed()
     {

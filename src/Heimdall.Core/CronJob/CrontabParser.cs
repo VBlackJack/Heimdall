@@ -75,8 +75,7 @@ public static class CrontabParser
                 continue;
             }
 
-            var eqIdx = trimmed.IndexOf('=');
-            if (eqIdx > 0 && !trimmed[..eqIdx].Contains(' '))
+            if (IsVariableAssignment(trimmed))
             {
                 continue;
             }
@@ -99,6 +98,23 @@ public static class CrontabParser
         }
 
         return new CrontabParseResult(entries, unreadLineCount);
+    }
+
+    /// <summary>
+    /// Whether the text before the first '=' is a variable name: one word, or a quoted string.
+    /// crontab(5) allows blanks around the sign, and a job has blanks between its fields.
+    /// </summary>
+    private static bool IsVariableAssignment(string line)
+    {
+        int signIndex = line.IndexOf('=');
+        if (signIndex <= 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> name = line.AsSpan(0, signIndex).TrimEnd();
+        bool isQuoted = name.Length > 1 && name[0] is '"' or '\'' && name[^1] == name[0];
+        return isQuoted || name.IndexOfAny(' ', '\t') < 0;
     }
 
     private static CrontabEntry? ParseShortcut(string line)
