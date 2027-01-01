@@ -125,6 +125,10 @@ internal sealed class SystemUpdateInstallerHost : IUpdateInstallerHost
     }
 
     /// <inheritdoc/>
+    public string? OverriddenDataRoot =>
+        ApplicationDataPathResolver.IsOverridden ? ApplicationDataPathResolver.Resolve() : null;
+
+    /// <inheritdoc/>
     /// <remarks>
     /// Read from the operating system rather than from anything the application configured,
     /// because nothing in the application configured it: the redirection is established by
@@ -132,9 +136,6 @@ internal sealed class SystemUpdateInstallerHost : IUpdateInstallerHost
     /// Every failure answers null - a diagnostic that cannot be located is simply not carried
     /// forward, and must never be allowed to interrupt an update.
     /// </remarks>
-    public string? OverriddenDataRoot =>
-        ApplicationDataPathResolver.IsOverridden ? ApplicationDataPathResolver.Resolve() : null;
-
     public string? ResolveStandardErrorFilePath()
     {
         try

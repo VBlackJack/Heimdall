@@ -576,9 +576,6 @@ public partial class GatewayDialogViewModel : ObservableValidator
     }
 
     /// <summary>
-    /// Maps the current ViewModel state to a flat DTO for persistence.
-    /// </summary>
-    /// <summary>
     /// Builds what Save stores. Returns null, with the reason in <c>ValidationError</c>, when the
     /// workspace locked and a typed password cannot be sealed.
     /// </summary>
@@ -595,6 +592,9 @@ public partial class GatewayDialogViewModel : ObservableValidator
         }
     }
 
+    /// <summary>
+    /// Maps the current ViewModel state to a flat DTO for persistence.
+    /// </summary>
     public SshGatewayDto ToDto()
     {
         var keyPath = string.IsNullOrWhiteSpace(KeyPath) ? null : KeyPath;
