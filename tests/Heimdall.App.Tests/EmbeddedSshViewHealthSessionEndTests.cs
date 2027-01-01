@@ -63,6 +63,38 @@ public sealed class EmbeddedSshViewHealthSessionEndTests
         });
     }
 
+    // A disabled bar says there is no value; an enabled one at zero reads as an idle server.
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public void AMetricThatWasNotRead_LeavesItsBarDisabled(bool cpuRead, bool memoryRead, bool diskRead)
+    {
+        EmbeddedViewTestHost.Run<EmbeddedSshView>(view =>
+        {
+            EmbeddedViewTestHost.Set(view, "_healthPanelVisible", true);
+            EmbeddedViewTestHost.Set(view, "_healthMonitor", new ServerHealthMonitor());
+
+            EmbeddedViewTestHost.Invoke(view, "OnHealthDataReceived", new ServerHealthData(
+                CpuPercent: 0,
+                MemTotalMb: 0,
+                MemUsedMb: 0,
+                MemFreeMb: 0,
+                DiskUsed: "",
+                DiskTotal: "",
+                DiskPercent: 0,
+                IsSupported: true,
+                CpuRead: cpuRead,
+                MemoryRead: memoryRead,
+                DiskRead: diskRead));
+            Pump(view);
+
+            Assert.Equal(cpuRead, view.CpuProgressBar.IsEnabled);
+            Assert.Equal(memoryRead, view.RamProgressBar.IsEnabled);
+            Assert.Equal(diskRead, view.DiskProgressBar.IsEnabled);
+        });
+    }
+
     private static void OpenPanelWithATimedOutReading(EmbeddedSshView view)
     {
         EmbeddedViewTestHost.Set(view, "_healthPanelVisible", true);

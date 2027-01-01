@@ -116,7 +116,10 @@ public partial class EmbeddedSshView
                 return;
             }
 
-            SetHealthProgressEnabled(true);
+            // A disabled bar says there is no value; an enabled one at zero reads as an idle server.
+            CpuProgressBar.IsEnabled = data.CpuRead;
+            RamProgressBar.IsEnabled = data.MemoryRead;
+            DiskProgressBar.IsEnabled = data.DiskRead;
             CpuProgressBar.Value = data.CpuPercent;
             CpuPercentText.Text = data.CpuRead
                 ? string.Format(
