@@ -107,6 +107,30 @@ public sealed class VaultUnlockDialogViewModelTests
         Assert.Equal(0, lockout.FailureCount); // a transient error is not a wrong-password attempt
     }
 
+    // The unlock screen closes in the same turn as a failed re-enrolment, so the failure has to be
+    // handed to whoever created the view model; a property on it is never drawn.
+    [Fact]
+    public async Task Unlock_ReenrollFails_ReportsItOnce_AndStillUnlocks()
+    {
+        int reports = 0;
+        var viewModel = new VaultUnlockDialogViewModel(
+            _ => Task.CompletedTask,
+            new PinManager(),
+            Localizer(),
+            migrationInProgress: false,
+            () => Task.FromResult(VaultHelloUnlockResult.Failure(VaultHelloFailureReason.NotFound)),
+            showHelloUnlock: true,
+            () => Task.FromResult(true),
+            () => throw new VaultHelloException(VaultHelloFailureReason.CryptoFailure),
+            reportHelloReenrollFailure: () => reports++);
+
+        await viewModel.UnlockWithHelloCommand.ExecuteAsync(null);
+        await viewModel.UnlockCommand.ExecuteAsync(Pw("MasterPass1!"));
+
+        Assert.True(viewModel.IsVerified);
+        Assert.Equal(1, reports);
+    }
+
     [Fact]
     public async Task Unlock_EmptyPassword_IsNoOp()
     {

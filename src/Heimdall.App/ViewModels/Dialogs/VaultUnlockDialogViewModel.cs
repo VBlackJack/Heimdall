@@ -41,6 +41,7 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
     private readonly Func<Task<VaultHelloUnlockResult>>? _unlockWithHelloAsync;
     private readonly Func<Task<bool>>? _confirmHelloReenrollAsync;
     private readonly Func<Task>? _reenrollHelloAsync;
+    private readonly Action? _reportHelloReenrollFailure;
     private readonly PinManager _lockout;
     private readonly LocalizationManager _localizer;
     private readonly bool _migrationInProgress;
@@ -88,6 +89,10 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
     /// <param name="lockout">The brute-force lockout tracker.</param>
     /// <param name="localizer">The localization source.</param>
     /// <param name="migrationInProgress">Whether a forward migration will resume on unlock.</param>
+    /// <param name="reportHelloReenrollFailure">
+    /// Tells the user that Windows Hello could not be re-enabled. The unlock screen closes, or is
+    /// detached, in the same turn, so the failure cannot be shown on this view model.
+    /// </param>
     public VaultUnlockDialogViewModel(
         Func<char[], Task> unlockAsync,
         PinManager lockout,
@@ -96,12 +101,14 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
         Func<Task<VaultHelloUnlockResult>>? unlockWithHelloAsync = null,
         bool showHelloUnlock = false,
         Func<Task<bool>>? confirmHelloReenrollAsync = null,
-        Func<Task>? reenrollHelloAsync = null)
+        Func<Task>? reenrollHelloAsync = null,
+        Action? reportHelloReenrollFailure = null)
     {
         _unlockAsync = unlockAsync;
         _unlockWithHelloAsync = unlockWithHelloAsync;
         _confirmHelloReenrollAsync = confirmHelloReenrollAsync;
         _reenrollHelloAsync = reenrollHelloAsync;
+        _reportHelloReenrollFailure = reportHelloReenrollFailure;
         _lockout = lockout;
         _localizer = localizer;
         _migrationInProgress = migrationInProgress;
@@ -287,7 +294,7 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
         catch (Exception ex)
         {
             FileLogger.Warn($"Windows Hello vault re-enrollment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ErrorMessage = _localizer.GetString("VaultHelloReenrollError");
+            _reportHelloReenrollFailure?.Invoke();
         }
     }
 
