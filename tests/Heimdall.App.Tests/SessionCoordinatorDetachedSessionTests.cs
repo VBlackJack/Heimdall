@@ -247,6 +247,33 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(2, merges.Distinct().Count());
     }
 
+    [Fact]
+    public async Task QuickConnect_WhenTheViewCannotBeCreated_ClosesTheSessionAndTheTab()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        FakeTerminalSession terminal = new();
+        handler.Result.SetResult(new ConnectionResult(true, null, new TerminalSessionResult(terminal)));
+        harness.EmbeddedSessionManager.CreateHostControlBehavior =
+            (_, _) => throw new InvalidOperationException("no view");
+        ServerItemViewModel typed = new()
+        {
+            Id = "adhoc-ssh-demo.example.com",
+            DisplayName = "admin@demo.example.com",
+            RemoteServer = "demo.example.com",
+            ConnectionType = "SSH",
+        };
+        Task connect = (Task)harness.Main.CommandPalette.GetType()
+            .GetMethod("ConnectAdHocAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(harness.Main.CommandPalette, [typed])!;
+
+        await Record.ExceptionAsync(() => connect.WaitAsync(TestTimeout));
+
+        Assert.Empty(harness.Main.Connection.ActiveSessions);
+        Assert.True(terminal.DisposeCount > 0);
+        Assert.Equal(harness.Main.GetLocalizer()["ErrorConnectionFailed"], harness.Main.StatusText);
+    }
+
     private static SessionWindowService DetachedWindows(List<SessionTabViewModel> detached)
         => new(static (_, _) => { }, () => detached);
 
