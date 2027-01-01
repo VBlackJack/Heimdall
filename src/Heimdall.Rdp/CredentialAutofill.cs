@@ -135,6 +135,12 @@ public static partial class CredentialAutofill
     /// <summary>Default delay after bringing the credential dialog to the foreground.</summary>
     private static readonly TimeSpan DefaultFocusDelay = TimeSpan.FromMilliseconds(300);
 
+    /// <summary>
+    /// How many later scans may find the confirmation of a filled prompt still disabled before the
+    /// prompt is left to the user: enough for one that is still drawing itself.
+    /// </summary>
+    private const int ConfirmationRecheckLimit = 6;
+
     private static readonly JsonSerializerOptions DiagnosticJsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>Known credential broker process names spawned by Windows for CredUI.</summary>
@@ -224,8 +230,8 @@ public static partial class CredentialAutofill
     /// </param>
     /// <returns>True if the password was successfully injected, false if timed out or cancelled.</returns>
     /// <exception cref="UnrecognizedCredentialConfirmationException">
-    /// The password is in the prompt's field but no button is a known confirmation. The watch is
-    /// over: the user finishes by hand.
+    /// The password is in the prompt's field but no button is a known confirmation, or the known
+    /// one stayed disabled. The watch is over: the user finishes by hand.
     /// </exception>
     /// <remarks>
     /// Measured on Windows 11: the prompt of the external client belongs to CredentialUIBroker, its
@@ -255,6 +261,9 @@ public static partial class CredentialAutofill
         // that was a handle per window every half second for up to ninety seconds.
         var processNames = new Dictionary<int, string>();
 
+        // What this watch already did to each prompt it found.
+        var promptStates = new Dictionary<IntPtr, PromptFillState>();
+
         string hintState = string.IsNullOrWhiteSpace(targetHost) ? "none" : "set";
         FileLogger.Info(
             $"CredentialAutofill started: pid={mstscProcessId} hostHint={hintState} timeout={timeout.TotalSeconds:0}s interval={DefaultScanInterval.TotalMilliseconds:0}ms surface=0x{sessionSurfaceHandle.ToInt64():X}");
@@ -281,7 +290,13 @@ public static partial class CredentialAutofill
                     // Allow the dialog to fully render.
                     await Task.Delay(DefaultFocusDelay, cancellationToken).ConfigureAwait(false);
 
-                    if (InjectPassword(target.Value, passwordBuffer))
+                    if (!promptStates.TryGetValue(target.Value.Handle, out var promptState))
+                    {
+                        promptState = new PromptFillState();
+                        promptStates.Add(target.Value.Handle, promptState);
+                    }
+
+                    if (InjectPassword(target.Value, passwordBuffer, promptState))
                     {
                         FileLogger.Info($"CredentialAutofill succeeded on scan {scan}");
                         return true;
@@ -767,13 +782,78 @@ public static partial class CredentialAutofill
     }
 
     /// <summary>
+    /// Presses the confirmation of a prompt an earlier scan filled. Nothing else is touched: the
+    /// user may be typing in it or working elsewhere, so no focus is taken and nothing is written.
+    /// </summary>
+    private static bool PressFilledPrompt(WindowInfo dialog, PromptFillState state)
+    {
+        if (TryPressConfirmationViaAutomation(dialog) || TryPressConfirmationViaWin32(dialog))
+        {
+            return true;
+        }
+
+        if (++state.ConfirmationRechecks >= ConfirmationRecheckLimit)
+        {
+            throw new UnrecognizedCredentialConfirmationException();
+        }
+
+        return false;
+    }
+
+    private static bool TryPressConfirmationViaAutomation(WindowInfo dialog)
+    {
+        try
+        {
+            var root = AutomationElement.FromHandle(dialog.Handle);
+            var okButton = root is null ? null : FindOkButtonElement(root);
+            return okButton is not null && TryInvokeAutomationButton(okButton, takeFocus: false);
+        }
+        catch (UnrecognizedCredentialConfirmationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            FileLogger.Warn($"CredentialAutofill UIA confirmation failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return false;
+        }
+    }
+
+    private static bool TryPressConfirmationViaWin32(WindowInfo dialog)
+    {
+        var buttons = GetDescendantWindows(dialog.Handle)
+            .Where(w => string.Equals(w.ClassName, "Button", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        FileLogger.Info($"CredentialAutofill Win32 found {buttons.Count} descendant Button controls.");
+
+        int confirmation = SelectConfirmationButton(
+            buttons.Select(w => (w.Title, IsEnabled: IsWindowEnabled(w.Handle))).ToList());
+        if (confirmation < 0)
+        {
+            return false;
+        }
+
+        WindowInfo targetButton = buttons[confirmation];
+        SendMessage(targetButton.Handle, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+        FileLogger.Info(
+            $"CredentialAutofill Win32 clicked button handle=0x{targetButton.Handle.ToInt64():X}");
+        return true;
+    }
+
+    /// <summary>
     /// Injects the password into the credential dialog by:
     /// 1. Bringing the dialog to the foreground
     /// 2. Finding the password Edit control
     /// 3. Sending WM_SETTEXT with the password
     /// </summary>
-    private static bool InjectPassword(WindowInfo dialog, char[] passwordBuffer)
+    private static bool InjectPassword(WindowInfo dialog, char[] passwordBuffer, PromptFillState state)
     {
+        if (state.PasswordWritten)
+        {
+            return PressFilledPrompt(dialog, state);
+        }
+
         FileLogger.Info(
             $"CredentialAutofill injecting: handle=0x{dialog.Handle.ToInt64():X} class={dialog.ClassName}");
 
@@ -782,21 +862,24 @@ public static partial class CredentialAutofill
         FileLogger.Info(
             $"CredentialAutofill foreground after SetForegroundWindow: requested=0x{dialog.Handle.ToInt64():X} actual=0x{foregroundHandle.ToInt64():X}");
 
-        if (TryInjectPasswordViaAutomation(dialog, passwordBuffer))
+        if (TryInjectPasswordViaAutomation(dialog, passwordBuffer, state))
         {
             return true;
         }
 
         FileLogger.Warn(
             $"CredentialAutofill UI Automation path failed for handle=0x{dialog.Handle.ToInt64():X}; trying Win32 fallback.");
-        return TryInjectPasswordViaWin32(dialog, passwordBuffer);
+        return TryInjectPasswordViaWin32(dialog, passwordBuffer, state);
     }
 
     /// <summary>
     /// Uses UI Automation for modern XAML-hosted CredUI dialogs and as a first choice
     /// for classic dialogs when the automation tree is available.
     /// </summary>
-    private static bool TryInjectPasswordViaAutomation(WindowInfo dialog, char[] passwordBuffer)
+    private static bool TryInjectPasswordViaAutomation(
+        WindowInfo dialog,
+        char[] passwordBuffer,
+        PromptFillState state)
     {
         try
         {
@@ -813,7 +896,7 @@ public static partial class CredentialAutofill
             bool injected = TryAutofillConfirmedPasswordField(
                 passwordFields,
                 passwordText,
-                TrySetAutomationValue,
+                (element, text) => state.PasswordWritten |= TrySetAutomationValue(element, text),
                 () =>
                 {
                     var okButton = FindOkButtonElement(root);
@@ -823,7 +906,7 @@ public static partial class CredentialAutofill
                         return false;
                     }
 
-                    if (!TryInvokeAutomationButton(okButton))
+                    if (!TryInvokeAutomationButton(okButton, takeFocus: true))
                     {
                         FileLogger.Warn("CredentialAutofill UIA could not invoke the confirmation button.");
                         return false;
@@ -861,7 +944,10 @@ public static partial class CredentialAutofill
     /// Falls back to recursive Win32 child enumeration for classic dialogs where direct
     /// descendant Edit/Button handles are exposed.
     /// </summary>
-    private static bool TryInjectPasswordViaWin32(WindowInfo dialog, char[] passwordBuffer)
+    private static bool TryInjectPasswordViaWin32(
+        WindowInfo dialog,
+        char[] passwordBuffer,
+        PromptFillState state)
     {
         List<WindowInfo> editControls = GetDescendantWindows(dialog.Handle)
             .Where(w => string.Equals(w.ClassName, "Edit", StringComparison.OrdinalIgnoreCase))
@@ -890,29 +976,10 @@ public static partial class CredentialAutofill
                 SendMessageString(passwordEdit.Handle, WM_SETTEXT, IntPtr.Zero, passwordText);
                 FileLogger.Info(
                     $"CredentialAutofill Win32 password text sent to handle=0x{passwordEdit.Handle.ToInt64():X}");
+                state.PasswordWritten = true;
                 return true;
             },
-            () =>
-            {
-                var buttons = GetDescendantWindows(dialog.Handle)
-                    .Where(w => string.Equals(w.ClassName, "Button", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-
-                FileLogger.Info($"CredentialAutofill Win32 found {buttons.Count} descendant Button controls.");
-
-                int confirmation = SelectConfirmationButton(
-                    buttons.Select(w => (w.Title, IsEnabled: IsWindowEnabled(w.Handle))).ToList());
-                if (confirmation < 0)
-                {
-                    return false;
-                }
-
-                WindowInfo targetButton = buttons[confirmation];
-                SendMessage(targetButton.Handle, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
-                FileLogger.Info(
-                    $"CredentialAutofill Win32 clicked button handle=0x{targetButton.Handle.ToInt64():X}");
-                return true;
-            });
+            () => TryPressConfirmationViaWin32(dialog));
     }
 
     private static IReadOnlyList<PasswordFieldCandidate<AutomationElement>> FindPasswordElements(
@@ -1039,12 +1106,14 @@ public static partial class CredentialAutofill
     }
 
     // The button to press, for both paths. Buttons that can be pressed and none recognised: stop,
-    // rather than guess. With none enabled the prompt may still be drawing itself: -1, and the
-    // next scan looks again.
+    // rather than guess. A known confirmation that is not yet enabled, or no enabled button at
+    // all, means the prompt may still be drawing itself: -1, and the next scan looks again.
     private static int SelectConfirmationButton(IReadOnlyList<(string Label, bool IsEnabled)> buttons)
     {
         int confirmation = FindConfirmationButton(buttons);
-        if (confirmation < 0 && buttons.Any(button => button.IsEnabled))
+        if (confirmation < 0
+            && buttons.Any(button => button.IsEnabled)
+            && !buttons.Any(button => OkButtonPattern.IsMatch(button.Label)))
         {
             throw new UnrecognizedCredentialConfirmationException();
         }
@@ -1082,15 +1151,18 @@ public static partial class CredentialAutofill
         return false;
     }
 
-    private static bool TryInvokeAutomationButton(AutomationElement button)
+    private static bool TryInvokeAutomationButton(AutomationElement button, bool takeFocus)
     {
-        try
+        if (takeFocus)
         {
-            button.SetFocus();
-        }
-        catch (Exception ex)
-        {
-            FileLogger.Warn($"CredentialAutofill UIA button SetFocus failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            try
+            {
+                button.SetFocus();
+            }
+            catch (Exception ex)
+            {
+                FileLogger.Warn($"CredentialAutofill UIA button SetFocus failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            }
         }
 
         if (button.TryGetCurrentPattern(InvokePattern.Pattern, out var invokeObject)
@@ -1126,6 +1198,16 @@ public static partial class CredentialAutofill
         int ProcessId,
         string ProcessName,
         IntPtr OwnerHandle = default);
+
+    /// <summary>What a watch has done to one prompt, kept from one scan to the next.</summary>
+    internal sealed class PromptFillState
+    {
+        /// <summary>The password is in the prompt's field: only the confirmation is left.</summary>
+        internal bool PasswordWritten { get; set; }
+
+        /// <summary>Later scans that found the confirmation still not pressable.</summary>
+        internal int ConfirmationRechecks { get; set; }
+    }
 
     internal readonly record struct PasswordFieldCandidate<T>(
         T Element,

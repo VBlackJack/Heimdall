@@ -14,8 +14,10 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Reflection;
 using Heimdall.App.Services;
+using Heimdall.App.Tests.Views.EmbeddedRdp;
 using Heimdall.App.ViewModels;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Models;
@@ -197,6 +199,28 @@ public sealed class ExitCloseGuardSweepTests
     }
 
     [Fact]
+    public async Task ConnectionViewModel_ABlockedRenamedTab_IsNamedByItsTabTitle()
+    {
+        SessionTabViewModel renamed = new() { ServerId = "d", Title = "Profile", ConnectionType = "SSH" };
+        renamed.HostControl = new FakeTool(ToolCloseRefusal.SaveFailed);
+        renamed.CustomTitle = "Prod DB";
+        IDialogService dialogService = DispatchProxy.Create<IDialogService, InfoRecordingDialogProxy>();
+        ISplitService splitService = DispatchProxy.Create<ISplitService, NoopSplitProxy>();
+        SessionWindowService windows = new(static (_, _) => { }, () => [renamed]);
+        LocalizationManager localizer = new();
+        await localizer.LoadAsync(Path.Combine(ViewSource.RepoRoot(), "locales"), "en");
+        ConnectionViewModel viewModel = new(
+            localizer, dialogService, splitService, new PaneCloseArbiter(), windows);
+
+        bool allowed = await viewModel.ConfirmCloseForExitAsync();
+
+        Assert.False(allowed);
+        string message = ((InfoRecordingDialogProxy)(object)dialogService).LastMessage;
+        Assert.Contains("Prod DB", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Profile", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ConnectionViewModel_WorkspaceLocked_AsksNothing()
     {
         FakeGuard detachedGuard = new() { Consent = false };
@@ -334,11 +358,14 @@ public sealed class ExitCloseGuardSweepTests
     {
         public int InfoCount { get; private set; }
 
+        public string LastMessage { get; private set; } = string.Empty;
+
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             if (targetMethod?.Name == nameof(IDialogService.ShowInfo))
             {
                 InfoCount++;
+                LastMessage = args?[1] as string ?? string.Empty;
                 return null;
             }
 

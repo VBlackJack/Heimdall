@@ -623,6 +623,51 @@ public sealed class SessionLogServiceTests : IDisposable
             .And.BeLessThan(content.IndexOf("SessionLogOutputDropped", StringComparison.Ordinal));
     }
 
+    // The refused output belongs to the session: its marker comes before the footer that ends it.
+    [Fact]
+    public void Close_DroppedOutputMarker_ComesBeforeTheFooter()
+    {
+        const int SmallFileBytes = 64;
+        string root = NewTempDirectory();
+        using SessionLogService service = CreateService(
+            root,
+            new SessionLogOptions(MaxFileBytes: SmallFileBytes * 16, FlushIntervalMs: ManualFlushIntervalMs));
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes(new string('z', SmallFileBytes * 100)));
+        service.StopSession("s1");
+
+        string content = string.Concat(Directory.GetFiles(root).Order().Select(ReadAllSharedText));
+        content.IndexOf("SessionLogOutputDropped", StringComparison.Ordinal).Should().BeGreaterThan(0)
+            .And.BeLessThan(content.IndexOf("FOOTER", StringComparison.Ordinal));
+    }
+
+    // A buffer too full for the footer must neither lose it nor count it as dropped output.
+    [Fact]
+    public void Close_WithAFullBuffer_KeepsTheFooterAndReportsOneDrop()
+    {
+        const int SmallFileBytes = 64;
+        const int BufferChars = SmallFileBytes * 16 * 4;
+        string root = NewTempDirectory();
+        using SessionLogService service = CreateService(
+            root,
+            new SessionLogOptions(MaxFileBytes: SmallFileBytes * 16, FlushIntervalMs: ManualFlushIntervalMs));
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes(new string('z', BufferChars)));
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("refused"));
+        service.StopSession("s1");
+
+        string content = string.Concat(Directory.GetFiles(root).Order().Select(ReadAllSharedText));
+        CountOccurrences(content, "FOOTER").Should().Be(1);
+        CountOccurrences(content, "SessionLogOutputDropped").Should().Be(1);
+        CountOccurrences(content, new string('z', BufferChars)).Should().Be(1);
+    }
+
     private sealed class FaultInjectingStreamController
     {
         private readonly int _exhaustionThreshold;

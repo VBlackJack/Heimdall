@@ -39,6 +39,12 @@ public sealed class CredentialAutofillWin32SubmitTests
     public void OnlyDisabledButtonsWithNoKnownLabel_WaitForTheNextScan()
         => Assert.False(Submit(("Zzz", WsDisabled)));
 
+    // A prompt normally keeps Cancel enabled: a known confirmation that is not yet enabled is
+    // still waited for.
+    [Fact]
+    public void ADisabledConfirmationButtonBesideAnEnabledCancel_WaitsForTheNextScan()
+        => Assert.False(Submit(("OK", WsDisabled), ("Cancel", 0)));
+
     [Fact]
     public void AnEnabledUnknownButton_Stops()
         => Assert.Throws<UnrecognizedCredentialConfirmationException>(() => Submit(("Zzz", 0)));
@@ -46,6 +52,88 @@ public sealed class CredentialAutofillWin32SubmitTests
     [Fact]
     public void AnEnabledConfirmationButton_IsPressed()
         => Assert.True(Submit(("OK", 0)));
+
+    // The prompt stays the user's to complete: a later scan leaves what is in the field alone.
+    [Fact]
+    public void ALaterScanOfAPromptStillDisabled_DoesNotRewriteTheField()
+        => OnWrittenPrompt((edit, _, laterScan) =>
+        {
+            Assert.False(laterScan());
+            Assert.Equal(TypedText, ReadText(edit));
+        });
+
+    [Fact]
+    public void ALaterScanOfAPromptNowEnabled_PressesWithoutRewritingTheField()
+        => OnWrittenPrompt((edit, confirmation, laterScan) =>
+        {
+            EnableWindow(confirmation, true);
+
+            Assert.True(laterScan());
+            Assert.Equal(TypedText, ReadText(edit));
+        });
+
+    // A confirmation that never becomes pressable ends the watch instead of holding it to its end.
+    [Fact]
+    public void APromptThatStaysDisabled_IsLeftToTheUserAfterAFewScans()
+        => OnWrittenPrompt((_, _, laterScan) =>
+            Assert.Throws<UnrecognizedCredentialConfirmationException>(() =>
+            {
+                for (var scan = 0; scan < 100; scan++)
+                {
+                    Assert.False(laterScan());
+                }
+            }));
+
+    private const string TypedText = "typed";
+
+    // A prompt whose confirmation was disabled when the password went in, then retyped by the user.
+    private static void OnWrittenPrompt(Action<IntPtr, IntPtr, Func<bool>> assert)
+    {
+        IntPtr dialog = Create("Static", string.Empty, WsPopup, IntPtr.Zero);
+        try
+        {
+            IntPtr edit = Create("Edit", string.Empty, WsChild | EsPassword, dialog);
+            IntPtr confirmation = Create("Button", "OK", WsChild | WsDisabled, dialog);
+            Create("Button", "Cancel", WsChild, dialog);
+            CredentialAutofill.WindowInfo info = new(dialog, string.Empty, "Static", Environment.ProcessId, string.Empty);
+            CredentialAutofill.PromptFillState state = new();
+
+            Assert.False(Invoke("TryInjectPasswordViaWin32", info, state));
+            Assert.True(state.PasswordWritten);
+            Assert.True(SetWindowText(edit, TypedText));
+
+            assert(edit, confirmation, () => Invoke("InjectPassword", info, state));
+        }
+        finally
+        {
+            DestroyWindow(dialog);
+        }
+    }
+
+    private static bool Invoke(
+        string methodName,
+        CredentialAutofill.WindowInfo info,
+        CredentialAutofill.PromptFillState state)
+    {
+        MethodInfo method = typeof(CredentialAutofill).GetMethod(
+            methodName, BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException(methodName + " not found.");
+        try
+        {
+            return (bool)method.Invoke(null, [info, "x".ToCharArray(), state])!;
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException is not null)
+        {
+            throw ex.InnerException;
+        }
+    }
+
+    private static string ReadText(IntPtr handle)
+    {
+        var text = new System.Text.StringBuilder(64);
+        GetWindowText(handle, text, text.Capacity);
+        return text.ToString();
+    }
 
     private static bool Submit(params (string Label, uint Style)[] buttons)
     {
@@ -58,18 +146,8 @@ public sealed class CredentialAutofillWin32SubmitTests
                 Create("Button", label, WsChild | style, dialog);
             }
 
-            MethodInfo inject = typeof(CredentialAutofill).GetMethod(
-                "TryInjectPasswordViaWin32", BindingFlags.Static | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException("TryInjectPasswordViaWin32 not found.");
             CredentialAutofill.WindowInfo info = new(dialog, string.Empty, "Static", Environment.ProcessId, string.Empty);
-            try
-            {
-                return (bool)inject.Invoke(null, [info, "x".ToCharArray()])!;
-            }
-            catch (TargetInvocationException ex) when (ex.InnerException is not null)
-            {
-                throw ex.InnerException;
-            }
+            return Invoke("TryInjectPasswordViaWin32", info, new CredentialAutofill.PromptFillState());
         }
         finally
         {
@@ -103,4 +181,15 @@ public sealed class CredentialAutofillWin32SubmitTests
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyWindow(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(IntPtr handle, [MarshalAs(UnmanagedType.Bool)] bool enable);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SetWindowTextW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowText(IntPtr handle, string text);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")]
+    private static extern int GetWindowText(IntPtr handle, System.Text.StringBuilder text, int capacity);
 }

@@ -2077,8 +2077,6 @@ public partial class App : System.Windows.Application
 
         _singleInstanceGuard?.Dispose();
         _singleInstanceGuard = null;
-        _installationRunningMutex?.Dispose();
-        _installationRunningMutex = null;
 
         // Started before the tail, waited for at its end: a trust change made in the last
         // quiet window would otherwise be lost with the process.
@@ -2119,6 +2117,11 @@ public partial class App : System.Windows.Application
         }
 
         Core.Logging.FileLogger.Flush();
+
+        // Last: its existence tells Setup and the uninstaller that this installed copy is still
+        // running, which it is until the tail above is done.
+        _installationRunningMutex?.Dispose();
+        _installationRunningMutex = null;
         base.OnExit(e);
     }
 

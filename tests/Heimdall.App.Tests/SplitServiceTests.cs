@@ -2214,6 +2214,33 @@ public sealed class SplitServiceTests : IDisposable
         Assert.Equal("vault timed out", statuses[^1]);
     }
 
+    // The user's refusal is the cause of that failure, not the vault: its message stays.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaneConnection_WhenDeclined_KeepsTheDeclinedMessageAfterAVaultFailure(bool reconnect)
+    {
+        RecordingConnectionService connectionService = new(
+            failureResult: new ConnectionResult(false, "declined by the user", null, Declined: true),
+            stateMachine: _connectionSm);
+        SplitService sut = CreateSplitService(connectionService);
+        (SessionTabViewModel session, SessionPaneModel pane) = await SeedSshSplitAsync(sut);
+        RecordPaneCredentials(sut, vaultFailure: "vault timed out", out _);
+        List<string> statuses = [];
+        sut.SetStatusText = statuses.Add;
+
+        if (reconnect)
+        {
+            await sut.ReconnectPaneAsync(session, pane.PaneId);
+        }
+        else
+        {
+            await sut.SplitSessionWithServerAsync(session, "ssh-server", SplitOrientation.Vertical, pane.PaneId);
+        }
+
+        Assert.Equal("declined by the user", statuses[^1]);
+    }
+
     // ── A split attempt that throws ──────────────────────────────────────
 
     [Fact]

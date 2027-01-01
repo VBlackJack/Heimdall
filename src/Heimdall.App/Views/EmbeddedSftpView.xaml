@@ -1126,11 +1126,11 @@
                            ToolTip="{Binding StatusText}"
                            FontSize="{StaticResource FontSizeCaption}"
                            TextTrimming="CharacterEllipsis"
-                           AutomationProperties.LiveSetting="Polite"
                            behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                            <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding IsWarningStatus}" Value="True">
                                     <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>

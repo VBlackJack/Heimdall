@@ -307,6 +307,11 @@ public class NotesStorageServiceTests : IDisposable
     [InlineData("~~~\n# comment\n~~~\n# Old\n", "~~~\n# comment\n~~~\n# renamed\n")]
     [InlineData("````\n```\n# comment\n````\n# Old", "````\n```\n# comment\n````\n# renamed")]
     [InlineData("```inline``` text\n# Old", "```inline``` text\n# renamed")]
+    [InlineData("    # install deps\n\n# Old\n", "    # install deps\n\n# renamed\n")]
+    [InlineData("\t# install deps\n\n# Old\n", "\t# install deps\n\n# renamed\n")]
+    [InlineData("  \t# install deps\n\n# Old\n", "  \t# install deps\n\n# renamed\n")]
+    [InlineData("    ```\n\n# Old\n", "    ```\n\n# renamed\n")]
+    [InlineData("   # Old\n", "   # renamed\n")]
     public async Task RenameNote_ReplacesTheFirstHeadingOutsideCodeAndKeepsTheEnding(string content, string expected)
     {
         _service.EnsureInitialized();

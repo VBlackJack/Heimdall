@@ -353,7 +353,7 @@ public sealed class SplitService : ISplitService
                     session.RootContent, newPane.PaneId) ?? session.PrimaryPane);
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
-                RepeatVaultFailure(vaultFailure);
+                RepeatVaultFailure(result.Declined ? null : vaultFailure);
                 Core.Logging.FileLogger.Warn(
                     $"Split connection failed for pane '{newPane.PaneId}'.");
                 return;
@@ -442,7 +442,8 @@ public sealed class SplitService : ISplitService
             ? await prepare(paneScopedServerDto, settings, ct)
             : null;
 
-    // The connect error replaced the vault's on the status line; the vault failure is the cause.
+    // The connect error replaced the vault's on the status line; the vault failure is the cause,
+    // except when the user declined the connection.
     private void RepeatVaultFailure(string? vaultFailure)
     {
         if (vaultFailure is not null)
@@ -1012,7 +1013,7 @@ public sealed class SplitService : ISplitService
                 }
 
                 SetStatusText?.Invoke(result.ErrorMessage ?? _localizer["ErrorSplitSessionFailed"]);
-                RepeatVaultFailure(vaultFailure);
+                RepeatVaultFailure(result.Declined ? null : vaultFailure);
                 Core.Logging.FileLogger.Warn(
                     $"ReconnectPane failed for server {Core.Logging.LogIdentity.Profile(paneScopedServerDto.InventoryProfileId)}.");
                 return;

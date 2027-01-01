@@ -72,6 +72,7 @@ public sealed class AppExitPathSourceTests
     private const string TailStartStatement = "Task tail = RunExitTailAsync(rdpTrustPersistence, hostKeyPersistenceFlush, step => currentStep = step);";
     private const string TailWaitStatement = "bool tailCompleted = BoundedDispatcherWait.Wait(Dispatcher, tail, ExitTailBudget, Core.Logging.FileLogger.Warn);";
     private const string BaseExitStatement = "base.OnExit(e);";
+    private const string RunningMutexReleaseStatement = "_installationRunningMutex?.Dispose();";
     private const string AwaitKeyword = "await";
     private const string SubscribeAppDomainStatement = "AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;";
     private const string AppDomainFlushStatement = "Core.Logging.FileLogger.Flush();";
@@ -144,6 +145,23 @@ public sealed class AppExitPathSourceTests
         int wait = exit.IndexOf(TailWaitStatement, start, StringComparison.Ordinal);
         Assert.True(wait > start, "the wait does not follow the tail it waits for");
         Assert.True(exit.IndexOf(BaseExitStatement, wait, StringComparison.Ordinal) > wait, "the base OnExit runs before the tail is waited for");
+    }
+
+    // The mutex's existence is what tells Setup and the uninstaller that an installed copy runs:
+    // released before the tail, it says so no longer while the process is still loaded.
+    [Fact]
+    public void OnExit_KeepsTheRunningMutexUntilTheTailIsDone()
+    {
+        string exit = Logic("App.xaml.cs", OnExitMember);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(exit, TailWaitStatement), "OnExit does not wait for its tail in the bounded frame");
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(exit, RunningMutexReleaseStatement), "the running mutex release is not a step of OnExit");
+
+        int wait = exit.IndexOf(TailWaitStatement, StringComparison.Ordinal);
+        int release = exit.IndexOf(RunningMutexReleaseStatement, StringComparison.Ordinal);
+        Assert.True(release > wait, "the running mutex is released before the exit tail is done");
+        Assert.True(
+            exit.LastIndexOf(FlushStatement, StringComparison.Ordinal) < release,
+            "the running mutex is released before the last log flush");
     }
 
     [Fact]

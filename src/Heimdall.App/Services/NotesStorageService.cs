@@ -161,6 +161,7 @@ public sealed class NotesStorageService : INotesStorageService
 {
     private const string HeadingPrefix = "# ";
     private const int MinimumFenceLength = 3;
+    private const int IndentedCodeColumns = 4;
 
     private const string TemporaryRenameExtension = ".rename.tmp";
     private const string FallbackConflictSuffix = "conflict";
@@ -1036,6 +1037,12 @@ public sealed class NotesStorageService : INotesStorageService
 
         for (int i = 0; i < lines.Length; i++)
         {
+            // Code by its indentation alone: neither a heading nor a fence.
+            if (IsIndentedCode(lines[i]))
+            {
+                continue;
+            }
+
             string line = lines[i].Trim();
             char first = line.Length > 0 ? line[0] : default;
             int run = first is '`' or '~' ? line.Length - line.TrimStart(first).Length : 0;
@@ -1060,6 +1067,12 @@ public sealed class NotesStorageService : INotesStorageService
         }
 
         return -1;
+    }
+
+    private static bool IsIndentedCode(string line)
+    {
+        int spaces = line.Length - line.TrimStart(' ').Length;
+        return spaces >= IndentedCodeColumns || (spaces < line.Length && line[spaces] == '\t');
     }
 
     private static string BuildDuplicatedTitle(string title, string duplicateLabel)

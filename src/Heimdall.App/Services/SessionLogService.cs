@@ -581,6 +581,28 @@ public sealed class SessionLogService : ISessionLogService
             Interlocked.Add(ref _pendingChars, entry.Length);
         }
 
+        // Assumes _ioLock is held and the writer closed. The footer is short and is the last entry,
+        // so it is queued whatever the buffer holds: refused, it would be lost and reported as
+        // dropped output.
+        private void QueueFooter(string footer)
+        {
+            long dropped = Interlocked.Exchange(ref _droppedChars, 0);
+            string? marker = dropped > 0 ? DroppedMarker(dropped) : null;
+            if (marker is not null)
+            {
+                _queue.Enqueue(marker);
+            }
+
+            _queue.Enqueue(footer);
+            Interlocked.Add(ref _pendingChars, footer.Length + (marker?.Length ?? 0));
+        }
+
+        private string DroppedMarker(long dropped)
+            => Environment.NewLine + string.Format(
+                CultureInfo.InvariantCulture,
+                _localize("SessionLogOutputDropped"),
+                dropped) + Environment.NewLine;
+
         /// <summary>Flushes any decoder residue, appends the footer (if any), and flushes a last time.</summary>
         internal void Close(string? footer)
         {
@@ -601,16 +623,18 @@ public sealed class SessionLogService : ISessionLogService
                     }
                 }
 
-                if (footer is not null)
-                {
-                    Enqueue(footer);
-                }
-
                 _closed = true;
             }
 
             lock (_ioLock)
             {
+                if (footer is not null)
+                {
+                    // Nothing is appended once closed, and no flush runs under this lock: the
+                    // marker of what was refused goes before the footer that ends the session.
+                    QueueFooter(footer);
+                }
+
                 FlushLocked();
 
                 if (_stream is not null)
@@ -679,10 +703,7 @@ public sealed class SessionLogService : ISessionLogService
             // After the text that was kept: the output refused by a full buffer came after it.
             if (dropped > 0)
             {
-                string marker = Environment.NewLine + string.Format(
-                    CultureInfo.InvariantCulture,
-                    _localize("SessionLogOutputDropped"),
-                    dropped) + Environment.NewLine;
+                string marker = DroppedMarker(dropped);
                 batch.Add(marker);
                 Interlocked.Add(ref _pendingChars, marker.Length);
             }

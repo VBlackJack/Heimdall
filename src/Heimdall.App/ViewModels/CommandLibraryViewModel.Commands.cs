@@ -309,10 +309,6 @@ public sealed partial class CommandLibraryViewModel
 
     // ── CRUD ──────────────────────────────────────────────────────
 
-    /// <summary>
-    /// Opens the Add Action dialog via the view-installed callback and creates
-    /// the action when the user saves.
-    /// </summary>
     private bool IsLibraryUnavailable
         => _serviceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true };
 
@@ -333,6 +329,10 @@ public sealed partial class CommandLibraryViewModel
         return true;
     }
 
+    /// <summary>
+    /// Opens the Add Action dialog via the view-installed callback and creates
+    /// the action when the user saves.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(IsLibraryIdle))]
     public async Task AddActionAsync()
     {
