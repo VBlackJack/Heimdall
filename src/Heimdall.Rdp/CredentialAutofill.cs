@@ -249,7 +249,7 @@ public static partial class CredentialAutofill
     /// <returns>True if the password was successfully injected, false if timed out or cancelled.</returns>
     /// <exception cref="UnrecognizedCredentialConfirmationException">
     /// The password is in the prompt's field but no button is a known confirmation, the known one
-    /// stayed disabled, or the user gave input before a later scan could press it. The watch is
+    /// stayed disabled, or the user gave input after the write, before the press. The watch is
     /// over: the user finishes by hand.
     /// </exception>
     /// <remarks>
@@ -849,7 +849,7 @@ public static partial class CredentialAutofill
         }
     }
 
-    private static bool TryPressConfirmationViaWin32(WindowInfo dialog, Action? beforePress)
+    private static bool TryPressConfirmationViaWin32(WindowInfo dialog, Action beforePress)
     {
         var buttons = GetDescendantWindows(dialog.Handle)
             .Where(w => string.Equals(w.ClassName, "Button", StringComparison.OrdinalIgnoreCase))
@@ -865,7 +865,7 @@ public static partial class CredentialAutofill
         }
 
         WindowInfo targetButton = buttons[confirmation];
-        beforePress?.Invoke();
+        beforePress();
         SendMessage(targetButton.Handle, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
         FileLogger.Info(
             $"CredentialAutofill Win32 clicked button handle=0x{targetButton.Handle.ToInt64():X}");
@@ -937,6 +937,8 @@ public static partial class CredentialAutofill
                         return false;
                     }
 
+                    // Asked before the button takes the focus: finding it takes time.
+                    state.ThrowIfUserActed();
                     if (!TryInvokeAutomationButton(okButton, takeFocus: true))
                     {
                         FileLogger.Warn("CredentialAutofill UIA could not invoke the confirmation button.");
@@ -973,13 +975,20 @@ public static partial class CredentialAutofill
 
     /// <summary>
     /// Falls back to recursive Win32 child enumeration for classic dialogs where direct
-    /// descendant Edit/Button handles are exposed.
+    /// descendant Edit/Button handles are exposed. A prompt the UI Automation path already wrote
+    /// to is not written again: the input noted before that write still holds the press back.
     /// </summary>
     private static bool TryInjectPasswordViaWin32(
         WindowInfo dialog,
         char[] passwordBuffer,
         PromptFillState state)
     {
+        if (state.PasswordWritten)
+        {
+            state.ThrowIfUserActed();
+            return TryPressConfirmationViaWin32(dialog, state.ThrowIfUserActed);
+        }
+
         List<WindowInfo> editControls = GetDescendantWindows(dialog.Handle)
             .Where(w => string.Equals(w.ClassName, "Edit", StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -1011,7 +1020,7 @@ public static partial class CredentialAutofill
                 state.PasswordWritten = true;
                 return true;
             },
-            () => TryPressConfirmationViaWin32(dialog, beforePress: null));
+            () => TryPressConfirmationViaWin32(dialog, state.ThrowIfUserActed));
     }
 
     private static IReadOnlyList<PasswordFieldCandidate<AutomationElement>> FindPasswordElements(
