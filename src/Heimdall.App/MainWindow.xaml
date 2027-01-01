@@ -2670,17 +2670,17 @@
                                                                 <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                                 <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
-                                                                        <Setter Property="Text" Value="~"/>
-                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                                        <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                                        <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                                    </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                                         <Setter Property="Text" Value="&#x2716;"/>
                                                                         <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                                                         <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusInterrupted}"/>
                                                                         <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                                        <Setter Property="Text" Value="~"/>
+                                                                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                                        <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                                        <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
@@ -2898,17 +2898,17 @@
                                                     <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusActive}"/>
                                                     <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
-                                                            <Setter Property="Text" Value="~"/>
-                                                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                                                            <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                            <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
-                                                        </DataTrigger>
                                                         <DataTrigger Binding="{Binding IsAlive}" Value="False">
                                                             <Setter Property="Text" Value="&#x2716;"/>
                                                             <Setter Property="Foreground" Value="{DynamicResource ErrorTextBrush}"/>
                                                             <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusInterrupted}"/>
                                                             <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusInterrupted}"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding State}" Value="{x:Static ssh:TunnelLifecycleState.Reconnecting}">
+                                                            <Setter Property="Text" Value="~"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                                                            <Setter Property="ToolTip" Value="{loc:Translate TunnelStatusReconnecting}"/>
+                                                            <Setter Property="AutomationProperties.Name" Value="{loc:Translate TunnelStatusReconnecting}"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
