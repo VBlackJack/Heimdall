@@ -55,6 +55,8 @@ The current full-suite baseline is:
 dotnet test Heimdall.slnx --no-build
 ```
 
+The terminal page tests need Node.js on `PATH`; without it they are skipped locally and fail in CI.
+
 Measured on 2026-09-17: 12,833 tests across the eight assemblies, all passing,
 none skipped. That is a dated observation rather than a target; what it is for
 is spotting a run that lost a whole assembly.
@@ -233,7 +235,7 @@ inside `Build.ps1 -Mode Release`.
 ## Localization And I18n
 
 The interface ships in English, French and Spanish. Each catalogue under `locales/`
-holds the same 7,700+ keys, and `LocaleCatalogueParityTests` enforces that in both
+holds the same 7,800+ keys, and `LocaleCatalogueParityTests` enforces that in both
 directions and across format placeholders. Adding a language is a documented
 checklist in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
@@ -307,7 +309,7 @@ Package references are locked: `Directory.Build.props` sets
 `RestorePackagesWithLockFile` and CI restores with `--locked-mode`, so a package
 change must commit the regenerated `packages.lock.json` of every affected
 project. Dependency updates arrive from Dependabot as pull requests against
-`dev`: NuGet weekly (at most five open; `Microsoft.*` and `System.*` patch
+the default branch (`master`): NuGet weekly (at most five open; `Microsoft.*` and `System.*` patch
 updates grouped; majors held back for `wix` (the WiX CLI tool), `WixToolset.*`,
 JsonSchema.Net, Xunit.StaFact, and `Microsoft.*`/`System.*` until the move to
 .NET 11; FluentAssertions held below 8.0), GitHub Actions monthly.

@@ -115,7 +115,8 @@ The settings that decide what Heimdall runs on this computer and how it protects
 connections and secrets come first, under **Check these first**, each shown in full. What runs
 here: the credential provider and its commands, database and key file; the tool paths (Plink,
 PuTTY, Psftp, OpenSSH, X11, editor, Citrix, Sysinternals, NirSoft and NanaRun); each external
-tool by name and executable, marked when it runs as administrator; the shared session sources;
+tool by name and executable, marked when it runs as administrator, with its arguments, working
+directory and hidden window when set; the shared session sources;
 the tool packs and recipe folders; the PowerShell execution policy; and the Git sync address,
 branch and switches. What protects you: NLA, strict server authentication and the RDP
 redirections, microphone included; Credential Guard, Windows Hello, the automatic lock and the

@@ -132,7 +132,8 @@ vos connexions et de vos secrets viennent en premier, sous **Vérifiez d'abord c
 affiché en entier. Ce qui s'exécute ici : le fournisseur d'identifiants et ses commandes, sa
 base et son fichier clé ; les chemins d'outils (Plink, PuTTY, Psftp, OpenSSH, X11, éditeur,
 Citrix, Sysinternals, NirSoft et NanaRun) ; chaque outil externe avec son nom et son
-exécutable, marqué quand il s'exécute en administrateur ; les sources de sessions partagées ;
+exécutable, marqué quand il s'exécute en administrateur, avec ses arguments, son répertoire
+de travail et la fenêtre masquée quand ils sont définis ; les sources de sessions partagées ;
 les packs d'outils et les dossiers des recettes ; la stratégie d'exécution PowerShell ; et
 l'adresse, la branche et les options de la synchronisation Git. Ce qui vous protège : NLA,
 l'authentification stricte du serveur et les redirections RDP, micro compris ; Credential

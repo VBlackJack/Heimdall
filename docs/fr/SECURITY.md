@@ -331,7 +331,7 @@ refusé comme non attesté. Le terminal Plink interactif charge la même session
 propre, plus la taille initiale du terminal : rien de "Default Settings" ne
 l'atteint non plus. Les options du profil (transfert d'agent, compression, X11)
 s'appliquent toujours via `-A`, `-C` et `-X`. Si cette session ne peut pas être
-écrite, le terminal démarre quand même, sans `-load`, à la taille par défaut et lit alors "Default Settings" comme avant. Tout le reste de ce qui est réglé dans "Default Settings" de PuTTY (proxy, fichier de clé, nom d'utilisateur, keepalives, préférences d'algorithmes, transfert X11) ne s'applique plus à ce terminal ; le régler sur le profil.
+écrite, le terminal démarre quand même, sans `-load`, à la taille par défaut et lit alors "Default Settings" comme avant. Tout le reste de ce qui est réglé dans "Default Settings" de PuTTY (proxy, fichier de clé, nom d'utilisateur, keepalives, préférences d'algorithmes, transfert X11) ne s'applique plus à ce terminal ; le régler sur le profil. Les keepalives suivent l'intervalle keep-alive SSH des réglages de Heimdall.
 
 Le lancement interactif de Plink passe `-no-antispoof`. La raison n'a pas été
 consignée à l'ajout de l'option (première version) ; la raison reconstituée est
@@ -1717,7 +1717,10 @@ TLS est fixé à 1.2 et 1.3. Le FTPS explicite active TLS
 pour le canal de contrôle ainsi que `DataConnectionEncryption` de FluentFTP, de
 sorte que les transferts de fichiers utilisent un canal de données chiffré.
 
-Le certificat du canal de contrôle FTPS est validé et épinglé par Heimdall. Une
+Le certificat du canal de contrôle FTPS est validé et épinglé par Heimdall. À la
+première utilisation, un certificat hors de sa période de validité, ou dont la
+chaîne a un statut qu'aucune épingle ne peut lever, est refusé sans invite et rien
+n'est enregistré. Une
 épingle validée par le système est refusée, sans invite, quand le statut de
 révocation de sa chaîne ne peut plus être déterminé : l'adversaire contre lequel
 une épingle existe détient une clé volée, révoquée depuis, et bloque OCSP et
@@ -2126,7 +2129,7 @@ d'éviter toute fuite DNS split-horizon.
   enregistré part toujours vers une invite de mot de passe simple) et, quand la
   confirmation de signature de l'agent est activée, la signature est refusée (un
   refus : la tentative passe à la suite et, sans rien d'autre à essayer, s'arrête). Le
-  tunnel cesse alors de réessayer et s'affiche `Degraded` avec un bouton
+  tunnel cesse alors de réessayer et s'affiche Interrompu (état `Degraded`) avec un bouton
   **Reconnecter** ; la tentative lancée par ce clic est le seul moment où ces
   invites peuvent s'ouvrir. La supervision est indexée par la clé de
   suivi du tunnel : les tunnels `-R` sont donc supervisés aussi, et la perte d'un
@@ -2342,7 +2345,7 @@ relancé.
 
 Un profil issu d'un fichier peut démarrer un programme sur cet ordinateur (exécutable du shell local, arguments, répertoire de travail, élévation ; programme externe d'une console web ; fichier ICA Citrix) ou saisir des commandes post-connexion dans une session. L'import met `ExecutionConfirmed` à faux, et tant qu'il l'est, Heimdall énumère chaque valeur qu'il lancerait, commandes post-connexion comprises, comme l'avis de la boîte de dialogue (pour une session dont l'unique valeur de ce genre est un fichier ICA Citrix, il nomme ce fichier en une phrase), et demande confirmation avant de les lancer. L'acceptation à la connexion enregistre l'approbation, et la réponse par défaut, qui est aussi celle prise pendant que Heimdall se ferme, est "Ne pas exécuter". Modifier le profil n'y change rien : la boîte de dialogue de la session affiche au-dessus de ses onglets un avis qui énumère chacune de ces valeurs, étapes post-connexion comprises, même pour un protocole dont la boîte de dialogue ne les montre pas, et le profil n'est marqué comme approuvé que par le bouton "Autoriser l'exécution" de l'avis suivi de l'enregistrement, ou par l'acceptation de cette confirmation. Un profil créé dans la boîte de dialogue est approuvé.
 
-L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP, redirection USB RDP, redirection de la webcam RDP et redirection des ports COM RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut). NLA est importé tel que le fichier l'indique, mais l'aperçu d'import signale un profil dont le fichier le désactive. Quand un fichier `.rdp` remplace un profil existant et change son protocole, son hôte, son port, sa passerelle Bureau à distance ou son compte, les mots de passe enregistrés pour cet hôte sont effacés, pour qu'un fichier ne puisse pas détourner un mot de passe stocké vers une autre machine ; le récapitulatif d'import dit combien ont été effacés.
+L'import désactive aussi les interrupteurs de confiance de `ImportedTrustFlags` sur chaque profil qu'il crée, quoi que dise le fichier : transfert d'agent SSH, transfert X11 SSH, redirection des lecteurs RDP, redirection USB RDP, redirection de la webcam RDP, capture audio RDP (micro) et redirection des ports COM RDP. L'import OpenSSH lit `ForwardAgent` et `ForwardX11` et désactive les deux, le rapport d'import liste ce qui a été désactivé, et un import qui remplace un profil existant ne désactive que les interrupteurs que le fichier activerait, de sorte qu'un interrupteur que l'utilisateur avait déjà activé reste activé. `RemoteCommand` et `SetEnv` sont conservés, mais seule l'approbation `ExecutionConfirmed` ci-dessus permet de les exécuter ; une reconnexion automatique ne la demande jamais et s'arrête à la place (voir la règle de reconnexion automatique plus haut). NLA est importé tel que le fichier l'indique, mais l'aperçu d'import signale un profil dont le fichier le désactive. Quand un fichier `.rdp` remplace un profil existant et change son protocole, son hôte, son port, sa passerelle Bureau à distance ou son compte, les mots de passe enregistrés pour cet hôte sont effacés, pour qu'un fichier ne puisse pas détourner un mot de passe stocké vers une autre machine ; le récapitulatif d'import dit combien ont été effacés.
 
 Un export JSON ne contient aucun secret. Quand un import JSON remplace un profil, chaque
 secret enregistré n'est gardé que si ce pour quoi il a été donné n'a pas changé : pour un
@@ -2708,7 +2711,7 @@ Limites résiduelles, dites franchement :
   bloquante (la suite moins les cas marqués `CIUnstable` ou `RequiresDesktop`,
   qui tournent dans deux autres lanes signalant leurs échecs sans faire rougir
   l'exécution), la parité des locales JSON (chaque catalogue porte exactement
-  le jeu de clés anglais, actuellement 7 700+ clés) et une analyse informative
+  le jeu de clés anglais, actuellement 7 800+ clés) et une analyse informative
   `dotnet list package --vulnerable`.
 - Analyse des dépendances pour revue manuelle : `dotnet list Heimdall.slnx
   package --vulnerable --include-transitive`. La CI émet des avertissements mais
