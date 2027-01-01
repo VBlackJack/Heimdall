@@ -6261,7 +6261,7 @@
   "ToolTlsAuditCertKeySize": "Key size",
   "ToolTlsAuditReportFindings": "=== Findings ===",
   "ToolTlsAuditBits": "{0} bits",
-  "ToolHelpTLSAUDIT": "SSL/TLS Auditor\n\nEvaluates a server's TLS configuration for security best practices.\n\nUsage:\n1. Enter a hostname and port (default: 443)\n2. Click Audit\n\nTests performed:\n- Protocol version support (SSL 3.0, TLS 1.0/1.1/1.2/1.3)\n- Cipher suite enumeration (TLS 1.2)\n- Perfect Forward Secrecy (PFS) check\n- Certificate summary\n\nGrading:\n- A+: Only TLS 1.2+1.3, PFS-only ciphers\n- A: TLS 1.2+1.3, no weak ciphers\n- B: TLS 1.2+, some CBC ciphers\n- C: Legacy TLS 1.0/1.1 enabled\n- D: Weak ciphers (RC4, 3DES)\n- F: SSL 3.0 enabled\n\nVia Tunnel:\nSelect an SSH gateway to audit servers reachable through the gateway using openssl s_client.",
+  "ToolHelpTLSAUDIT": "SSL/TLS Auditor\n\nEvaluates a server's TLS configuration for security best practices.\n\nUsage:\n1. Enter a hostname and port (default: 443)\n2. Click Audit\n\nTests performed:\n- Protocol version support (SSL 3.0, TLS 1.0/1.1/1.2/1.3)\n- Cipher suite enumeration (TLS 1.2)\n- Perfect Forward Secrecy (PFS) check\n- Certificate summary\n\nGrading:\n- A+: Only TLS 1.2+1.3, PFS-only ciphers, old versions all tested\n- A: TLS 1.2+1.3, no weak ciphers\n- B: TLS 1.2+, some CBC ciphers\n- C: Legacy TLS 1.0/1.1 enabled\n- D: Weak ciphers (RC4, 3DES)\n- F: SSL 3.0 enabled\n\nVia Tunnel:\nSelect an SSH gateway to audit servers reachable through the gateway using openssl s_client.",
   "PaletteToolDefCred": "Default Credential Scanner",
   "PaletteToolDefCredWith": "Default Credential Scanner: {0}",
   "ToolDefCredTitle": "Default Credential Scanner",
