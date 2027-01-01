@@ -73,7 +73,7 @@ public sealed class SftpBrowserViewsLoadTests
             try
             {
                 window.Show();
-                _ = owner.NavigateToPath("/");
+                _ = ((EmbeddedSftpViewModel)owner.DataContext).NavigateToUntrustedPath("/");
                 Pump();
                 owner.UpdateLayout();
                 Pump();
