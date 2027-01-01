@@ -5707,6 +5707,7 @@
   "_comment_dirty_guards": "",
   "DialogUnsavedWarningTitle": "Unsaved Changes",
   "DialogUnsavedWarning": "You have unsaved changes. Discard them and close?",
+  "DialogSaveWorkspaceLocked": "The workspace is locked. Unlock it, then save again.",
   "_comment_server_dialog_basic_auth": "",
   "ServerDialogLocalShellAdvanced": "Advanced shell options",
   "ServerDialogLocalShellAdvancedDesc": "Working directory and elevation settings.",

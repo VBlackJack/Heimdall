@@ -5707,6 +5707,7 @@
   "_comment_dirty_guards": "",
   "DialogUnsavedWarningTitle": "Cambios sin guardar",
   "DialogUnsavedWarning": "Tienes cambios sin guardar. \u00bfDescartarlos y cerrar?",
+  "DialogSaveWorkspaceLocked": "Espacio de trabajo bloqueado. Desbloqu\u00e9alo y guarda de nuevo.",
   "_comment_server_dialog_basic_auth": "",
   "ServerDialogLocalShellAdvanced": "Opciones avanzadas del shell",
   "ServerDialogLocalShellAdvancedDesc": "Ajustes del directorio de trabajo y de elevaci\u00f3n.",

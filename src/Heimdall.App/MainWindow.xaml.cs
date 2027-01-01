@@ -2581,41 +2581,6 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
     private MainViewModel? GetMainVm() => DataContext as MainViewModel;
 
-    // ── Workspace lock overlay ───────────────────────────────────────────────
-
-    private void OnLockOverlayUnlockClick(object sender, RoutedEventArgs e) => SubmitLockOverlay();
-
-    private void OnLockOverlayPasswordKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            SubmitLockOverlay();
-            e.Handled = true;
-        }
-    }
-
-    private void OnLockOverlayVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        if (e.NewValue is true && sender is System.Windows.Controls.PasswordBox box)
-        {
-            box.Focus();
-        }
-    }
-
-    private void SubmitLockOverlay()
-    {
-        if (GetMainVm()?.LockOverlayViewModel is not { } vm)
-        {
-            return;
-        }
-
-        // Read via SecurePassword and marshal to a pinned char[]; the VM zeroes it.
-        using var secure = Mw_LockOverlayPasswordBox.SecurePassword;
-        var password = Services.SecurePasswordHelper.ToChars(secure);
-        Mw_LockOverlayPasswordBox.Clear();
-        vm.UnlockCommand.Execute(password);
-    }
-
     private void OpenCommandPalette()
     {
         if (GetMainVm() is not { } vm)

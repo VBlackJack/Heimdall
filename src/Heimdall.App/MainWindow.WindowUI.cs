@@ -177,7 +177,7 @@ public partial class MainWindow
             // and the XAML key bindings and the context menu keys below do not go through the
             // shortcut service: the key is taken here, and focus goes back to the overlay.
             e.Handled = true;
-            Mw_LockOverlayPasswordBox.Focus();
+            Mw_LockOverlay.FocusPassword();
             return;
         }
 

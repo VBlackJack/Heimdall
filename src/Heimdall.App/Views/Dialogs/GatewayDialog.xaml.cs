@@ -205,9 +205,12 @@ public partial class GatewayDialog : Window
         }
     }
 
+    internal SshGatewayDto? SavedGateway { get; private set; }
+
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not GatewayDialogViewModel vm)
+        // Covered by the lock panel: nothing is saved behind it, typed password or not.
+        if (LockPanel.IsLocked || DataContext is not GatewayDialogViewModel vm)
         {
             return;
         }
@@ -231,7 +234,14 @@ public partial class GatewayDialog : Window
             vm.ReportUnreadablePort();
         }
 
-        if (vm.ValidationError is null)
+        if (vm.ValidationError is not null)
+        {
+            return;
+        }
+
+        // Built while the dialog is still open, so that a locked vault leaves the form as it is.
+        SavedGateway = vm.TryBuildForSave();
+        if (SavedGateway is not null)
         {
             DialogResult = true;
 

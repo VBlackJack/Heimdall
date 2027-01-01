@@ -56,7 +56,9 @@ public partial class ServerBulkEditPasswordDialog : Window
 
     private void OnApplyClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not ServerBulkEditPasswordViewModel { IsApplyEnabled: true, ResolvedPassword: not null })
+        // Covered by the lock panel: the password is sealed after the close, which needs the vault.
+        if (LockPanel.IsLocked
+            || DataContext is not ServerBulkEditPasswordViewModel { IsApplyEnabled: true, ResolvedPassword: not null })
         {
             return;
         }
