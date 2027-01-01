@@ -22,6 +22,7 @@ using System.Text.Json;
 using Heimdall.App.Logging;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Security.Vault;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -55,6 +56,11 @@ internal static class TwinShellBootstrapper
     private const string PruneHistoryStage = "TwinShell history prune";
     private const string SeedHashStage = "TwinShell seed fingerprint and hash";
     private const string ActionCountStage = "TwinShell action count";
+    private const string SeedRefreshStage = "TwinShell seed refresh";
+
+    // SQLite result codes SQLITE_CORRUPT and SQLITE_NOTADB.
+    private const int SqliteCorrupt = 11;
+    private const int SqliteNotADatabase = 26;
 
     /// <summary>
     /// Registers the store that makes the command history follow the vault in both directions, and
@@ -246,11 +252,31 @@ internal static class TwinShellBootstrapper
                 + $"{result.FavoritesRemoved} orphan favorite(s) removed, "
                 + $"{result.Shadowed} kept as the operator's own copy");
         }
+        catch (Exception ex) when (IsDatabaseDamage(ex))
+        {
+            // The refresh reads the whole table, so damaged pages are met here when the seed changed.
+            MarkDatabaseUnusable(scope.ServiceProvider, SeedRefreshStage, ex);
+        }
         catch (Exception ex)
         {
             Heimdall.Core.Logging.FileLogger.Error(
                 "[TwinShell] Seed refresh failed and was rolled back; the previous catalogue is kept", ex);
         }
+    }
+
+    // Only damage turns the library off after a failed refresh: a duplicate seed id or a short
+    // lock rolls back and leaves a catalogue that still opens.
+    private static bool IsDatabaseDamage(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is SqliteException { SqliteErrorCode: SqliteCorrupt or SqliteNotADatabase })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
