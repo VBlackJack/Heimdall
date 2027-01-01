@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using Heimdall.Core.Configuration;
@@ -228,21 +229,32 @@ public sealed class TracerouteService : ITracerouteService
         return printed;
     }
 
+    /// <summary>
+    /// The latency of a hop that answered. .NET leaves the round trip time of an intermediate hop
+    /// (TTL expired) at 0, so the time measured around the probe is used for it.
+    /// </summary>
+    internal static long ReadHopLatency(IPStatus status, long roundtripTime, long measuredMs) =>
+        status == IPStatus.Success ? roundtripTime : measuredMs;
+
     private static async Task<HopProbeResult> SendProbeAsync(IPAddress targetIp, int ttl, byte[] buffer)
     {
         try
         {
             using var ping = new Ping();
             var options = new PingOptions(ttl, true);
+            var stopwatch = Stopwatch.StartNew();
             var reply = await ping.SendPingAsync(
                 targetIp,
                 TracerouteEngine.PingTimeoutMs,
                 buffer,
                 options).ConfigureAwait(false);
+            stopwatch.Stop();
 
             if (reply.Status is IPStatus.TtlExpired or IPStatus.Success)
             {
-                return new HopProbeResult(reply.RoundtripTime, reply.Address);
+                return new HopProbeResult(
+                    ReadHopLatency(reply.Status, reply.RoundtripTime, stopwatch.ElapsedMilliseconds),
+                    reply.Address);
             }
 
             return new HopProbeResult(-1, null);
