@@ -98,6 +98,10 @@ public partial class MainWindow
             StopFullscreenChrome();
             NotifyEmbeddedViewsFullscreen(false);
 
+            // Entering wrote local values, which win over the strip's style and its triggers.
+            SessionTabControl.ClearValue(System.Windows.Controls.Control.PaddingProperty);
+            SessionTabControl.ClearValue(FrameworkElement.MarginProperty);
+
             // Show toolbar, TreeView, status bar
             ToolbarRow.Height = new GridLength(WindowUIState.ToolbarHeight);
             StatusBarRow.Height = new GridLength(WindowUIState.StatusBarHeight);
