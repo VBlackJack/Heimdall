@@ -51,6 +51,10 @@ public static partial class CredentialAutofill
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsWindowVisible(IntPtr hWnd);
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsWindowEnabled(IntPtr hWnd);
+
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int GetWindowTextW(IntPtr hWnd, [Out] char[] lpString, int nMaxCount);
 
@@ -896,11 +900,11 @@ public static partial class CredentialAutofill
 
                 FileLogger.Info($"CredentialAutofill Win32 found {buttons.Count} descendant Button controls.");
 
-                int confirmation = FindConfirmationButton(
-                    buttons.Select(w => (w.Title, IsEnabled: true)).ToList());
+                int confirmation = SelectConfirmationButton(
+                    buttons.Select(w => (w.Title, IsEnabled: IsWindowEnabled(w.Handle))).ToList());
                 if (confirmation < 0)
                 {
-                    throw new UnrecognizedCredentialConfirmationException();
+                    return false;
                 }
 
                 WindowInfo targetButton = buttons[confirmation];
@@ -1030,20 +1034,22 @@ public static partial class CredentialAutofill
             labelled.Add((SafeAutomationName(button), isEnabled));
         }
 
-        int confirmation = FindConfirmationButton(labelled);
-        if (confirmation >= 0)
-        {
-            return buttons[confirmation];
-        }
+        int confirmation = SelectConfirmationButton(labelled);
+        return confirmation >= 0 ? buttons[confirmation] : null;
+    }
 
-        // Buttons that can be pressed and none recognised: stop, rather than guess. With none
-        // enabled the prompt may still be drawing itself, and the next scan looks again.
-        if (labelled.Any(button => button.IsEnabled))
+    // The button to press, for both paths. Buttons that can be pressed and none recognised: stop,
+    // rather than guess. With none enabled the prompt may still be drawing itself: -1, and the
+    // next scan looks again.
+    private static int SelectConfirmationButton(IReadOnlyList<(string Label, bool IsEnabled)> buttons)
+    {
+        int confirmation = FindConfirmationButton(buttons);
+        if (confirmation < 0 && buttons.Any(button => button.IsEnabled))
         {
             throw new UnrecognizedCredentialConfirmationException();
         }
 
-        return null;
+        return confirmation;
     }
 
     private static bool TrySetAutomationValue(AutomationElement element, string value)
