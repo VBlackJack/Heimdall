@@ -25,10 +25,10 @@ namespace TwinShell.Infrastructure.Services;
 /// </summary>
 public abstract class SyncServiceBase : ISyncService
 {
-    protected const string ActionsFolderName = "actions";
-    protected const string BatchesFolderName = "batches";
-    protected const string TemplatesFolderName = "templates";
-    protected const string CategoriesFolderName = "categories";
+    protected internal const string ActionsFolderName = "actions";
+    protected internal const string BatchesFolderName = "batches";
+    protected internal const string TemplatesFolderName = "templates";
+    protected internal const string CategoriesFolderName = "categories";
 
     private const long MaxFileSizeBytes = 100 * 1024; // 100 KB
 

@@ -22,6 +22,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Heimdall.App.ViewModels.CommandLibrary;
 using Heimdall.Core.Localization;
+using TwinShell.Core.Constants;
 using TwinShell.Core.Enums;
 using TwinShell.Core.Helpers;
 using TwinShell.Core.Models;
@@ -248,8 +249,37 @@ public partial class CommandActionDialogViewModel : ObservableValidator
         ValidationError = TitleError
             ?? CategoryError
             ?? GetLocalizedFieldError(nameof(Description))
-            ?? GetLocalizedFieldError(nameof(Notes));
+            ?? GetLocalizedFieldError(nameof(Notes))
+            ?? GetListLimitError();
     }
+
+    /// <summary>
+    /// The limit of the action service that the lists break, worded, or null. Checked here so the
+    /// refusal appears while the dialog still holds what was typed: the action is only created
+    /// after it has closed.
+    /// </summary>
+    private string? GetListLimitError()
+    {
+        ActionModel draft = ToAction();
+
+        if (draft.Tags.Count > ValidationConstants.MaxActionTagsCount)
+        {
+            return WordLimit("ToolCmdLibValidationTagsMaxCount");
+        }
+
+        if (draft.Examples.Count > ValidationConstants.MaxActionExamplesCount
+            || draft.WindowsExamples.Count > ValidationConstants.MaxActionExamplesCount
+            || draft.LinuxExamples.Count > ValidationConstants.MaxActionExamplesCount)
+        {
+            return WordLimit("ToolCmdLibValidationExamplesMaxCount");
+        }
+
+        return draft.Links.Count > ValidationConstants.MaxActionLinksCount
+            ? WordLimit("ToolCmdLibValidationLinksMaxCount")
+            : null;
+    }
+
+    private string WordLimit(string key) => Localizer?[key] ?? key;
 
     partial void OnTitleChanged(string value)
     {

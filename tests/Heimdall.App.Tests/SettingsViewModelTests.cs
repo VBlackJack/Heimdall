@@ -1185,6 +1185,26 @@ public sealed partial class SettingsViewModelTests : IDisposable
         Assert.Equal(25, saved.SessionHealthMaxConcurrent);
     }
 
+    // The connection test trimmed what it sent and Save did not: "Connection OK", then every
+    // sync failed on a space nobody can see.
+    [Theory]
+    [InlineData(" https://host/repo.git ", "main ", "https://host/repo.git", "main")]
+    [InlineData("https://host/repo.git", "  ", "https://host/repo.git", AppSettings.DefaultCmdLibGitSyncBranch)]
+    public async Task CmdLibGitSync_SaveCommand_PersistsTheValuesTheTestUsed(
+        string typedUrl, string typedBranch, string savedUrl, string savedBranch)
+    {
+        var config = new FakeConfigManager();
+        var viewModel = CreateViewModel(config);
+        viewModel.CmdLibGitSyncUrl = typedUrl;
+        viewModel.CmdLibGitSyncBranch = typedBranch;
+
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        var saved = Assert.IsType<AppSettings>(config.SavedSettings);
+        Assert.Equal(savedUrl, saved.CmdLibGitSyncUrl);
+        Assert.Equal(savedBranch, saved.CmdLibGitSyncBranch);
+    }
+
     [Fact]
     public async Task SessionHealthCheckInterval_OutOfRange_BlocksSave()
     {

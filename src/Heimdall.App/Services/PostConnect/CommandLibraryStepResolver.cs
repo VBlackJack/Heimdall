@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Models;
@@ -53,6 +54,15 @@ public sealed class CommandLibraryStepResolver(IServiceScopeFactory scopeFactory
         ct.ThrowIfCancellationRequested();
 
         using var scope = _scopeFactory.CreateScope();
+        if (scope.ServiceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true })
+        {
+            return new PostConnectResolveResult
+            {
+                Status = PostConnectResolveStatus.BrokenLibraryUnavailable,
+                ReasonKey = CommandLibraryState.UnavailableMessageKey
+            };
+        }
+
         var actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
         var generator = scope.ServiceProvider.GetRequiredService<ICommandGeneratorService>();
 
@@ -114,6 +124,11 @@ public sealed class CommandLibraryStepResolver(IServiceScopeFactory scopeFactory
         }
 
         using var scope = _scopeFactory.CreateScope();
+        if (scope.ServiceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true })
+        {
+            return titles;
+        }
+
         var actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
         foreach (string id in libraryIds)
         {

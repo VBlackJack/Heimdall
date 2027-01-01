@@ -49,7 +49,7 @@ public sealed class JsonSyncService : SyncServiceBase
     /// The folder's record of deleted entries. Underscore-prefixed, so no build's orphan
     /// removal ever treats it as a managed file.
     /// </summary>
-    private const string TombstoneFileName = "_deleted.json";
+    internal const string TombstoneFileName = "_deleted.json";
 
     /// <summary>
     /// The largest <c>_deleted.json</c> read: tombstones are kept forever, so the file grows
@@ -2258,8 +2258,10 @@ public sealed class JsonSyncService : SyncServiceBase
 
         /// <summary>
         /// True when the parameter refuses a value starting with a dash or holding two dots in a
-        /// row; false for every parameter of a file written before the field existed.
+        /// row; false for every parameter of a file written before the field existed. Written only
+        /// when true: the builds before the field refuse a template carrying it at all.
         /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool RefuseOptionOrTraversal { get; set; }
     }
 

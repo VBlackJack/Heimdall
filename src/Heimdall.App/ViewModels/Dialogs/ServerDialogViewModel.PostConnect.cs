@@ -402,6 +402,12 @@ public partial class ServerDialogViewModel
         // operator's language, as the picker that linked the step showed it.
         var culture = Localizer?.CurrentLocale;
         using var scope = ServiceScopeFactory.CreateScope();
+        if (scope.ServiceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true })
+        {
+            // Nothing can be said about a linked entry: the step is neither titled nor broken.
+            return;
+        }
+
         var actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
         // No ConfigureAwait(false): the loop below sets bound properties of the step rows,
         // which belong to the dialog's thread.

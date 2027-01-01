@@ -83,7 +83,15 @@ public sealed class PostConnectSequenceRunner : IPostConnectSequenceRunner
                             continue;
                         default:
                             FileLogger.Warn($"Post-connect: linked step {index} broken ({resolveResult.ReasonKey}).");
-                            Report(progress, step, index, steps.Count, PostConnectStepStatus.Broken);
+                            Report(
+                                progress,
+                                step,
+                                index,
+                                steps.Count,
+                                PostConnectStepStatus.Broken,
+                                resolveResult.Status == PostConnectResolveStatus.BrokenLibraryUnavailable
+                                    ? resolveResult.ReasonKey
+                                    : null);
                             stepsBroken++;
                             continue;
                     }
@@ -154,14 +162,16 @@ public sealed class PostConnectSequenceRunner : IPostConnectSequenceRunner
         PostConnectStep step,
         int index,
         int totalSteps,
-        PostConnectStepStatus status)
+        PostConnectStepStatus status,
+        string? reasonKey = null)
     {
         progress?.Report(new PostConnectRunProgress
         {
             CurrentStepIndex = index,
             TotalSteps = totalSteps,
             CurrentStepDisplayText = Summarize(GetDisplayText(step)),
-            Status = status
+            Status = status,
+            ReasonKey = reasonKey
         });
     }
 

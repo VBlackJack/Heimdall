@@ -49,6 +49,7 @@ using Heimdall.Ssh;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
+using HistoryVaultSecretStore = TwinShell.Persistence.Security.HistoryVaultSecretStore;
 using KnownHostsImporter = Heimdall.App.Services.Import.KnownHostsImporter;
 using SshKnownHostsExporter = Heimdall.Ssh.KnownHostsExporter;
 using SshKnownHostsImporter = Heimdall.Ssh.KnownHostsImporter;
@@ -692,28 +693,17 @@ public partial class App : System.Windows.Application
             // A store the master password could not be applied to is reported in the status line,
             // once a session; the unlock itself never waits for it.
             var vaultStores = _serviceProvider.GetRequiredService<VaultLifecycleService>();
+            var commandLibrary = _serviceProvider.GetRequiredService<CommandLibraryState>();
             void ShowUnsealedStores(IReadOnlyList<string> storeNameKeys) =>
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (_mainViewModel is not null)
-                    {
-                        _mainViewModel.StatusText = localization.Format(
-                            "VaultStoresUnsealedNotice",
-                            string.Join(", ", storeNameKeys.Select(key => localization.GetString(key))));
-                    }
-                });
+                Dispatcher.BeginInvoke(() => ShowUnsealedStoresStatus(
+                    storeNameKeys, commandLibrary.IsUnavailable, localization));
             vaultStores.UnsealedStoresDetected += ShowUnsealedStores;
             if (vaultStores.UnsealedStoreNameKeys.Count > 0)
             {
                 ShowUnsealedStores(vaultStores.UnsealedStoreNameKeys);
             }
 
-            // After the unlock gate, so a Git token held by the vault can be read.
-            _ = RunStartupGitSyncAsync(
-                settings,
-                _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.ISettingsService>(),
-                _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.IGitSyncService>(),
-                localization);
+            StartCommandLibrarySync(settings, localization);
         }
         catch (Exception ex)
         {
@@ -731,6 +721,57 @@ public partial class App : System.Windows.Application
             ShowUnhandledException(ex);
             Shutdown(StartupFailureExitCode);
         }
+    }
+
+    /// <summary>
+    /// Names on the status line the stores the master password could not be applied to.
+    /// </summary>
+    /// <remarks>
+    /// The command history lives in the library's database, so an unavailable library fails
+    /// that store too. The line then keeps the library's own sentence, whichever of the two
+    /// messages is written last.
+    /// </remarks>
+    private void ShowUnsealedStoresStatus(
+        IReadOnlyList<string> storeNameKeys, bool libraryUnavailable, LocalizationManager localization)
+    {
+        string[] names = storeNameKeys
+            .Where(key => !libraryUnavailable || key != HistoryVaultSecretStore.NameKey)
+            .Select(key => localization.GetString(key))
+            .ToArray();
+        if (names.Length == 0 || _mainViewModel is null)
+        {
+            return;
+        }
+
+        string notice = localization.Format("VaultStoresUnsealedNotice", string.Join(", ", names));
+        _mainViewModel.StatusText = libraryUnavailable
+            ? $"{localization[CommandLibraryState.UnavailableMessageKey]} {notice}"
+            : notice;
+    }
+
+    /// <summary>
+    /// Starts the startup sync of the command library, or, when the library could not be opened,
+    /// says so on the status line and lets no sync write into it.
+    /// </summary>
+    private void StartCommandLibrarySync(AppSettings settings, LocalizationManager localization)
+    {
+        CommandLibraryState libraryState = _serviceProvider!.GetRequiredService<CommandLibraryState>();
+        if (libraryState.IsUnavailable)
+        {
+            if (_mainViewModel is not null)
+            {
+                _mainViewModel.StatusText = localization[CommandLibraryState.UnavailableMessageKey];
+            }
+
+            return;
+        }
+
+        // After the unlock gate, so a Git token held by the vault can be read.
+        _ = RunStartupGitSyncAsync(
+            settings,
+            _serviceProvider!.GetRequiredService<TwinShell.Core.Interfaces.ISettingsService>(),
+            _serviceProvider!.GetRequiredService<TwinShell.Core.Interfaces.IGitSyncService>(),
+            localization);
     }
 
     /// <summary>

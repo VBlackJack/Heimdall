@@ -197,11 +197,12 @@ public sealed class ActionService : IActionService
             return false;
         }
 
-        var examplesCount =
-            (action.Examples?.Count ?? 0)
-            + (action.WindowsExamples?.Count ?? 0)
-            + (action.LinuxExamples?.Count ?? 0);
-        if (examplesCount > ValidationConstants.MaxActionExamplesCount)
+        // A list is the unit, as for the shipped seeds and the import: six shipped actions hold
+        // more than the limit over their three lists.
+        var longestExampleList = Math.Max(
+            action.Examples?.Count ?? 0,
+            Math.Max(action.WindowsExamples?.Count ?? 0, action.LinuxExamples?.Count ?? 0));
+        if (longestExampleList > ValidationConstants.MaxActionExamplesCount)
         {
             errorMessage = _localizationService.GetString("ToolCmdLibValidationExamplesMaxCount");
             return false;

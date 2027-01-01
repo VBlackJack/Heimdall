@@ -205,6 +205,13 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             List<ActionModel> actions;
             await using (AsyncServiceScope scope = _scopeFactory.CreateAsyncScope())
             {
+                if (scope.ServiceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true })
+                {
+                    _cachedSnippets = Array.Empty<ActionModel>();
+                    _main.StatusText = _localizer[CommandLibraryState.UnavailableMessageKey];
+                    return;
+                }
+
                 var actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
                 actions = (await actionService.GetAllActionsAsync()).ToList();
             }

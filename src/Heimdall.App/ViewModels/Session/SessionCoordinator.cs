@@ -3101,6 +3101,12 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                     progressText,
                     LocalizePostConnectStatus(update.Status),
                     update.CurrentStepDisplayText);
+                if (update.ReasonKey is { } reasonKey)
+                {
+                    // The tooltip goes with the sequence; the status line keeps the reason.
+                    _main.StatusText = _localizer[reasonKey];
+                }
+
                 SetPostConnectStateOnUiThread(tab, progressText, tooltip, userCancelCts.Cancel);
             });
 

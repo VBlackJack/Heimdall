@@ -313,9 +313,31 @@ public sealed partial class CommandLibraryViewModel
     /// Opens the Add Action dialog via the view-installed callback and creates
     /// the action when the user saves.
     /// </summary>
+    private bool IsLibraryUnavailable
+        => _serviceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true };
+
+    /// <summary>
+    /// True, after saying why, when the database could not be opened at startup: nothing writes
+    /// into it until the next start.
+    /// </summary>
+    private bool RefuseWhileUnavailable()
+    {
+        if (!IsLibraryUnavailable)
+        {
+            return false;
+        }
+
+        _dialogService.ShowWarning(
+            LocalizeKey("ToolCmdLibTitle"),
+            LocalizeKey(CommandLibraryState.UnavailableMessageKey));
+        return true;
+    }
+
     [RelayCommand(CanExecute = nameof(IsLibraryIdle))]
     public async Task AddActionAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         if (ShowActionDialogAsync is null) return;
 
         var vm = new CommandActionDialogViewModel
@@ -361,6 +383,8 @@ public sealed partial class CommandLibraryViewModel
     /// </remarks>
     public async Task PrefillNewActionAsync(CapturedCommand capture)
     {
+        if (RefuseWhileUnavailable()) return;
+
         ArgumentNullException.ThrowIfNull(capture);
         if (ShowActionDialogAsync is null) return;
 
@@ -413,6 +437,8 @@ public sealed partial class CommandLibraryViewModel
     [RelayCommand(CanExecute = nameof(CanDuplicateSelected))]
     public async Task DuplicateSelectedAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         var entry = SelectedEntry;
         if (entry is null || ShowActionDialogAsync is null) return;
 
@@ -443,6 +469,8 @@ public sealed partial class CommandLibraryViewModel
     /// </summary>
     public async Task EditActionAsync(CommandLibraryActionEntry? entry)
     {
+        if (RefuseWhileUnavailable()) return;
+
         if (entry is null || ShowActionDialogAsync is null) return;
 
         var vm = CommandActionDialogViewModel.FromAction(entry.Pivot);
@@ -470,6 +498,8 @@ public sealed partial class CommandLibraryViewModel
     /// </summary>
     public async Task DeleteActionAsync(CommandLibraryActionEntry? entry)
     {
+        if (RefuseWhileUnavailable()) return;
+
         if (entry is null) return;
 
         var confirmed = await _dialogService.ShowConfirmAsync(
@@ -566,9 +596,10 @@ public sealed partial class CommandLibraryViewModel
     {
         if (scope == CommandLibraryExportScope.CurrentFilter)
         {
+            // The stored action, not the translated copy the row shows.
             return _allEntries
                 .Where(ShouldShowAction)
-                .Select(entry => entry.Source)
+                .Select(entry => entry.Pivot)
                 .ToList();
         }
 
@@ -612,6 +643,8 @@ public sealed partial class CommandLibraryViewModel
     [RelayCommand(CanExecute = nameof(IsLibraryIdle))]
     public async Task ImportAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         if (ShowOpenFileDialog is null) return;
 
         var path = ShowOpenFileDialog("JSON files (*.json)|*.json");
@@ -702,6 +735,8 @@ public sealed partial class CommandLibraryViewModel
     [RelayCommand(CanExecute = nameof(IsLibraryIdle))]
     public async Task SyncAsync()
     {
+        if (RefuseWhileUnavailable()) return;
+
         var settings = await _configManager.LoadSettingsAsync();
         if (!settings.CmdLibGitSyncEnabled || string.IsNullOrWhiteSpace(settings.CmdLibGitSyncUrl))
         {

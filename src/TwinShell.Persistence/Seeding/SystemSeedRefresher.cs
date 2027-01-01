@@ -31,13 +31,17 @@ namespace TwinShell.Persistence.Seeding;
 /// <param name="Removed">System actions deleted. Always 0 since retiring replaced deleting; kept for the log line's shape.</param>
 /// <param name="FavoritesRemoved">Favorites left pointing at no action, removed.</param>
 /// <param name="Retired">System actions the new seed no longer ships, kept and marked retired.</param>
+/// <param name="Shadowed">
+/// Shipped actions not added because an operator's own action holds their public id.
+/// </param>
 public sealed record SeedRefreshResult(
     bool Applied,
     int Inserted,
     int Updated,
     int Removed,
     int FavoritesRemoved,
-    int Retired = 0)
+    int Retired = 0,
+    int Shadowed = 0)
 {
     /// <summary>The result of a refresh that found the seed unchanged.</summary>
     public static SeedRefreshResult Unchanged { get; } = new(false, 0, 0, 0, 0, 0);
@@ -73,8 +77,8 @@ public sealed record SeedRefreshResult(
 /// <para>
 /// User-created actions are never touched, except that one still carrying an old shipped
 /// category string gets its key (<see cref="CategoryMigration"/>), so it lands in the same
-/// group as the shipped actions. A seed action whose id an operator's own action already
-/// uses is skipped. Everything runs in one transaction: a failure rolls back and leaves the
+/// group as the shipped actions. A seed action whose id, or public id, an operator's own action
+/// already uses is skipped. Everything runs in one transaction: a failure rolls back and leaves the
 /// previous catalogue, and the previous hash, in place.
 /// </para>
 /// </remarks>
@@ -200,10 +204,22 @@ public sealed class SystemSeedRefresher
             .Where(a => !a.IsUserCreated)
             .ToDictionary(a => a.Id, StringComparer.Ordinal);
 
-        List<ActionModel> incoming = seed
+        // An operator's own action can hold the public id of a shipped one: an export of a newer
+        // build imported by an older one, which did not know the action. The public id is
+        // unique, so adding the shipped action would roll the whole refresh back.
+        HashSet<Guid> userPublicIds = stored
+            .Where(a => a.IsUserCreated)
+            .Select(a => a.PublicId)
+            .ToHashSet();
+
+        List<ActionModel> offered = seed
             .Where(action => !userActionIds.Contains(action.Id))
             .GroupBy(action => action.Id, StringComparer.Ordinal)
             .Select(group => group.Last())
+            .ToList();
+        List<ActionModel> incoming = offered
+            .Where(action => systemActions.ContainsKey(action.Id)
+                || !userPublicIds.Contains(SeedPublicIds.ForAction(action.Id)))
             .ToList();
         HashSet<string> incomingIds = incoming.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
 
@@ -229,6 +245,14 @@ public sealed class SystemSeedRefresher
             action.IsUserCreated = false;
             action.PublicId = SeedPublicIds.ForAction(action.Id);
             ActionEntity entity = ActionMapper.ToEntity(action);
+            // A row that is already here keeps its own public id when the operator holds the
+            // derived one.
+            if (userPublicIds.Contains(entity.PublicId)
+                && systemActions.TryGetValue(action.Id, out ActionEntity? holder))
+            {
+                entity.PublicId = holder.PublicId;
+            }
+
             translations.AddRange(entity.Translations);
             entity.Translations = new();
 
@@ -287,7 +311,8 @@ public sealed class SystemSeedRefresher
             .Where(f => !_context.Actions.Any(a => a.Id == f.ActionId))
             .ExecuteDeleteAsync(cancellationToken);
 
-        return new SeedRefreshResult(true, inserted, updated, 0, favoritesRemoved, retired.Count);
+        return new SeedRefreshResult(
+            true, inserted, updated, 0, favoritesRemoved, retired.Count, offered.Count - incoming.Count);
     }
 
     private async Task UpsertTemplatesAsync(

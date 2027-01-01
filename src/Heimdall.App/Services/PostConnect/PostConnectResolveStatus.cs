@@ -22,5 +22,6 @@ public enum PostConnectResolveStatus
     Resolved,
     BrokenMissing,
     BrokenNoTemplate,
-    BrokenInvalidParams
+    BrokenInvalidParams,
+    BrokenLibraryUnavailable
 }
