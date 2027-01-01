@@ -554,14 +554,14 @@ internal sealed partial class SshHandler
         if (!string.IsNullOrWhiteSpace(keyPath))
         {
             argParts.Add("-i");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(keyPath)}\"");
+            argParts.Add(QuotePlinkPath(keyPath));
         }
         else if (!string.IsNullOrWhiteSpace(agentPublicKeyFilePath))
         {
             // A public key file given to -i makes Pageant offer that key (PuTTY documents it).
             // Nothing private is read from this file.
             argParts.Add("-i");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(agentPublicKeyFilePath)}\"");
+            argParts.Add(QuotePlinkPath(agentPublicKeyFilePath));
         }
 
         if (compression)
@@ -593,7 +593,7 @@ internal sealed partial class SshHandler
         if (!string.IsNullOrWhiteSpace(passwordFilePath))
         {
             argParts.Add("-pwfile");
-            argParts.Add($"\"{InputValidator.EscapeForDoubleQuotedString(passwordFilePath)}\"");
+            argParts.Add(QuotePlinkPath(passwordFilePath));
         }
         else if (!string.IsNullOrWhiteSpace(passwordPipePath))
         {
@@ -615,6 +615,12 @@ internal sealed partial class SshHandler
 
     private static bool IsPlinkPasswordPipePath(string path)
     {
+    // The command line is read by Windows argument rules, not by a shell, so a dollar sign and a
+    // backtick stay as they are. Backslashes are doubled, which the file APIs read as one and
+    // which keeps a trailing one from escaping the closing quote. A Windows path holds no quote.
+    private static string QuotePlinkPath(string path) =>
+        $"\"{path.Replace(@"\", @"\\", StringComparison.Ordinal)}\"";
+
         const string fullPrefix = PlinkPasswordPipe.PathPrefix + PlinkPasswordPipe.NamePrefix;
         if (path.Length != fullPrefix.Length + PlinkPasswordPipe.NameHexLength
             || !path.StartsWith(fullPrefix, StringComparison.Ordinal))
