@@ -381,6 +381,7 @@ $driftIndex = $buildText.LastIndexOf('Get-ReleaseTreeDrift')
 $commitIndex = $buildText.IndexOf('& git commit')
 Assert-True (([regex]::Matches($buildText, 'Get-ReleaseTreeDrift')).Count -eq 2) 'the tree is compared on the publish and on the dry run'
 Assert-True ($driftIndex -ge 0 -and $commitIndex -gt $driftIndex) 'before the release commit'
+Assert-True ($buildText -match 'git restore -- \$appProjectGitPath') 'a stop on drift says how to undo the version bump before publishing again'
 Assert-True ($buildText -match '& git commit -m "release: v\$\{buildNumber\}" -- \$AppProject') 'the release commit takes the application project and nothing else staged'
 $existingIndex = $buildText.IndexOf('Resolve-ExistingRelease')
 $uploadIndex = $buildText.IndexOf('& gh release upload')

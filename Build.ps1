@@ -943,7 +943,8 @@ if (($Publish -or $DryRun) -and $Mode -eq 'Release') {
             $drift = @(Get-ReleaseTreeDrift -Preflight $preflight -ExcludePath $appProjectGitPath)
             if ($drift.Count -gt 0) {
                 foreach ($line in $drift) { Write-Output "[!] $line" }
-                Write-Output "[!] Nothing was committed, pushed or published: the binaries may not hold the verified commit. Publish again."
+                Write-Output "[!] Nothing was committed, pushed or published: the binaries may not hold the verified commit."
+                Write-Output "[!] The version bump is still in the project file. Undo it (git restore -- $appProjectGitPath), then publish again."
                 exit 1
             }
 
