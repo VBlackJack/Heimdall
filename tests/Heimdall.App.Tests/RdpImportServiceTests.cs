@@ -215,7 +215,8 @@ public sealed class RdpImportServiceTests
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectDrives), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.False(candidate.RdpRedirectComPorts);
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectComPorts), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
-        Assert.True(candidate.RdpAudioCapture);
+        Assert.False(candidate.RdpAudioCapture);
+        Assert.Contains(nameof(ServerProfileDto.RdpAudioCapture), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.True(candidate.RdpAdminMode);
         Assert.False(candidate.RdpCompression);
         Assert.False(candidate.RdpBitmapCaching);
@@ -306,7 +307,8 @@ public sealed class RdpImportServiceTests
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectUsb), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.False(candidate.RdpRedirectWebcam);
         Assert.Contains(nameof(ServerProfileDto.RdpRedirectWebcam), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
-        Assert.True(candidate.RdpAudioCapture);
+        Assert.False(candidate.RdpAudioCapture);
+        Assert.Contains(nameof(ServerProfileDto.RdpAudioCapture), preview.Entries[0].ResetTrustFlags.Select(flag => flag.PropertyName));
         Assert.Equal(2, candidate.RdpAudioMode);
         Assert.True(candidate.RdpDynamicResolution);
         Assert.True(candidate.RdpNla);

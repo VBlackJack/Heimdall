@@ -238,7 +238,7 @@ public sealed class ImportedProfileSanitizerTests
     [Fact]
     public void TrustDenylist_NamesRealBooleanProperties()
     {
-        Assert.Equal(6, ImportedTrustFlags.Denylist.Count);
+        Assert.Equal(7, ImportedTrustFlags.Denylist.Count);
         foreach (ImportedTrustFlag flag in ImportedTrustFlags.Denylist)
         {
             System.Reflection.PropertyInfo? property = typeof(ServerProfileDto).GetProperty(flag.PropertyName);
