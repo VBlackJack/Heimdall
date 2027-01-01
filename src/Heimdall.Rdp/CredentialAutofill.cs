@@ -219,6 +219,10 @@ public static partial class CredentialAutofill
     /// are told apart by process, and a broker prompt must be owned by a window of that process.
     /// </param>
     /// <returns>True if the password was successfully injected, false if timed out or cancelled.</returns>
+    /// <exception cref="UnrecognizedCredentialConfirmationException">
+    /// The password is in the prompt's field but no button is a known confirmation. The watch is
+    /// over: the user finishes by hand.
+    /// </exception>
     /// <remarks>
     /// Measured on Windows 11: the prompt of the external client belongs to CredentialUIBroker, its
     /// title never names the host and its owner is a window of the client. With these rules such a
@@ -832,6 +836,11 @@ public static partial class CredentialAutofill
             FileLogger.Info("CredentialAutofill UIA injection succeeded.");
             return true;
         }
+        catch (UnrecognizedCredentialConfirmationException)
+        {
+            // Not a UI Automation failure: the Win32 fallback must not try in its place.
+            throw;
+        }
         catch (ElementNotAvailableException ex)
         {
             FileLogger.Warn($"CredentialAutofill UIA element disappeared: {ex.GetType().Name} 0x{ex.HResult:X8}");
@@ -887,17 +896,14 @@ public static partial class CredentialAutofill
 
                 FileLogger.Info($"CredentialAutofill Win32 found {buttons.Count} descendant Button controls.");
 
-                if (buttons.Count == 0)
+                int confirmation = FindConfirmationButton(
+                    buttons.Select(w => (w.Title, IsEnabled: true)).ToList());
+                if (confirmation < 0)
                 {
-                    return true;
+                    throw new UnrecognizedCredentialConfirmationException();
                 }
 
-                var targetButton = buttons.FirstOrDefault(w => OkButtonPattern.IsMatch(w.Title));
-                if (targetButton.Handle == IntPtr.Zero)
-                {
-                    targetButton = buttons.Count >= 2 ? buttons[1] : buttons[0];
-                }
-
+                WindowInfo targetButton = buttons[confirmation];
                 SendMessage(targetButton.Handle, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
                 FileLogger.Info(
                     $"CredentialAutofill Win32 clicked button handle=0x{targetButton.Handle.ToInt64():X}");
@@ -986,6 +992,23 @@ public static partial class CredentialAutofill
         return submit();
     }
 
+    /// <summary>
+    /// The index of the enabled button whose label is a known confirmation, or -1. Position says
+    /// nothing: the first button of a prompt can be the choices link or Cancel.
+    /// </summary>
+    internal static int FindConfirmationButton(IReadOnlyList<(string Label, bool IsEnabled)> buttons)
+    {
+        for (int index = 0; index < buttons.Count; index++)
+        {
+            if (buttons[index].IsEnabled && OkButtonPattern.IsMatch(buttons[index].Label))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
     private static AutomationElement? FindOkButtonElement(AutomationElement root)
     {
         var buttons = root.FindAll(
@@ -994,7 +1017,7 @@ public static partial class CredentialAutofill
 
         FileLogger.Info($"CredentialAutofill UIA discovered {buttons.Count} Button elements.");
 
-        AutomationElement? firstEnabled = null;
+        var labelled = new List<(string Label, bool IsEnabled)>(buttons.Count);
 
         for (var index = 0; index < buttons.Count; index++)
         {
@@ -1004,23 +1027,23 @@ public static partial class CredentialAutofill
             FileLogger.Debug(
                 $"CredentialAutofill UIA button[{index}]: enabled={isEnabled}");
 
-            if (!isEnabled)
-            {
-                continue;
-            }
-
-            if (firstEnabled is null)
-            {
-                firstEnabled = button;
-            }
-
-            if (OkButtonPattern.IsMatch(SafeAutomationName(button)))
-            {
-                return button;
-            }
+            labelled.Add((SafeAutomationName(button), isEnabled));
         }
 
-        return firstEnabled;
+        int confirmation = FindConfirmationButton(labelled);
+        if (confirmation >= 0)
+        {
+            return buttons[confirmation];
+        }
+
+        // Buttons that can be pressed and none recognised: stop, rather than guess. With none
+        // enabled the prompt may still be drawing itself, and the next scan looks again.
+        if (labelled.Any(button => button.IsEnabled))
+        {
+            throw new UnrecognizedCredentialConfirmationException();
+        }
+
+        return null;
     }
 
     private static bool TrySetAutomationValue(AutomationElement element, string value)
