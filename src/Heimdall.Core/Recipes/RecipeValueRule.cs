@@ -281,6 +281,11 @@ public static class RecipeValueRule
         {
             return RecipeValueRefusal.PatternMismatch;
         }
+        catch (ArgumentException)
+        {
+            // A pattern that does not compile: the validator refuses the file for it, and matches nothing.
+            return RecipeValueRefusal.PatternMismatch;
+        }
     }
 
     // The strict forms live in RecipeNumbers. A bound that is not itself valid is ignored here: the

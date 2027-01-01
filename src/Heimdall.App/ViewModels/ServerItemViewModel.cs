@@ -77,6 +77,15 @@ public partial class ServerItemViewModel : ObservableObject, IInlineRenameNode, 
     [ObservableProperty]
     private string _group = "";
 
+    /// <summary>
+    /// Section the command palette draws this row under instead of <see cref="Group"/>, for the
+    /// current query only; null otherwise.
+    /// </summary>
+    public string? PaletteSectionOverride { get; set; }
+
+    /// <summary>Section heading of this row in the command palette.</summary>
+    public string PaletteGroup => PaletteSectionOverride ?? Group;
+
     [ObservableProperty]
     private string _connectionType = "RDP";
 

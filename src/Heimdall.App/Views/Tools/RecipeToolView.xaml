@@ -172,11 +172,13 @@
                        AutomationProperties.LiveSetting="Polite"
                        behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"
                        Visibility="{Binding HasStatus, Converter={StaticResource BoolToVisibilityConverter}}"/>
-            <TextBlock x:Name="TxtTruncation" Grid.Row="1" Text="{Binding TruncationText}"
+            <TextBlock x:Name="TxtTruncation" Grid.Row="1" Text="{Binding TruncationText, NotifyOnTargetUpdated=True}"
                        Margin="{StaticResource ToolHeaderPadding}"
                        FontSize="{StaticResource FontSizeCaption}"
                        Foreground="{DynamicResource WarningTextBrush}"
                        TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite"
+                       behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"
                        Visibility="{Binding HasTruncation, Converter={StaticResource BoolToVisibilityConverter}}"/>
 
             <DataGrid x:Name="ResultsGrid" Grid.Row="2"

@@ -2547,6 +2547,11 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             return null;
         }
 
+        if (result.Success)
+        {
+            _main.CommandPalette.RecordTypedDestination(runtimeProfile.RemoteServer, connectionType);
+        }
+
         if (result.Success && result.Session is not null)
         {
             SessionTabViewModel tab = pendingTab
