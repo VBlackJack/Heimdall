@@ -37,24 +37,34 @@ internal static class PasswordBoxRefocus
     /// fires. Called from the dialog's constructor: the view-model arrives later, with the data
     /// context, and is picked up then.
     /// </summary>
-    internal static void Attach(Window dialog, PasswordBox box)
+    /// <param name="owner">The element whose data context is the view-model.</param>
+    /// <param name="box">The password box to give the focus back to.</param>
+    /// <param name="condition">Checked when the focus is about to move; null always moves it.</param>
+    internal static void Attach(FrameworkElement owner, PasswordBox box, Func<bool>? condition = null)
     {
-        dialog.DataContextChanged += (_, e) =>
+        void OnRequested(object? sender, EventArgs e) => FocusLater(box, condition);
+
+        owner.DataContextChanged += (_, e) =>
         {
+            if (e.OldValue is IPasswordRefocusHost previous)
+            {
+                previous.PasswordRefocus.Requested -= OnRequested;
+            }
+
             if (e.NewValue is IPasswordRefocusHost host)
             {
-                host.PasswordRefocus.Requested += (_, _) => FocusLater(box);
+                host.PasswordRefocus.Requested += OnRequested;
             }
         };
     }
 
-    private static void FocusLater(PasswordBox box)
+    private static void FocusLater(PasswordBox box, Func<bool>? condition)
     {
         box.Dispatcher.BeginInvoke(
             DispatcherPriority.Input,
             () =>
             {
-                if (!box.IsEnabled)
+                if (!box.IsEnabled || condition?.Invoke() == false)
                 {
                     return;
                 }

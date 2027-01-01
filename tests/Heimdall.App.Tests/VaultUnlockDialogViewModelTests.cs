@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.ViewModels.Dialogs;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Security;
 using Heimdall.Core.Security.Vault;
@@ -105,6 +107,52 @@ public sealed class VaultUnlockDialogViewModelTests
         Assert.False(viewModel.IsVerified);
         Assert.Equal("VaultUnlockError", viewModel.ErrorMessage);
         Assert.Equal(0, lockout.FailureCount); // a transient error is not a wrong-password attempt
+    }
+
+    // A file that cannot be read or rewritten is not a wrong password: answering it with the
+    // wrong-password sentence invites the user to throw away a healthy vault.
+    [Theory]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(ConfigurationSchemaVersionException))]
+    public async Task Unlock_FileFailure_ShowsTheFileError_NoFailureIncrement(Type failureType)
+    {
+        Exception failure = failureType == typeof(ConfigurationSchemaVersionException)
+            ? new ConfigurationSchemaVersionException("servers.json", "servers.json", 99, 1)
+            : (Exception)Activator.CreateInstance(failureType)!;
+        var lockout = new PinManager(maxAttempts: 5, lockoutDuration: TimeSpan.FromMinutes(5));
+        var viewModel = new VaultUnlockDialogViewModel(
+            _ => throw failure, lockout, Localizer(), migrationInProgress: false);
+
+        await viewModel.UnlockCommand.ExecuteAsync(Pw("MasterPass1!"));
+
+        Assert.False(viewModel.IsVerified);
+        Assert.Equal("VaultUnlockFileError", viewModel.ErrorMessage);
+        Assert.Equal(0, lockout.FailureCount);
+    }
+
+    // The unlock screen closes in the same turn as a failed re-enrolment, so the failure has to be
+    // handed to whoever created the view model; a property on it is never drawn.
+    [Fact]
+    public async Task Unlock_ReenrollFails_ReportsItOnce_AndStillUnlocks()
+    {
+        int reports = 0;
+        var viewModel = new VaultUnlockDialogViewModel(
+            _ => Task.CompletedTask,
+            new PinManager(),
+            Localizer(),
+            migrationInProgress: false,
+            () => Task.FromResult(VaultHelloUnlockResult.Failure(VaultHelloFailureReason.NotFound)),
+            showHelloUnlock: true,
+            () => Task.FromResult(true),
+            () => throw new VaultHelloException(VaultHelloFailureReason.CryptoFailure),
+            reportHelloReenrollFailure: () => reports++);
+
+        await viewModel.UnlockWithHelloCommand.ExecuteAsync(null);
+        await viewModel.UnlockCommand.ExecuteAsync(Pw("MasterPass1!"));
+
+        Assert.True(viewModel.IsVerified);
+        Assert.Equal(1, reports);
     }
 
     [Fact]

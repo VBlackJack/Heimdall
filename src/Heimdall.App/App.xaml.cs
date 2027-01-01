@@ -635,7 +635,10 @@ public partial class App : System.Windows.Application
                         localization["VaultHelloReenrollTitle"],
                         localization["VaultHelloReenrollPrompt"],
                         "warning"),
-                    () => vaultLifecycle.EnrollHelloAsync());
+                    () => vaultLifecycle.EnrollHelloAsync(),
+                    () => dialogService.ShowWarning(
+                        localization["VaultHelloReenrollTitle"],
+                        localization["VaultHelloReenrollError"]));
 
                 await dialogService.ShowVaultUnlockDialogAsync(vaultViewModel);
 

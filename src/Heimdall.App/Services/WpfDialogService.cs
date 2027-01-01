@@ -358,6 +358,7 @@ public sealed class WpfDialogService(
             DataContext = vm,
             Owner = GetOwnerWindow()
         };
+        dialog.LockPanel.Attach(dialog.BulkPwd_Form, GetOwnerWindow()?.DataContext);
 
         string? result = dialog.ShowDialog() == true ? vm.ResolvedPassword : null;
         return Task.FromResult(result);
@@ -397,9 +398,10 @@ public sealed class WpfDialogService(
             DataContext = vm,
             Owner = GetOwnerWindow()
         };
+        dialog.LockPanel.Attach(dialog.DlgSrv_Form, GetOwnerWindow()?.DataContext);
 
-        ServerDialogResult? result = dialog.ShowDialog() == true
-            ? new ServerDialogResult(vm.ToDto(), true)
+        ServerDialogResult? result = dialog.ShowDialog() == true && dialog.SavedProfile is { } profile
+            ? new ServerDialogResult(profile, true)
             : null;
 
         return result;
@@ -415,9 +417,10 @@ public sealed class WpfDialogService(
             DataContext = vm,
             Owner = GetOwnerWindow()
         };
+        dialog.LockPanel.Attach(dialog.GatewayForm, GetOwnerWindow()?.DataContext);
 
-        GatewayDialogResult? result = dialog.ShowDialog() == true
-            ? new GatewayDialogResult(vm.ToDto(), true)
+        GatewayDialogResult? result = dialog.ShowDialog() == true && dialog.SavedGateway is { } gateway
+            ? new GatewayDialogResult(gateway, true)
             : null;
 
         return Task.FromResult(result);

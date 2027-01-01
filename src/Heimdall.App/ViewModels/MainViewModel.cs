@@ -787,7 +787,10 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 _localizer["VaultHelloReenrollTitle"],
                 _localizer["VaultHelloReenrollPrompt"],
                 "warning"),
-            () => _workspaceLock.EnrollHelloAsync());
+            () => _workspaceLock.EnrollHelloAsync(),
+            () => _dialogService.ShowWarning(
+                _localizer["VaultHelloReenrollTitle"],
+                _localizer["VaultHelloReenrollError"]));
     }
 
     /// <summary>

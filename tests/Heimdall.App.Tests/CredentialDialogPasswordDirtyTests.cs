@@ -23,9 +23,15 @@ using Heimdall.App.Views.Dialogs;
 
 namespace Heimdall.App.Tests;
 
-[Collection(CredentialDialogPasswordDirtyCollection.Name)]
-public sealed class CredentialDialogPasswordDirtyTests
+// The accepted gateway save builds its DTO before the dialog closes, which seals the typed password:
+// the class belongs to the protector collection, which runs alone, as creating an App requires.
+[Collection(CredentialProtectorAppCollection.Name)]
+public sealed class CredentialDialogPasswordDirtyTests : IDisposable
 {
+    private readonly CredentialProtectorStateScope _scope = new();
+
+    public void Dispose() => _scope.Dispose();
+
     private const string TestPassword = "CredentialDirtyProbe";
 
     private static readonly string[] ServerPasswordBoxNames =

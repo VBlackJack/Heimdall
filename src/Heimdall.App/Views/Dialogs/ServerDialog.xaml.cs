@@ -232,9 +232,12 @@ public partial class ServerDialog : Window
         }
     }
 
+    internal ServerProfileDto? SavedProfile { get; private set; }
+
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not ServerDialogViewModel vm)
+        // Covered by the lock panel: nothing is saved behind it, typed password or not.
+        if (LockPanel.IsLocked || DataContext is not ServerDialogViewModel vm)
         {
             return;
         }
@@ -276,16 +279,20 @@ public partial class ServerDialog : Window
         vm.UnreadableNumbers = FindUnreadableNumbers(vm);
         vm.ValidateCommand.Execute(null);
 
-        if (vm.ValidationError is null)
+        if (vm.ValidationError is not null)
+        {
+            FocusFirstInvalidField(vm);
+            return;
+        }
+
+        // Built while the dialog is still open, so that a locked vault leaves the form as it is.
+        SavedProfile = vm.TryBuildForSave();
+        if (SavedProfile is not null)
         {
             DialogResult = true;
 
             // Clear passwords from UI memory (CWE-316)
             ClearCredentialInputs();
-        }
-        else
-        {
-            FocusFirstInvalidField(vm);
         }
     }
 

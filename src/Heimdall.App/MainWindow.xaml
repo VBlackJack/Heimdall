@@ -5740,7 +5740,9 @@
                                         <!-- Windows Hello wrapper (only meaningful when the master-password vault is enabled) -->
                                         <StackPanel Margin="0,16,0,0"
                                                     Visibility="{Binding Settings.VaultHelloSectionVisible, Converter={StaticResource BoolToVisibilityConverter}}">
-                                            <TextBlock Text="{Binding Settings.VaultHelloStatusText}"
+                                            <TextBlock Text="{Binding Settings.VaultHelloStatusText, NotifyOnTargetUpdated=True}"
+                                                       AutomationProperties.LiveSetting="Polite"
+                                                       behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                                        FontSize="{StaticResource FontSizeCaption}"
                                                        TextWrapping="Wrap"
@@ -8055,78 +8057,8 @@
         <!-- Covers the whole window when the master-password workspace is locked. The
              session host (Mw_SessionsGrid) is collapsed separately so no Win32/WebView2
              HWND leaks through; this WPF overlay then blocks all other interaction. -->
-        <Border x:Name="Mw_LockOverlay"
-                Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="1000"
-                Background="{DynamicResource BackgroundBrush}"
-                KeyboardNavigation.TabNavigation="Cycle"
-                KeyboardNavigation.DirectionalNavigation="Cycle"
-                Visibility="{Binding IsWorkspaceLocked, Converter={StaticResource BoolToVisibilityConverter}}">
-            <Border Width="400" VerticalAlignment="Center" HorizontalAlignment="Center"
-                    Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                    BorderThickness="1" CornerRadius="{StaticResource CornerRadiusLg}"
-                    Padding="{StaticResource SpacingXl}"
-                    DataContext="{Binding LockOverlayViewModel}">
-                <StackPanel>
-                    <TextBlock Text="{loc:Translate VaultLockOverlayTitle}"
-                               FontSize="{StaticResource FontSizeTitle}" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               HorizontalAlignment="Center" Margin="0,0,0,4"/>
-                    <TextBlock Text="{loc:Translate VaultLockOverlayPrompt}"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               FontSize="{StaticResource FontSizeCaption}"
-                               HorizontalAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,14"/>
-                    <PasswordBox x:Name="Mw_LockOverlayPasswordBox"
-                                 AutomationProperties.Name="{loc:Translate VaultFieldMasterPassword}"
-                                 IsEnabled="{Binding CanSubmit, FallbackValue=True}"
-                                 FontSize="{StaticResource FontSizeBody}"
-                                 Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
-                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="8,6"
-                                 CaretBrush="{DynamicResource TextPrimaryBrush}"
-                                 IsVisibleChanged="OnLockOverlayVisibleChanged"
-                                 KeyDown="OnLockOverlayPasswordKeyDown"/>
-                    <TextBlock Text="{Binding ErrorMessage, NotifyOnTargetUpdated=True}"
-                               Foreground="{DynamicResource ErrorTextBrush}"
-                               FontSize="{StaticResource FontSizeBody}" HorizontalAlignment="Center"
-                               Margin="0,8,0,0" TextWrapping="Wrap"
-                               AutomationProperties.LiveSetting="Assertive"
-                               behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
-                    <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="{StaticResource CornerRadiusSm}"
-                            Padding="12,8" Margin="0,12,0,0"
-                            Visibility="{Binding IsLockedOut, Converter={StaticResource BoolToVisibilityConverter}}">
-                        <TextBlock Text="{Binding LockoutMessage, NotifyOnTargetUpdated=True}" Foreground="{DynamicResource WarningTextBrush}"
-                                   FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" HorizontalAlignment="Center"
-                                   AutomationProperties.LiveSetting="Assertive"
-                                   behaviors:LiveRegionBehavior.AnnounceOnTargetUpdated="True"/>
-                    </Border>
-                    <Button x:Name="Mw_LockOverlayUnlockBtn"
-                            Content="{loc:Translate BtnUnlock}"
-                            AutomationProperties.Name="{loc:Translate BtnUnlock}"
-                            HorizontalAlignment="Right" MinWidth="80" Margin="0,16,0,0"
-                            IsEnabled="{Binding CanSubmit, FallbackValue=True}"
-                            Style="{DynamicResource PrimaryButtonStyle}"
-                            Click="OnLockOverlayUnlockClick"/>
-                    <Button x:Name="Mw_LockOverlayHelloUnlockBtn"
-                            AutomationProperties.Name="{loc:Translate VaultHelloUnlockButton}"
-                            ToolTip="{loc:Translate VaultHelloUnlockButton}"
-                            HorizontalAlignment="Right" MinWidth="80" Height="35" Margin="0,8,0,0"
-                            Command="{Binding UnlockWithHelloCommand}"
-                            IsEnabled="{Binding CanUnlockWithHello}"
-                            Visibility="{Binding ShowHelloUnlock, Converter={StaticResource BoolToVisibilityConverter}}"
-                            Style="{DynamicResource SecondaryButtonStyle}">
-                        <Viewbox Width="20" Height="20" Stretch="Uniform">
-                            <Canvas Width="20" Height="20">
-                                <Path Data="{StaticResource Geo.Security.Fingerprint}"
-                                      Stroke="{DynamicResource TextPrimaryBrush}"
-                                      StrokeThickness="1.5"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round"
-                                      StrokeLineJoin="Round"/>
-                            </Canvas>
-                        </Viewbox>
-                    </Button>
-                </StackPanel>
-            </Border>
-        </Border>
+        <controls:WorkspaceLockPanel x:Name="Mw_LockOverlay"
+                                     Grid.Row="0" Grid.RowSpan="3" Panel.ZIndex="1000"/>
 
     </Grid>
 </Window>

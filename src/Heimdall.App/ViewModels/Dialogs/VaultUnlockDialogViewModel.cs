@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+using System.IO;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Localization;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Security;
@@ -41,6 +43,7 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
     private readonly Func<Task<VaultHelloUnlockResult>>? _unlockWithHelloAsync;
     private readonly Func<Task<bool>>? _confirmHelloReenrollAsync;
     private readonly Func<Task>? _reenrollHelloAsync;
+    private readonly Action? _reportHelloReenrollFailure;
     private readonly PinManager _lockout;
     private readonly LocalizationManager _localizer;
     private readonly bool _migrationInProgress;
@@ -88,6 +91,10 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
     /// <param name="lockout">The brute-force lockout tracker.</param>
     /// <param name="localizer">The localization source.</param>
     /// <param name="migrationInProgress">Whether a forward migration will resume on unlock.</param>
+    /// <param name="reportHelloReenrollFailure">
+    /// Tells the user that Windows Hello could not be re-enabled. The unlock screen closes, or is
+    /// detached, in the same turn, so the failure cannot be shown on this view model.
+    /// </param>
     public VaultUnlockDialogViewModel(
         Func<char[], Task> unlockAsync,
         PinManager lockout,
@@ -96,12 +103,14 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
         Func<Task<VaultHelloUnlockResult>>? unlockWithHelloAsync = null,
         bool showHelloUnlock = false,
         Func<Task<bool>>? confirmHelloReenrollAsync = null,
-        Func<Task>? reenrollHelloAsync = null)
+        Func<Task>? reenrollHelloAsync = null,
+        Action? reportHelloReenrollFailure = null)
     {
         _unlockAsync = unlockAsync;
         _unlockWithHelloAsync = unlockWithHelloAsync;
         _confirmHelloReenrollAsync = confirmHelloReenrollAsync;
         _reenrollHelloAsync = reenrollHelloAsync;
+        _reportHelloReenrollFailure = reportHelloReenrollFailure;
         _lockout = lockout;
         _localizer = localizer;
         _migrationInProgress = migrationInProgress;
@@ -193,9 +202,18 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
                     ErrorMessage = _localizer.GetString("VaultUnlockError");
                 }
             }
+            catch (Exception ex) when (ex is IOException
+                or UnauthorizedAccessException
+                or ConfigurationSchemaVersionException)
+            {
+                // A data file could not be read or rewritten, before or after the password was
+                // checked: say neither that it was right nor that it was wrong.
+                FileLogger.Error($"Vault unlock could not access its data files: {ex.GetType().Name} 0x{ex.HResult:X8}");
+                ErrorMessage = _localizer.GetString("VaultUnlockFileError");
+            }
             catch (Exception ex)
             {
-                // Unexpected failure (e.g. migration resume I/O). Stay on the gate,
+                // Unexpected failure. Stay on the gate,
                 // fail-closed. Never log password material.
                 FileLogger.Error($"Vault unlock encountered an unexpected error: {ex.GetType().Name} 0x{ex.HResult:X8}");
                 ErrorMessage = _localizer.GetString("VaultUnlockError");
@@ -287,7 +305,7 @@ public partial class VaultUnlockDialogViewModel : ObservableObject, IPasswordRef
         catch (Exception ex)
         {
             FileLogger.Warn($"Windows Hello vault re-enrollment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            ErrorMessage = _localizer.GetString("VaultHelloReenrollError");
+            _reportHelloReenrollFailure?.Invoke();
         }
     }
 

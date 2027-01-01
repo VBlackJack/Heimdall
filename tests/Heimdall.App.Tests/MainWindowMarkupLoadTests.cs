@@ -52,7 +52,7 @@ public sealed class MainWindowMarkupLoadTests
     /// A control declared near the end of the first tab strip, so finding it proves the parser
     /// built the tree rather than returned having read nothing.
     /// </summary>
-    private const string DeclaredControlName = "Mw_LockOverlayHelloUnlockBtn";
+    private const string DeclaredControlName = "Mw_LockOverlay";
 
     [Fact]
     public void TheWholeOfMainWindowXamlParses()

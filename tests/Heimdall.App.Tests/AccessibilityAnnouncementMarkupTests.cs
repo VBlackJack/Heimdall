@@ -51,8 +51,9 @@ public sealed class AccessibilityAnnouncementMarkupTests
         { @"Views\Dialogs\VaultChangePasswordDialog.xaml", "{Binding ErrorMessage, NotifyOnTargetUpdated=True}" },
         { @"Views\Dialogs\VaultDisableDialog.xaml", "{Binding ErrorMessage, NotifyOnTargetUpdated=True}" },
         { @"Views\Dialogs\VaultEnableDialog.xaml", "{Binding ErrorMessage, NotifyOnTargetUpdated=True}" },
-        { "MainWindow.xaml", "{Binding ErrorMessage, NotifyOnTargetUpdated=True}" },
-        { "MainWindow.xaml", "{Binding LockoutMessage, NotifyOnTargetUpdated=True}" },
+        { @"Controls\WorkspaceLockPanel.xaml", "{Binding ErrorMessage, NotifyOnTargetUpdated=True}" },
+        { @"Controls\WorkspaceLockPanel.xaml", "{Binding LockoutMessage, NotifyOnTargetUpdated=True}" },
+        { @"Controls\WorkspaceLockPanel.xaml", "{loc:Translate VaultLockOverlayTitle}" },
         { @"Views\EmbeddedSftpView.xaml", "{loc:Translate SftpStatusDisconnected}" },
         { @"Views\EmbeddedVncView.xaml", "ReconnectMessageText" },
         { @"Views\SessionPaneControl.xaml", "{Binding Status, Converter={StaticResource SessionStatusToDisplayConverter}, NotifyOnTargetUpdated=True}" },
@@ -166,11 +167,12 @@ public sealed class AccessibilityAnnouncementMarkupTests
     [Fact]
     public void TabStaysInsideTheWorkspaceLock()
     {
-        XElement overlay = Assert.Single(
-            Markup("MainWindow.xaml").Descendants(),
-            e => ((string?)e.Attribute("Visibility"))?.Contains("IsWorkspaceLocked", StringComparison.Ordinal) == true);
+        XElement overlay = Markup(@"Controls\WorkspaceLockPanel.xaml").Root!;
 
         Assert.Equal("Cycle", Attribute(overlay, "KeyboardNavigation.TabNavigation"));
+        Assert.Single(
+            Markup("MainWindow.xaml").Descendants(),
+            e => e.Name.LocalName == "WorkspaceLockPanel");
     }
 
     /// <summary>

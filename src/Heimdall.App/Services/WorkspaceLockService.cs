@@ -41,6 +41,11 @@ public sealed class WorkspaceLockService : IDisposable
 
     private readonly VaultLifecycleService _lifecycle;
     private readonly DispatcherTimer _idleTimer;
+    private readonly TimeProvider _timeProvider;
+
+    // The previous idle poll, kept to see the time no poll saw, such as a sleep. Null after the
+    // timer was started or stopped, so that an unlock never locks again at once.
+    private (long Timestamp, long IdleMilliseconds)? _previousPoll;
 
     private bool _vaultEnabled;
     private int _autoLockIdleMinutes;
@@ -49,9 +54,11 @@ public sealed class WorkspaceLockService : IDisposable
 
     /// <summary>Create the lock service over the vault lifecycle.</summary>
     /// <param name="lifecycle">The vault lifecycle (Lock zeroes the DEK; UnlockAsync re-unwraps it).</param>
-    public WorkspaceLockService(VaultLifecycleService lifecycle)
+    /// <param name="timeProvider">Measures the time between two idle polls.</param>
+    public WorkspaceLockService(VaultLifecycleService lifecycle, TimeProvider? timeProvider = null)
     {
         _lifecycle = lifecycle;
+        _timeProvider = timeProvider ?? TimeProvider.System;
         _idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(IdlePollSeconds) };
         _idleTimer.Tick += OnIdleTick;
     }
@@ -208,6 +215,7 @@ public sealed class WorkspaceLockService : IDisposable
 
     private void RefreshIdleTimer()
     {
+        _previousPoll = null;
         var shouldWatch = _vaultEnabled && !IsWorkspaceLocked && _autoLockIdleMinutes > 0;
         if (shouldWatch)
         {
@@ -227,6 +235,11 @@ public sealed class WorkspaceLockService : IDisposable
             return;
         }
 
+        long now = _timeProvider.GetTimestamp();
+        long idle = (long)SystemIdle.GetIdleDuration().TotalMilliseconds;
+        (long Timestamp, long IdleMilliseconds)? previous = _previousPoll;
+        _previousPoll = (now, idle);
+
         // An enable or a disable is running, or one that could not finish is waiting for its retry:
         // locking now would take the key from under it. The pass that follows an unlock is not
         // one of these; the lifecycle defers a lock requested during it.
@@ -235,8 +248,14 @@ public sealed class WorkspaceLockService : IDisposable
             return;
         }
 
-        var idle = SystemIdle.GetIdleDuration();
-        if (VaultIdlePolicy.ShouldAutoLock((long)idle.TotalMilliseconds, _autoLockIdleMinutes))
+        // The input that wakes the machine resets the system idle time, hence the second rule.
+        if (VaultIdlePolicy.ShouldAutoLock(idle, _autoLockIdleMinutes)
+            || (previous is { } last && VaultIdlePolicy.ShouldLockAfterGap(
+                last.IdleMilliseconds,
+                (long)_timeProvider.GetElapsedTime(last.Timestamp, now).TotalMilliseconds,
+                idle,
+                (long)_idleTimer.Interval.TotalMilliseconds,
+                _autoLockIdleMinutes)))
         {
             Lock();
         }
