@@ -194,16 +194,15 @@ public sealed class CartographyEngine
         }
         else
         {
-            // KB cache: hosts known alive within TTL can skip ping
+            // KB cache: only a host that will be served wholly from the cache skips the ping. One
+            // that is scanned again is pinged again, so an old answer is never dated as new.
             var skipPingIps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (knowledgeBase is not null)
             {
                 foreach (var ip in ipList)
                 {
                     var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
-                    if (cached is not null &&
-                        KnowledgeBaseManager.IsAliveFresh(cached, knowledgeBase.TtlConfig) &&
-                        cached.IsAlive?.Value == true)
+                    if (cached is not null && IsReusable(cached, knowledgeBase.TtlConfig))
                     {
                         skipPingIps.Add(ip);
                     }
@@ -316,13 +315,10 @@ public sealed class CartographyEngine
                 if (knowledgeBase is not null && ttlConfig is not null)
                 {
                     var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
-                    if (cached is not null &&
-                        KnowledgeBaseManager.IsAliveFresh(cached, ttlConfig) &&
-                        cached.IsAlive?.Value == true &&
-                        KnowledgeBaseManager.ArePortsFresh(cached, ttlConfig) &&
-                        KnowledgeBaseManager.AreUdpProbesFresh(cached, ttlConfig))
+                    if (cached is not null && IsReusable(cached, ttlConfig))
                     {
-                        var cachedResult = KnowledgeBaseManager.ToScanResult(cached);
+                        var cachedResult = KnowledgeBaseManager.ToScanResult(cached)
+                            with { FromKnowledgeBase = true };
                         hosts.Add(cachedResult);
                         CacheHitProgress?.Invoke(ip, "all");
                         HostCompleted?.Invoke(cachedResult);
@@ -422,6 +418,13 @@ public sealed class CartographyEngine
             detectedVlans,
             networkKey);
     }
+
+    /// <summary>Whether a stored host answered and all of it is recent enough to be shown without a probe.</summary>
+    private static bool IsReusable(KnownHost cached, KnowledgeBaseTtlConfig ttl) =>
+        cached.IsAlive?.Value == true
+        && KnowledgeBaseManager.IsAliveFresh(cached, ttl)
+        && KnowledgeBaseManager.ArePortsFresh(cached, ttl)
+        && KnowledgeBaseManager.AreUdpProbesFresh(cached, ttl);
 
     private async Task<Dictionary<string, (long LatencyMs, int Ttl)>> PingSweepAsync(
         List<string> ips, ScanProfile profile, CancellationToken ct)

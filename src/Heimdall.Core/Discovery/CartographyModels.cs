@@ -135,7 +135,8 @@ public sealed record HostScanResult(
     int? FaviconHash = null,
     SmbNegotiateInfo? SmbInfo = null,
     HttpFingerprint? HttpFingerprint = null,
-    bool AnsweredByRefusalOnly = false)
+    bool AnsweredByRefusalOnly = false,
+    bool FromKnowledgeBase = false)
 {
     /// <summary>
     /// Returns true if the host has any useful scan data beyond just an IP address.
