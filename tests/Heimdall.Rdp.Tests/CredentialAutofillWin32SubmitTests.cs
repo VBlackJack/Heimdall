@@ -162,6 +162,50 @@ public sealed class CredentialAutofillWin32SubmitTests
                 }
             }));
 
+    // The tick also moves with the mouse: the scan that writes presses whatever it does.
+    [Fact]
+    public void TheScanThatWrites_PressesEvenWhenTheInputTickMoves()
+    {
+        IntPtr dialog = Create("Static", string.Empty, WsPopup, IntPtr.Zero);
+        try
+        {
+            Create("Edit", string.Empty, WsChild | EsPassword, dialog);
+            IntPtr confirmation = Create("Button", "OK", WsChild | BsAutoCheckBox, dialog);
+            uint tick = 100;
+            CredentialAutofill.PromptFillState state = new(() => tick++);
+
+            Assert.True(Invoke("TryInjectPasswordViaWin32", InfoFor(dialog), state));
+            Assert.True(IsChecked(confirmation));
+        }
+        finally
+        {
+            DestroyWindow(dialog);
+        }
+    }
+
+    // A scan can write twice, UI Automation then the Win32 path: what is compared later is the
+    // tick from before the first write, unreadable included.
+    [Theory]
+    [InlineData(100u, 101u)]
+    [InlineData(null, 100u)]
+    public void ASecondWrite_DoesNotReplaceTheInputNotedBeforeTheFirst(uint? atFirstWrite, uint? afterwards)
+    {
+        uint? tick = atFirstWrite;
+        OnWrittenPrompt(
+            (_, confirmation, laterScan) =>
+            {
+                Assert.Throws<UnrecognizedCredentialConfirmationException>(() => laterScan());
+                Assert.False(IsChecked(confirmation));
+            },
+            readTick: () => tick,
+            betweenScans: (info, state) =>
+            {
+                tick = afterwards;
+                Assert.False(Invoke("TryInjectPasswordViaWin32", info, state));
+                EnableWindow(FindWindowEx(info.Handle, IntPtr.Zero, "Button", "OK"), true);
+            });
+    }
+
     private const string SavedText = "x";
     private const string TypedText = "typed";
 
@@ -174,7 +218,8 @@ public sealed class CredentialAutofillWin32SubmitTests
     private static void OnWrittenPrompt(
         Action<IntPtr, IntPtr, Func<bool>> assert,
         bool retype = true,
-        Func<uint?>? readTick = null)
+        Func<uint?>? readTick = null,
+        Action<CredentialAutofill.WindowInfo, CredentialAutofill.PromptFillState>? betweenScans = null)
     {
         IntPtr dialog = Create("Static", string.Empty, WsPopup, IntPtr.Zero);
         try
@@ -192,6 +237,7 @@ public sealed class CredentialAutofillWin32SubmitTests
                 Assert.True(SetWindowText(edit, TypedText));
             }
 
+            betweenScans?.Invoke(info, state);
             assert(edit, confirmation, () => Invoke("InjectPassword", info, state));
         }
         finally
@@ -276,6 +322,9 @@ public sealed class CredentialAutofillWin32SubmitTests
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetParent(IntPtr handle);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowExW")]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

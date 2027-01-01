@@ -19,7 +19,7 @@ namespace Heimdall.Rdp;
 /// <summary>
 /// A credential prompt was filled and Heimdall does not press its confirmation: none of its buttons
 /// is a known one, the known one stayed disabled, or the user gave input after the password went
-/// in. Nothing was pressed.
+/// in, before a later scan could press it. Nothing was pressed.
 /// </summary>
 public sealed class UnrecognizedCredentialConfirmationException : InvalidOperationException
 {

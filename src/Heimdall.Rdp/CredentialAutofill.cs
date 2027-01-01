@@ -973,7 +973,8 @@ public static partial class CredentialAutofill
 
     /// <summary>
     /// Falls back to recursive Win32 child enumeration for classic dialogs where direct
-    /// descendant Edit/Button handles are exposed.
+    /// descendant Edit/Button handles are exposed. It belongs to the scan that writes: it may
+    /// write the field again after UI Automation did, and presses without an input check.
     /// </summary>
     private static bool TryInjectPasswordViaWin32(
         WindowInfo dialog,
@@ -1247,15 +1248,32 @@ public static partial class CredentialAutofill
         /// <summary>Later scans that found the confirmation still not pressable.</summary>
         internal int ConfirmationRechecks { get; set; }
 
+        private bool _inputNoted;
         private uint? _inputTickAtWrite;
 
-        /// <summary>Notes the input Windows has seen so far, just before the password goes in.</summary>
-        internal void NoteInputBeforeWrite() => _inputTickAtWrite = _readLastInputTick();
+        /// <summary>
+        /// Notes the input Windows has seen so far, just before the password first goes in. A later
+        /// write changes nothing, even when that first read failed: input between two writes must
+        /// still hold a later scan back.
+        /// </summary>
+        internal void NoteInputBeforeWrite()
+        {
+            if (_inputNoted)
+            {
+                return;
+            }
+
+            _inputNoted = true;
+            _inputTickAtWrite = _readLastInputTick();
+        }
 
         /// <summary>
-        /// Ends the watch when Windows saw user input since the write, mouse included: the user may
-        /// be half way through typing, and a partial password or user name pressed then is a failed
-        /// logon that counts towards account lockout. A tick that cannot be read counts as input.
+        /// Ends the watch when Windows saw user input since the first write, mouse included: the user
+        /// may be half way through typing, and a partial password or user name pressed then is a
+        /// failed logon that counts towards account lockout. A tick that cannot be read counts as
+        /// input. Asked by later scans only: the scan that writes presses at once, since the tick
+        /// also moves with the mouse and finding the button takes long enough for that to stop a
+        /// normal fill.
         /// </summary>
         internal void ThrowIfUserActed()
         {
