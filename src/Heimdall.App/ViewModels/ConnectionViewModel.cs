@@ -661,7 +661,9 @@ public partial class ConnectionViewModel : ObservableObject
         [
             .. AllOpenSessions.SelectMany(session =>
                 Core.Models.SplitTreeHelper.EnumerateLeaves(session.RootContent)
-                    .Select(pane => new ExitCloseHost(pane.HostControl, pane.Title)))
+                    // A tab with one pane is named as its tab is, renamed or not.
+                    .Select(pane => new ExitCloseHost(
+                        pane.HostControl, session.IsSplit ? pane.Title : session.DisplayTitle)))
         ];
 
         CloseRequest? sweepRequest = null;
