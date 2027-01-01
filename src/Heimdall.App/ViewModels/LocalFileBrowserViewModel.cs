@@ -1141,9 +1141,19 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     /// Says that the clipboard could not take a copied path, and takes that message back when a
     /// later copy works.
     /// </summary>
-    internal void ReportCopyPathResult(bool copied)
+    internal void ReportCopyPathResult(bool copied) =>
+        ReportClipboardResult(copied, "PropertiesCopyFailed");
+
+    /// <summary>
+    /// Says that the clipboard could not take the copied files, which would leave the next paste on
+    /// whatever it held before, and takes that message back when a later copy works.
+    /// </summary>
+    internal void ReportCopyFilesResult(bool copied) =>
+        ReportClipboardResult(copied, "FileBrowserCopyFilesFailed");
+
+    private void ReportClipboardResult(bool copied, string failureKey)
     {
-        string failure = L10n("PropertiesCopyFailed");
+        string failure = L10n(failureKey);
         if (!copied)
         {
             StatusText = failure;

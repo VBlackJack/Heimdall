@@ -22,6 +22,7 @@ using System.Xml.Linq;
 using Heimdall.App.Services;
 using Heimdall.App.Tests.Views.EmbeddedRdp;
 using Heimdall.App.ViewModels;
+using Heimdall.App.Views;
 using Heimdall.Core.Localization;
 
 namespace Heimdall.App.Tests;
@@ -111,7 +112,38 @@ public sealed class LocalPaneReportingTests
                 && (string?)setter.Attribute("Value") == "Polite");
     }
 
+    [Fact]
+    public async Task ACopyTheClipboardRefuses_IsSaid_UntilACopyWorks()
+    {
+        using Pane pane = await Pane.OpenAsync();
+
+        pane.ViewModel.ReportCopyFilesResult(copied: false);
+
+        Assert.Equal(pane.Localizer["FileBrowserCopyFilesFailed"], pane.ViewModel.StatusText);
+        Assert.True(pane.ViewModel.IsErrorStatus);
+
+        pane.ViewModel.ReportCopyFilesResult(copied: true);
+
+        Assert.NotEqual(pane.Localizer["FileBrowserCopyFilesFailed"], pane.ViewModel.StatusText);
+        Assert.False(pane.ViewModel.IsErrorStatus);
+    }
+
+    [Fact]
+    public void TheCopyHandler_ReportsBothOutcomesToThePane()
+    {
+        string handler = ViewSource.HandlerBody(ViewLogic(), "private void OnCtxCopy(");
+
+        Assert.Contains("_viewModel.ReportCopyFilesResult(copied: true)", handler, StringComparison.Ordinal);
+        Assert.Contains("_viewModel.ReportCopyFilesResult(copied: false)", handler, StringComparison.Ordinal);
+    }
+
     private const int LargeFileLength = 8 * 1024 * 1024;
+
+    private static string ViewLogic() => ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
+        ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "LocalFileBrowserView.xaml.cs")));
+
+    private static string ViewModelLogic() => ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
+        ViewSource.RepoRoot(), "src", "Heimdall.App", "ViewModels", "LocalFileBrowserViewModel.cs")));
 
     private static void CreateJunction(string link, string target)
     {
@@ -149,10 +181,10 @@ public sealed class LocalPaneReportingTests
     {
         private readonly SftpTestKit.ScratchFolder _scratch = new();
 
-        private Pane(LocalizationManager localizer)
+        private Pane(LocalizationManager localizer, LocalCopyRegistry? copies)
         {
             Localizer = localizer;
-            ViewModel = new LocalFileBrowserViewModel(_scratch.Path, localizer);
+            ViewModel = new LocalFileBrowserViewModel(_scratch.Path, localizer, copies: copies);
             ViewModel.SetDialogService(Dialogs);
         }
 
@@ -164,9 +196,9 @@ public sealed class LocalPaneReportingTests
 
         public Dialogs Dialogs { get; } = new();
 
-        public static async Task<Pane> OpenAsync()
+        public static async Task<Pane> OpenAsync(LocalCopyRegistry? copies = null)
         {
-            Pane pane = new(await SftpTestKit.LoadLocalizerAsync());
+            Pane pane = new(await SftpTestKit.LoadLocalizerAsync(), copies);
             await pane.ViewModel.LoadDirectory(pane.Folder);
             return pane;
         }

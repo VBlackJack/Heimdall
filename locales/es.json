@@ -2036,6 +2036,7 @@
   "FileBrowserCtxRunInShell": "Ejecutar en shell",
   "FileBrowserCtxOpenWith": "Abrir con...",
   "FileBrowserCtxCopy": "Copiar",
+  "FileBrowserCopyFilesFailed": "Otro programa est\u00e1 usando el portapapeles: los archivos no se copiaron. Int\u00e9ntelo de nuevo.",
   "FileBrowserCtxPaste": "Pegar",
   "FileBrowserCtxProperties": "Propiedades",
   "FileBrowserCtxRefresh": "Actualizar",

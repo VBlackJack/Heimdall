@@ -2036,6 +2036,7 @@
   "FileBrowserCtxRunInShell": "Run in Shell",
   "FileBrowserCtxOpenWith": "Open With...",
   "FileBrowserCtxCopy": "Copy",
+  "FileBrowserCopyFilesFailed": "The clipboard is in use by another program: the files were not copied. Try again.",
   "FileBrowserCtxPaste": "Paste",
   "FileBrowserCtxProperties": "Properties",
   "FileBrowserCtxRefresh": "Refresh",

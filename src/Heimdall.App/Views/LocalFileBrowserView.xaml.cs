@@ -518,11 +518,13 @@ public partial class LocalFileBrowserView : UserControl
         try
         {
             Clipboard.SetFileDropList(fileList);
+            _viewModel.ReportCopyFilesResult(copied: true);
         }
         catch (ExternalException ex)
         {
             Heimdall.Core.Logging.FileLogger.Warn(
                 "[LocalFileBrowser] copy handler failed", ex);
+            _viewModel.ReportCopyFilesResult(copied: false);
         }
     }
 
