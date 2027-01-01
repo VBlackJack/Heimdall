@@ -463,6 +463,10 @@ public static class RecipeValidator
             if (refusal == RecipeValueRefusal.None)
                 return;
 
+            // An invalid pattern is already reported as such: it says nothing about the default.
+            if (refusal == RecipeValueRefusal.PatternMismatch && input.Pattern is not null && !RecipePatterns.IsValid(input.Pattern))
+                return;
+
             if (input.Type == RecipeInputType.Choice)
                 Add(RecipeErrorCode.InvalidChoiceDefault, defaultPath, fragment: RecipeText.MakeSafe(value));
             else if (refusal == RecipeValueRefusal.OutOfRange)
