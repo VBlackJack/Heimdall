@@ -7679,6 +7679,7 @@
   "ToolSshServerAuditProxyNotSupportedDirect": "No se admite la auditor\u00eda directa a trav\u00e9s de proxy saliente sin pasarela SSH (sonda rechazada para evitar eludir el proxy).",
   "GatewayDiagnosticTrustRevoked": "Se detect\u00f3 una clave de host revocada. Conexi\u00f3n bloqueada por la pol\u00edtica de confianza local.",
   "StatusSshPlinkStartupCommandUnavailable": "Plink/PuTTY no puede ejecutar comandos de inicio SSH ni variables SetEnv. La conexi\u00f3n continuar\u00e1 sin ellos.",
+  "StatusSshUserCertificateNotSent": "Plink y PuTTY no env\u00edan el certificado de usuario SSH: la clave se ofrece sola. Use el cliente integrado u OpenSSH nativo si el servidor exige el certificado.",
   "StatusSshPlinkStrictCryptoAndStartupUnavailable": "Plink/PuTTY no puede aplicar criptograf\u00eda estricta ni ejecutar comandos de inicio SSH/SetEnv. La conexi\u00f3n continuar\u00e1 con los valores predeterminados.",
   "SshCertWarningNotYetValid": "El certificado de usuario SSH a\u00fan no es v\u00e1lido (v\u00e1lido desde {0}).",
   "CastPlayerLoading": "Cargando grabaci\u00f3n...",

@@ -80,6 +80,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
     private readonly IHostKeyVerifier _hostKeyVerifier;
     private readonly IX11ServerManager _x11ServerManager;
     private readonly IDialogService _dialogService;
+    private const string UserCertificateSuffix = "-cert.pub";
     private readonly IPlinkHostKeyProbe _plinkHostKeyProbe;
     private readonly Lazy<OpenSshHostKeyResolver> _openSshHostKeyResolver;
     private readonly IOpenSshHostKeyProbe _openSshHostKeyProbe;
@@ -893,6 +894,16 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
         return joined.Length == 0 ? null : joined;
     }
 
+    // The notice that Plink and PuTTY are given the key without the user certificate the built-in
+    // client would send with it: the one the profile names, or the one beside the key. With no key
+    // file no client sends a certificate.
+    private string? UnsentUserCertificateWarning(ServerProfileDto server)
+        => !string.IsNullOrWhiteSpace(server.SshKeyPath)
+            && (!string.IsNullOrWhiteSpace(server.SshCertificatePath)
+                || File.Exists(server.SshKeyPath + UserCertificateSuffix))
+            ? _localizer[SshLocalizationKeys.StatusSshUserCertificateNotSent]
+            : null;
+
     // The notice that requested X11 forwarding was left out for want of a server.
     private string? MissingX11ServerWarning(ServerProfileDto server, bool x11Forwarding)
         => server.SshX11Forwarding && !x11Forwarding
@@ -1100,7 +1111,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 // The Exited handler already ran and disposed the process.
             }
 
-            string? externalText = externalNotice is null ? null : _localizer[externalNotice.StatusLocalizationKey];
+            string? externalText = JoinWarnings(
+                externalNotice is null ? null : _localizer[externalNotice.StatusLocalizationKey],
+                UnsentUserCertificateWarning(server));
             string? x11Notice = MissingX11ServerWarning(server, x11Forwarding);
             return new ConnectionResult(true, null, null, ExternalClientExited: exitSignal.Task, Warning: JoinWarnings(externalText, x11Notice, externalCertWarning));
         }
@@ -1538,7 +1551,9 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 ? _localizer[SshLocalizationKeys.StatusSshPasswordFileHeldForSession]
                 : null;
             string? x11Notice = MissingX11ServerWarning(server, x11Forwarding);
-            string? plinkText = plinkNotice is null ? null : _localizer[plinkNotice.StatusLocalizationKey];
+            string? plinkText = JoinWarnings(
+                plinkNotice is null ? null : _localizer[plinkNotice.StatusLocalizationKey],
+                UnsentUserCertificateWarning(server));
             string? plinkWarning = JoinWarnings(plinkText, x11Notice, passwordFileWarning, plinkCertWarning);
             return new ConnectionResult(true, null, new TerminalSessionResult(
                 terminalSession,

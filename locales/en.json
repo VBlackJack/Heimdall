@@ -7679,6 +7679,7 @@
   "ToolSshServerAuditProxyNotSupportedDirect": "Direct outbound proxy auditing without an SSH gateway is unsupported (probe refused to avoid bypassing the proxy).",
   "GatewayDiagnosticTrustRevoked": "Revoked host key detected. Connection blocked by local trust policy.",
   "StatusSshPlinkStartupCommandUnavailable": "Plink/PuTTY cannot run SSH startup commands or SetEnv variables. The connection will continue without them.",
+  "StatusSshUserCertificateNotSent": "The SSH user certificate is not sent by Plink or PuTTY: the key is offered alone. Use the built-in client or Native OpenSSH if the server requires the certificate.",
   "StatusSshPlinkStrictCryptoAndStartupUnavailable": "Plink/PuTTY cannot enforce strict cryptography or run SSH startup commands/SetEnv. The connection will continue with transport defaults.",
   "SshCertWarningNotYetValid": "SSH user certificate is not valid yet (valid from {0}).",
   "CastPlayerLoading": "Loading recording...",

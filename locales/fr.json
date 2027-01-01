@@ -7679,6 +7679,7 @@
   "ToolSshServerAuditProxyNotSupportedDirect": "L'audit direct via proxy sortant sans passerelle SSH n'est pas pris en charge (sonde refus\u00e9e pour ne pas contourner le proxy).",
   "GatewayDiagnosticTrustRevoked": "Cl\u00e9 d'h\u00f4te r\u00e9voqu\u00e9e d\u00e9tect\u00e9e. Connexion bloqu\u00e9e par la politique de confiance locale.",
   "StatusSshPlinkStartupCommandUnavailable": "Plink/PuTTY ne peut pas ex\u00e9cuter les commandes de d\u00e9marrage SSH ni les variables SetEnv. La connexion va continuer sans elles.",
+  "StatusSshUserCertificateNotSent": "Le certificat utilisateur SSH n'est pas transmis par Plink ou PuTTY : la cl\u00e9 est pr\u00e9sent\u00e9e seule. Utilisez le client int\u00e9gr\u00e9 ou OpenSSH natif si le serveur exige le certificat.",
   "StatusSshPlinkStrictCryptoAndStartupUnavailable": "Plink/PuTTY ne peut pas appliquer la cryptographie stricte ni ex\u00e9cuter les commandes de d\u00e9marrage SSH/SetEnv. La connexion va continuer avec les param\u00e8tres par d\u00e9faut.",
   "SshCertWarningNotYetValid": "Le certificat utilisateur SSH n'est pas encore valide (valide \u00e0 partir du {0}).",
   "CastPlayerLoading": "Chargement de l'enregistrement...",

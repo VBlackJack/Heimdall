@@ -101,6 +101,7 @@ internal static class SshLocalizationKeys
     public const string DialogSftpPasswordPromptRefused = "DialogSftpPasswordPromptRefused";
     public const string ErrorSshHostKeyUnavailable = "ErrorSshHostKeyUnavailable";
     public const string ErrorSshServerHostKeyUnavailable = "ErrorSshServerHostKeyUnavailable";
+    public const string StatusSshUserCertificateNotSent = "StatusSshUserCertificateNotSent";
     public const string ErrorSshHostKeyTypeUnsupported = "ErrorSshHostKeyTypeUnsupported";
     public const string ErrorSshKeyFileNotFound = "ErrorSshKeyFileNotFound";
     public const string ErrorSshKeyPathInvalid = "ErrorSshKeyPathInvalid";
