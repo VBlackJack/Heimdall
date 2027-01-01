@@ -52,6 +52,13 @@ public partial class FloatingSessionWindow : Window
     private bool _windowClosed;
 
     /// <summary>
+    /// The main view model as it was reachable when the session was detached. At exit the main
+    /// window closes first and <see cref="System.Windows.Application.MainWindow"/> is cleared, so
+    /// looking it up from a floating window that closes afterwards finds nothing.
+    /// </summary>
+    private readonly MainViewModel? _mainAtCreation = MainViewModelLocator.FindCurrent();
+
+    /// <summary>
     /// Gets the hosted session tab view model.
     /// </summary>
     public SessionTabViewModel Session => _session;
@@ -208,7 +215,7 @@ public partial class FloatingSessionWindow : Window
         {
             vm.DialogService.ShowInfo(
                 _localizer[CloseGuardLocaleKeys.BlockedTitle],
-                _localizer.Format(reasonKey ?? CloseGuardLocaleKeys.BlockedGeneric, _session.Title));
+                _localizer.Format(reasonKey ?? CloseGuardLocaleKeys.BlockedGeneric, _session.DisplayTitle));
         }
     }
 
@@ -235,6 +242,7 @@ public partial class FloatingSessionWindow : Window
         _session.PropertyChanged -= OnSessionPropertyChanged;
         _localizer.LocaleChanged -= OnLocaleChanged;
         base.OnClosed(e);
+        MainViewModelLocator.FindCurrent()?.Connection.NotifyDetachedSessionsChanged();
     }
 
     /// <summary>
@@ -250,7 +258,7 @@ public partial class FloatingSessionWindow : Window
     /// </remarks>
     private void ReleaseSessionOnClose(bool isShuttingDown)
     {
-        if (MainViewModelLocator.FindCurrent() is not MainViewModel vm)
+        if ((MainViewModelLocator.FindCurrent() ?? _mainAtCreation) is not { } vm)
         {
             // Fallback: dispose host control directly if main window is unavailable
             SessionHost.Content = null;
@@ -307,7 +315,8 @@ public partial class FloatingSessionWindow : Window
         }
 
         if (!string.IsNullOrEmpty(e.PropertyName)
-            && e.PropertyName != nameof(SessionTabViewModel.Title))
+            && e.PropertyName != nameof(SessionTabViewModel.Title)
+            && e.PropertyName != nameof(SessionTabViewModel.DisplayTitle))
         {
             return;
         }
@@ -339,7 +348,7 @@ public partial class FloatingSessionWindow : Window
 
     private void ApplyWindowTitle()
     {
-        Title = string.Format(_localizer["SessionDetachTitle"], _session.Title);
+        Title = string.Format(_localizer["SessionDetachTitle"], _session.DisplayTitle);
     }
 
     private void OnLocaleChanged(string _)

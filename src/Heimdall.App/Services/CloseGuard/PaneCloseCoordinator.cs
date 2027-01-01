@@ -143,6 +143,6 @@ internal sealed class PaneCloseCoordinator
 
         _dialogService.ShowInfo(
             _localizer[CloseGuardLocaleKeys.BlockedTitle],
-            _localizer.Format(result.ReasonKey, session.Title));
+            _localizer.Format(result.ReasonKey, session.DisplayTitle));
     }
 }

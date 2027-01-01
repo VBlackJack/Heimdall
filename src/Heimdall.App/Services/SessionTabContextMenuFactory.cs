@@ -1043,7 +1043,7 @@ public sealed class SessionTabContextMenuFactory
                 {
                     var sourceTab = other;
                     var sessionMenu = new MenuItem();
-                    LiteralAccessText.SetLiteral(sessionMenu, sourceTab.Title);
+                    LiteralAccessText.SetLiteral(sessionMenu, vm.Connection.PickListNameFor(sourceTab));
 
                     // Merge resolution is session-scoped; profile IDs are shared by duplicate tabs.
                     string mergeId = sourceTab.ServerId;

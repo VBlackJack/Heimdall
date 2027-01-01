@@ -245,6 +245,10 @@ public sealed class CredentialGuardTests
         [
             "private async Task<bool> ConnectCoreAsync",
             "internal async Task<BulkConnectPlan> PrepareBulkConnectPlanAsync",
+
+            // Split panes. Its callers pass the Windows Hello gate first, which
+            // SplitServiceTests observes by the order of the two calls.
+            "internal async Task<PaneCredentials> PreparePaneCredentialsAsync",
         ];
 
         string root = FindRepoRoot();

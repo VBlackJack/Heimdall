@@ -60,7 +60,7 @@ public sealed partial class CommandPaletteViewModel
                     initialResults.Add(new ServerItemViewModel
                     {
                         Id = $"session-{s.ServerId}",
-                        DisplayName = MergeArrowPrefix + s.Title,
+                        DisplayName = MergeArrowPrefix + _main.Connection.PickListNameFor(s),
                         RemoteServer = _localizer["SplitMergeActiveSession"],
                         ConnectionType = s.ConnectionType ?? "",
                         Group = _localizer["SplitActiveSessionsHeader"]

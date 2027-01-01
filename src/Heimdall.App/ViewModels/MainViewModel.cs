@@ -767,6 +767,7 @@ public partial class MainViewModel : ObservableObject, IDisposable, ITunnelsHost
                 LockOverlayViewModel = null;
                 Session.ResumeDeferredReconnects();
                 Tunnels.ResumeReconnectsAwaitingUnlock();
+                Scheduled.ResumeTasksDeferredWhileLockedAsync().SafeFireAndForget();
             }
         });
     }

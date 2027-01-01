@@ -564,8 +564,22 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
 
             tab.MarkAsAdHoc(dto);
 
-            tab.HostControl = _embeddedSessionManager.CreateHostControl(
-                tab, dto.DisplayName, connType, result.Session, settings);
+            try
+            {
+                tab.HostControl = _embeddedSessionManager.CreateHostControl(
+                    tab, dto.DisplayName, connType, result.Session, settings);
+            }
+            catch (Exception ex)
+            {
+                // No view took the session: close it and drop the tab rather than leave one
+                // showing Connecting over a connection nobody can reach.
+                FileLogger.Error($"Quick connect view creation failed: {SshDialogFailureText.LogDetail(ex)}");
+                SessionCoordinator.SafeDisposeSessionResult(result.Session);
+                _main.Connection.CloseFailedMaterialization(tab);
+                _main.StatusText = _localizer["ErrorConnectionFailed"];
+                return;
+            }
+
             tab.Status = SessionStatusTokens.Connected;
             _main.StatusText = ConnectionService.WithConnectWarning(
                 _localizer.Format(
