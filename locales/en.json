@@ -6234,6 +6234,7 @@
   "ToolTlsAuditFindingTls11": "TLS 1.1 is supported - deprecated since 2020",
   "ToolTlsAuditFindingNoTls13": "TLS 1.3 is not supported - recommended for best security",
   "ToolTlsAuditFindingTls13NotTested": "TLS 1.3 could not be tested",
+  "ToolTlsAuditFindingOldVersionsNotTested": "{0} could not be tested, so the grade is capped at A",
   "ToolTlsAuditFindingCiphersNotTested": "Some cipher suites could not be tested, so the grade is capped at A",
   "ToolTlsAuditFindingNoCertificate": "The certificate could not be read",
   "ToolTlsAuditFindingWeakCipher": "Weak cipher suite detected: {0}",

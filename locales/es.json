@@ -6234,6 +6234,7 @@
   "ToolTlsAuditFindingTls11": "TLS 1.1 es compatible: obsoleto desde 2020",
   "ToolTlsAuditFindingNoTls13": "TLS 1.3 no es compatible: se recomienda para m\u00e1xima seguridad",
   "ToolTlsAuditFindingTls13NotTested": "No se pudo probar TLS 1.3",
+  "ToolTlsAuditFindingOldVersionsNotTested": "No se pudo comprobar {0}, por lo que la nota se limita a A",
   "ToolTlsAuditFindingCiphersNotTested": "No se pudieron probar algunos conjuntos de cifrado, por lo que la calificaci\u00f3n se limita a A",
   "ToolTlsAuditFindingNoCertificate": "No se pudo leer el certificado",
   "ToolTlsAuditFindingWeakCipher": "Se detect\u00f3 un conjunto de cifrado d\u00e9bil: {0}",
