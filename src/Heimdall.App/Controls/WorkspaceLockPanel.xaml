@@ -13,8 +13,9 @@
     See the License for the specific language governing permissions and
     limitations under the License.
 -->
-<!-- The workspace lock card, over a whole window: the main window, and each modal dialog that holds a
-     typed secret, where the main window is disabled and could not take the password. The
+<!-- The workspace lock card, over a whole window: the main window, and the session, gateway and bulk
+     password dialogs, where the main window is disabled and could not take the password. Other
+     modal dialogs that hold a typed secret do not carry it. The
      DataContext is the lock source (IsWorkspaceLocked, LockOverlayViewModel); the card binds to
      the one unlock view model of the lock, so every window shares its lockout and busy state. -->
 <UserControl x:Class="Heimdall.App.Controls.WorkspaceLockPanel"
