@@ -738,6 +738,19 @@ propriétaire appartient au client surveillé, ou à la surface de la session po
 Sous Windows 11, le titre de cette invite ne nomme jamais l'hôte : la surveillance laisse donc
 l'invite d'une session externe à l'utilisateur.
 
+Pour un profil qui indique une passerelle RD, Heimdall ne lance pas du tout cette surveillance, en
+mode embarqué comme en mode externe. L'invite peut être celle de la passerelle alors que le mot de
+passe enregistré est celui du serveur cible, et une invite dessinée dans le processus surveillé est
+acceptée sans vérifier à quelle machine elle est destinée. La règle vaut aussi quand la passerelle et
+la cible sont le même hôte. Sous Windows 11, l'invite de la passerelle est dessinée par
+`CredentialUIBroker` dans les deux modes et était déjà refusée ; l'autre cas a été trouvé dans le
+code et n'a pas été reproduit. La règle ne change rien à ce que le client reçoit pour le serveur
+cible : avec NLA activé et un nom d'utilisateur dans le profil, le contrôle embarqué reçoit le mot de
+passe enregistré, ou l'entrée `TERMSRV/<hôte>` est déposée pour mstsc.exe. Sans nom d'utilisateur, le
+mot de passe ne parvient ni à l'un ni à l'autre, et l'utilisateur le saisit. Une limite demeure, dans
+Heimdall : quand aucune invite n'a de fenêtre propriétaire, la surveillance
+d'une autre session embarquée, sans passerelle, peut encore prendre l'invite de celle-ci.
+
 Windows ne conserve qu'**une seule** empreinte de serveur RDP par nom d'hôte.
 Derrière un même nom il y a pourtant souvent plusieurs machines - un pool de
 contrôleurs de domaine, chacun avec son certificat RDP auto-signé. Chaque
@@ -807,8 +820,8 @@ lancement porte un avis qui explique pourquoi. Fournir le mot de passe à cet
 endroit revenait à ouvrir une session sur ce qui répondait à ce nom ou à ce point
 de sortie de tunnel. Ce qui n'a pas changé : le chemin externe n'a toujours aucune
 vérification de certificat propre à Heimdall. Avec NLA activé (niveaux 1 et 2), le
-mot de passe est déposé et rempli comme avant, et c'est mstsc qui vérifie le
-serveur.
+mot de passe est déposé comme avant, et rempli comme avant sauf à travers une
+passerelle RD, et c'est mstsc qui vérifie le serveur.
 
 **L'identifiant `TERMSRV` est circonscrit à la session et balayé.** Quand il est
 déposé, l'entrée est écrite avec `CRED_PERSIST_SESSION` et un marqueur de propriété Heimdall,

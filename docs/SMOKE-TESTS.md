@@ -135,7 +135,7 @@ These are still better as manual smokes:
 - visual drop-target highlight confirmation
 - SSH failure disclosure (`Stage` / `Code` / `Detail`) on auth, gateway, and network errors
 - RDP pre-tab failure disclosure (tunnel / credential / `.rdp` write / launch) when an easy repro is available
-- RDP RD Gateway profile: entering `RdpGateway` forces External mode, imported `.rdp` gateway profiles launch externally, and the lightweight mstsc tab shows launch/autofill/closed status without exposing the password
+- RDP RD Gateway profile: entering `RdpGateway` keeps the chosen mode; importing a `.rdp` file that uses a gateway (`gatewayusagemethod` other than 0) creates an Embedded profile, or keeps the mode of the profile it replaces; in Embedded and in External mode, the Windows prompt of the gateway stays empty and waits for the user, and the log says `RDP prompts left to the user` without naming the gateway (on Windows 11 this line is the check that matters, since the prompt stayed empty before too); the lightweight mstsc tab shows launched then disconnected without exposing the password
 - RDP Settings presets: add/remove/reset width-height rows, invalid rows stay visible, Save is blocked until fixed
 - RDP mid-session pane-scoped disclosure and clear-on-reconnect behavior when a test server is available
 - RDP **Fit window** mode (chosen under **Resolution mode**; new profiles start on **Auto (recommended)**): connect to any RDP target and verify no horizontal or vertical scrollbars appear on the embedded session at any window size or after a resolution change

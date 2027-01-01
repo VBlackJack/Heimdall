@@ -506,10 +506,14 @@ public static partial class CredentialAutofill
             // alone cannot say whose prompt this is. The prompt's owner window can: it is a window
             // of the control that raised it. When a surface is named and any candidate carries an
             // owner, only the candidates owned by that surface are eligible; the rest belong to
-            // another session, whose own watcher will fill them. When no candidate carries an
-            // owner at all, nothing is known and the process match stands as it always has.
+            // another session: its own watcher fills them, or its user does when it has none.
+            // When no candidate carries an owner at all, nothing is known and the process match
+            // stands as it always has, so the watcher of another embedded session can still take
+            // a gateway session's prompt.
             // This branch checks no host, so a prompt drawn inside the watched process is accepted
-            // whatever machine it names.
+            // whatever machine it names. Callers therefore start no watcher for a profile that
+            // names an RD Gateway (RdpPromptFillPolicy): the gateway's prompt would be accepted
+            // here and handed the target's password.
             var ownedBySurface = sessionSurfaceHandle == IntPtr.Zero
                 ? null
                 : ownedByTarget.Where(w => isOwnedBySurface(w.OwnerHandle, sessionSurfaceHandle)).ToList();

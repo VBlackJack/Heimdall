@@ -451,7 +451,7 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
 - Sur une clé d'hôte ou un certificat FTPS qui a changé, l'invite met Refuser par défaut ; les conflits d'import sont détectés aussi contre les entrées hachées ; remplacer une clé abandonne l'ancien blob de clé publique ; l'export écrit de l'UTF-8 sans BOM et conserve mot pour mot les lignes multi-hôtes qu'il ne gère pas entièrement
 - Les fichiers de clés SSH générés sont écrits sans marque d'ordre des octets, avec des fins de ligne LF, la clé privée sous une ACL réservée au propriétaire
 - Les sessions de repli Plink imposent des empreintes `-hostkey` épinglées issues du magasin de confiance partagé et refusent de se lancer quand Heimdall ne peut pas résoudre une empreinte épinglée ou sondée en toute sécurité
-- Le remplissage automatique via le broker d'identifiants exige le nom d'hôte entier dans le titre de l'invite d'un client externe, et une invite possédée par une fenêtre de ce client, avant d'injecter un mot de passe ; dans Heimdall, l'invite d'une session embarquée est reconnue par la fenêtre qui la possède, donc deux sessions qui invitent en même temps remplissent chacune la leur
+- Le remplissage automatique via le broker d'identifiants exige le nom d'hôte entier dans le titre de l'invite d'un client externe, et une invite possédée par une fenêtre de ce client, avant d'injecter un mot de passe ; dans Heimdall, l'invite d'une session embarquée est reconnue par la fenêtre qui la possède, donc deux sessions qui invitent en même temps remplissent chacune la leur ; un profil avec une passerelle RD n'a aucun remplissage automatique, dans les deux modes, car l'invite peut être celle de la passerelle
 - Les limitations de sécurité connues et les notes de modèle de menace sont suivies dans [docs/fr/SECURITY.md](SECURITY.md)
 - Entrées CredMan circonscrites à la session, avec nettoyage déterministe : supprimées après le délai de nettoyage, vidées à la fermeture de Heimdall, et balayées au démarrage et avant chaque lancement externe quand un processus précédent en a laissé une. Un second lancement externe vers le même hôte avec un autre compte, ou avec le même compte et un autre mot de passe, est refusé tant que l'entrée du premier est vivante. L'entrée ne porte pas le port : cela comprend donc deux machines derrière une même adresse. Un lancement externe sans mot de passe enregistré demande le mot de passe au lieu de se connecter avec l'entrée d'un autre lancement ; une entrée que vous avez enregistrée vous-même dans Windows reste utilisée
 
@@ -473,8 +473,8 @@ Un changement de langue d'interface traduit aussi ce qu'un outil ouvert affiche 
     sans rebond se connecte en direct
   - La passerelle RD Gateway d'une session RDP réglée sur "Always" devient la passerelle RD Gateway
     du profil, quand l'authentification auprès de la passerelle passe par un mot de passe (identique
-    au serveur final, demandée, ou avec un identifiant) : Heimdall s'authentifie auprès de la
-    passerelle par mot de passe, comme pour tout profil avec passerelle RD Gateway, et
+    au serveur final, demandée, ou avec un identifiant) : vous saisissez le mot de passe de la
+    passerelle quand Windows le demande, comme pour tout profil avec passerelle RD Gateway, et
     l'identifiant de passerelle lui-même n'est pas repris. Une
     passerelle avec authentification par carte à puce, ou des réglages qui ne correspondent pas à
     ce qui a été mesuré, est ignorée plutôt que contournée. "Never" et "Detect" n'enregistrent aucun

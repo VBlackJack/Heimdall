@@ -607,6 +607,101 @@ public sealed class RdpHandlerTests : IDisposable
         Assert.Equal(1, Volatile.Read(ref autofillCalls));
     }
 
+    [Theory]
+    [InlineData("gateway.example.test", false)]
+    [InlineData("127.0.0.1", false)]
+    [InlineData(null, true)]
+    [InlineData("  ", true)]
+    public async Task ConnectAsync_External_StartsTheAutofillWatcherOnlyWithoutAGateway(
+        string? gateway,
+        bool watched)
+    {
+        FakeLaunchedRdpClientProcess process = new FakeLaunchedRdpClientProcess(4242);
+        TrackingRdpExternalClientLauncher launcher = new TrackingRdpExternalClientLauncher
+        {
+            ProcessToReturn = process
+        };
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+        {
+            CredentialWritten = true
+        };
+        int autofillCalls = 0;
+        TaskCompletionSource autofillEntered =
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        RdpHandler handler = CreateHandler(
+            launcher,
+            credentialManager,
+            new LocalizationManager(),
+            (_, _, _, _, _) =>
+            {
+                Interlocked.Increment(ref autofillCalls);
+                autofillEntered.TrySetResult();
+                return Task.FromResult(true);
+            });
+        ServerProfileDto server = CreateCredentialedServer();
+        server.RdpGateway = gateway;
+        AppSettings settings = new AppSettings
+        {
+            RdpArtifactCleanupDelayMs = 1,
+            RdpCredentialAutofillTimeoutMs = 1
+        };
+
+        ConnectionResult result = await handler.ConnectAsync(
+            server,
+            settings,
+            CancellationToken.None,
+            RdpModeOverride.ForceExternal);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, credentialManager.WriteCalls);
+
+        // Settled when ConnectAsync returns, so nothing is waited for: the watcher task is
+        // started only when this source exists, and the exit handler holds it.
+        Assert.Equal(watched, WatcherSourceOf(process) is not null);
+
+        if (watched)
+        {
+            await autofillEntered.Task.WaitAsync(AutofillObservationBudget);
+        }
+
+        Assert.Equal(watched ? 1 : 0, Volatile.Read(ref autofillCalls));
+    }
+
+    /// <summary>
+    /// The watcher's cancellation source, read from what the client's exit handler captured.
+    /// Fails when the handler captures no such variable, so a rename cannot pass as "none".
+    /// </summary>
+    private static CancellationTokenSource? WatcherSourceOf(FakeLaunchedRdpClientProcess process)
+    {
+        const System.Reflection.BindingFlags Fields = System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.Public
+            | System.Reflection.BindingFlags.NonPublic;
+
+        Queue<object> scopes = new Queue<object>();
+        scopes.Enqueue(Assert.IsAssignableFrom<object>(process.ExitedTarget));
+
+        while (scopes.TryDequeue(out object? scope))
+        {
+            foreach (System.Reflection.FieldInfo field in scope.GetType().GetFields(Fields))
+            {
+                if (field.FieldType == typeof(CancellationTokenSource)
+                    && field.Name.Contains("autofillCancellation", StringComparison.Ordinal))
+                {
+                    return (CancellationTokenSource?)field.GetValue(scope);
+                }
+
+                if (field.Name.StartsWith("CS$<>", StringComparison.Ordinal)
+                    && field.GetValue(scope) is object outer)
+                {
+                    scopes.Enqueue(outer);
+                }
+            }
+        }
+
+        Assert.Fail("The exit handler captures no watcher cancellation source.");
+        return null;
+    }
+
     [Fact]
     public async Task ConnectAsync_ExternalClientExits_CancelsTheAutofillWatcher()
     {
@@ -1739,6 +1834,73 @@ public sealed class RdpHandlerTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The gateway line is read from the log file, and the logger has one instance, so these run
+    /// alone.
+    /// </summary>
+    [Collection(TunnelFailureLogFileCollection.Name)]
+    public sealed class GatewayPromptLogTests : IDisposable
+    {
+        private const string Line = "RDP prompts left to the user";
+        private const string Gateway = "gateway01.contoso.example";
+        private const string Host = "payroll-rdp01.contoso.example";
+        private const string UserName = "alice-operator";
+
+        private readonly string _logDirectory =
+            Path.Combine(Path.GetTempPath(), $"heimdall-rdp-gateway-log-{Guid.NewGuid():N}");
+
+        public GatewayPromptLogTests()
+        {
+            Heimdall.Core.Logging.FileLogger.SetEnabled(true);
+            Heimdall.Core.Logging.FileLogger.Initialize(_logDirectory, flushIntervalMs: 60000);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(_logDirectory, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder is not worth failing a test over.
+            }
+        }
+
+        // The same line with and without a stored password, so the log does not tell which.
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ConnectAsync_ExternalGatewayProfile_LogsTheSameLineNamingNothing(bool storedPassword)
+        {
+            ServerProfileDto server = storedPassword ? CreateCredentialedServer() : CreateServer("External");
+            server.RemoteServer = Host;
+            server.RdpUsername = UserName;
+            server.RdpGateway = Gateway;
+
+            await LaunchAndCaptureFileAsync(new TrackingRdpCredentialManager(), server);
+
+            string written = Assert.Single(ReadLogLines(), line => line.Contains(Line, StringComparison.Ordinal));
+            Assert.EndsWith(
+                Line + ": the profile names an RD Gateway "
+                    + Heimdall.Core.Logging.LogIdentity.Profile(server.Id),
+                written,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain(Gateway, written, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(Host, written, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("contoso", written, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(UserName, written, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private string[] ReadLogLines()
+        {
+            Heimdall.Core.Logging.FileLogger.Flush();
+            return Directory.EnumerateFiles(_logDirectory, "heimdall_*.log")
+                .SelectMany(File.ReadAllLines)
+                .ToArray();
+        }
+    }
+
     private static RdpHandler CreateHandler(IRdpExternalClientLauncher launcher)
     {
         return CreateHandler(new PassThroughTunnelService(), launcher);
@@ -2041,6 +2203,9 @@ public sealed class RdpHandlerTests : IDisposable
         public int Id { get; } = id;
 
         public int ExitCode => 0;
+
+        /// <summary>What the subscribed exit handler captured.</summary>
+        public object? ExitedTarget => exited?.Target;
 
         public bool EnableRaisingEvents { get; set; }
 

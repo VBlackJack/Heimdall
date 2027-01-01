@@ -297,6 +297,11 @@ sign-in, including when you type the password because the server refused the sav
 delay or the connection watchdog, whichever is longer, plus 15 seconds. Without a saved
 password, or when Heimdall withholds it because the server's identity is not verified and NLA
 is off, only the connection watchdog applies. With the watchdog at 0, there is no limit.
+When the profile names an RD Gateway, Heimdall does not watch for the prompt, because it can be the
+gateway's and the saved password is the server's: type the gateway password yourself. An
+embedded session then gets the longer wait with or without a saved password, unless the watchdog
+is at 0. Heimdall therefore gives up later on a gateway that does not answer: after 105 seconds
+with the default settings, instead of 45 without a saved password before.
 
 **.rdp file and credential cleanup delay** - external mode writes a temporary `.rdp` file and a
 credential; this is how long Heimdall waits before deleting them, so `mstsc.exe` has time to

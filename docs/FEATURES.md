@@ -451,7 +451,7 @@ Changing the interface language also translates what an open tool already shows 
 - On a changed host key or FTPS certificate the prompt defaults to Reject; import conflicts are detected against hashed entries too; replacing a key drops the previous public key blob; export writes UTF-8 without BOM and keeps multi-host lines it does not fully manage verbatim
 - Generated SSH key files are written without a byte order mark, with LF endings, the private key under an owner-only ACL
 - Plink fallback sessions enforce pinned `-hostkey` fingerprints from the shared trust store and refuse to launch when Heimdall cannot resolve a pinned/probed fingerprint safely
-- Credential broker autofill requires the whole host name in the title of an external client's prompt, and a prompt owned by a window of that client, before injecting a password; inside Heimdall, the prompt of an embedded session is matched by the window that owns it, so two sessions prompting at once each fill their own
+- Credential broker autofill requires the whole host name in the title of an external client's prompt, and a prompt owned by a window of that client, before injecting a password; inside Heimdall, the prompt of an embedded session is matched by the window that owns it, so two sessions prompting at once each fill their own; a profile with an RD Gateway gets no autofill in either mode, because the prompt can be the gateway's
 - Known security limitations and threat model notes are tracked in [docs/SECURITY.md](SECURITY.md)
 - Session-scoped CredMan entries with deterministic cleanup: released after the cleanup delay, flushed when Heimdall exits, and swept at startup and before every external launch when an earlier process left one behind. A second external launch to the same host with another account, or with the same account and another password, is refused while the first one's entry is live. The entry does not name the port, so this includes two machines behind one address. An external launch with no stored password asks for the password instead of signing in with the entry of another launch; an entry you saved in Windows yourself is still used
 
@@ -470,9 +470,9 @@ Changing the interface language also translates what an open tool already shows 
     Sessions that share a jump host share one gateway, and a local gateway with the same host, port
     and user is reused instead of duplicated. A session without a jump host connects directly
   - The RD Gateway of an RDP session set to "Always" becomes the profile's RD Gateway, when the
-    gateway sign-in uses a password (same as the end server, prompt, or a login): Heimdall signs in
-    to the gateway with a password, as for any RD Gateway profile, and the gateway login itself is
-    not carried over. A
+    gateway sign-in uses a password (same as the end server, prompt, or a login): you type
+    the gateway password when Windows asks for it, as for any RD Gateway profile, and the gateway
+    login itself is not carried over. A
     gateway with a smart card sign-in, or settings that do not match what was measured, is skipped
     rather than connected around. "Never" and "Detect" store no gateway server, so these sessions
     connect directly, as they do in MobaXterm

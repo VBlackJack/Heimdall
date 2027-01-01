@@ -12,6 +12,14 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## 2027-01-01: Heimdall no longer fills the Windows password prompt of a session that goes through an RD Gateway
+
+### Connections, tabs and panes
+
+- Remote Desktop through an RD Gateway: Heimdall no longer watches for the Windows password prompt of these sessions, in Embedded or External mode. When the prompt was drawn inside the client itself, nothing checked which machine it was for, so the saved password of the server could be typed in the prompt of the gateway. This was found by reading the code: on Windows 11 the prompt is drawn by another program of Windows, and Heimdall already left it alone. What the client receives for the server itself does not change. In Embedded mode, if the profile has a saved password and no user name, Heimdall no longer types that password either: you type it, as External mode already required. The security guide states one limit, with several embedded sessions open.
+- An Embedded session through an RD Gateway now gets the longer sign-in wait even when it has no saved password, because you have to type the gateway password. Heimdall then gives up on a gateway that does not answer after 105 seconds instead of 45, with the default settings.
+- The architecture guide and the smoke tests no longer say that an RD Gateway forces the External mode: it does not.
+
 ## 2027-01-01: An external Remote Desktop session no longer signs in with another session's account
 
 ### Connections, tabs and panes

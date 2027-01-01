@@ -664,6 +664,17 @@ owner window belongs to the client it watches, or to the session's own surface f
 session. On Windows 11 the title of that prompt never names the host, so the watcher leaves the
 prompt of an external session to the user.
 
+For a profile that names an RD Gateway, Heimdall does not start this watcher at all, embedded or
+external. The prompt can be the gateway's while the saved password is the target server's, and a
+prompt drawn inside the watched process is accepted without checking which machine it is for. The
+rule also holds when the gateway and the target are the same host. On Windows 11 the gateway's prompt
+is drawn by `CredentialUIBroker` in both modes and was already refused; the other case was found in
+the code and not reproduced. The rule changes nothing in what the client receives for the target
+server: with NLA on and a user name in the profile, the embedded control gets the saved password, or
+the `TERMSRV/<host>` entry is staged for mstsc.exe. Without a user name the password reaches neither,
+and the user types it. One limit remains, inside Heimdall: when no prompt has an owner window, the
+watcher of another embedded session, one without a gateway, can still take the prompt of this one.
+
 Windows keeps exactly **one** RDP server thumbprint per host name. Behind a
 single name there is often more than one machine - a pool of domain
 controllers, each with its own self-signed RDP certificate. Every connection
@@ -727,7 +738,8 @@ the credential prompt: mstsc asks the user, and the launch carries a notice
 saying why. Supplying the password there meant signing in to whatever answered
 at that name or tunnel endpoint. What did not change: the external path still
 has no Heimdall certificate gate. With NLA on (levels 1 and 2) the password is
-staged and filled in as before, and it is mstsc that checks the server.
+staged as before, and filled in as before except through an RD Gateway, and it is
+mstsc that checks the server.
 
 **The `TERMSRV` credential is session-scoped and swept.** When it is staged, the entry is written
 with `CRED_PERSIST_SESSION` and a Heimdall ownership marker, released after the

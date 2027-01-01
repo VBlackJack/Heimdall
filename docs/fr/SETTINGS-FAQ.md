@@ -343,6 +343,12 @@ celui du profil : ce délai ou celui du watchdog de connexion, le plus long des 
 15 secondes. Sans mot de passe enregistré, ou quand Heimdall ne l'envoie pas parce que
 l'identité du serveur n'est pas vérifiée et que NLA est désactivé, seul le watchdog de
 connexion s'applique. Avec le watchdog à 0, il n'y a pas de limite.
+Quand le profil indique une passerelle RD, Heimdall ne surveille pas l'invite, car elle peut être
+celle de la passerelle alors que le mot de passe enregistré est celui du serveur : saisissez
+vous-même le mot de passe de la passerelle. Une session embarquée a alors l'attente longue, avec
+ou sans mot de passe enregistré, sauf si le watchdog est à 0. Heimdall abandonne donc plus tard
+quand une passerelle ne répond pas : après 105 secondes avec les réglages par défaut, au lieu de 45
+auparavant sans mot de passe enregistré.
 
 **Délai de nettoyage du fichier .rdp et des identifiants** - le mode externe écrit un fichier
 `.rdp` temporaire et un identifiant ; c'est le délai avant suppression, pour laisser à
