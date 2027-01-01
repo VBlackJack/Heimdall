@@ -151,7 +151,12 @@ public partial class MainWindow
 
         // Hide/show entire tab strip by collapsing the TabPanel
         // Single session fullscreen = no tab bar needed
-        if (isFullscreen && vm.Connection.ActiveSessions.Count <= 1)
+        bool hideTabStrip = isFullscreen && vm.Connection.ActiveSessions.Count <= 1;
+
+        // The folder headers are a row of their own, outside the strip: they go with it.
+        vm.Connection.IsTabStripHiddenInFullscreen = hideTabStrip;
+
+        if (hideTabStrip)
         {
             SessionTabControl.Tag = "fullscreen-notabs";
             // Use a style that hides the header panel

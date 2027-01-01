@@ -26,6 +26,26 @@ public sealed class MainWindowFullscreenChromeSourceTests
 
     private const string ExitBranch = "if (_uiState.IsFullscreen)";
 
+    private const string NotifySignature = "private void NotifyEmbeddedViewsFullscreen(bool isFullscreen)";
+
+    /// <summary>
+    /// The folder headers are a row of their own, outside the strip whose panel is hidden, so the
+    /// same decision has to reach the view model that shows the row.
+    /// </summary>
+    [Fact]
+    public void TheFolderHeaderRowFollowsTheHiddenStrip()
+    {
+        string body = SourceStatements.Method(
+            SourceStatements.Logic("src", "Heimdall.App", "MainWindow.WindowUI.cs"),
+            NotifySignature);
+
+        SourceStatements.AssertStatementChain(
+            body,
+            "bool hideTabStrip = isFullscreen && vm.Connection.ActiveSessions.Count <= 1;");
+        SourceStatements.AssertStatementChain(body, "vm.Connection.IsTabStripHiddenInFullscreen = hideTabStrip;");
+        SourceStatements.AssertStatementChain(body, "if (hideTabStrip)");
+    }
+
     private static string FirstBlockOf(string scope)
     {
         int depth = 0;
