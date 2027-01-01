@@ -364,6 +364,21 @@
             var osc52MaxBase64Chars = 174764;
             // Largest UTF-8 text a buffer reply carries; mirrors TerminalBufferReadCoordinator.PageMaxTextBytes.
             var bufferMaxBytes = 4 * 1024 * 1024;
+            // Largest UTF-8 text of "copy last command output"; the tail is kept.
+            var lastOutputMaxBytes = 1024 * 1024;
+            // Mirrors EmbeddedSshView.LongCommandAlertThresholdMs: the host hears of no shorter command.
+            var longCommandMinMilliseconds = 10000;
+            // Longest OSC 7 value decoded, and the most of an OSC 133 value that is read.
+            var osc7MaxChars = 40960;
+            var osc133MaxChars = 64;
+            // The prompt marks kept for Ctrl+Shift+Up and Down.
+            var maxPromptMarks = 500;
+            // The bar beside a finished command's prompt. A failure is wider, so colour is not the
+            // only signal; the colours are the scheme's, these when it names none.
+            var successMarkColor = '#50FA7B';
+            var failureMarkColor = '#FF5555';
+            var successMarkWidthPixels = 2;
+            var failureMarkWidthPixels = 4;
             // Bytes handed to String.fromCharCode at once when encoding a buffer reply.
             var base64ChunkBytes = 32 * 1024;
             // keyCode of the M key, the key of the host's masked-copy chord (Ctrl+Shift+M).
@@ -515,29 +530,282 @@
                 return { base64: bytesToBase64Chunked(bytes), truncated: truncated };
             }
 
-            function tryParseOsc7Path(data) {
+            // ── Shell integration (OSC 7, 133 and 52) ────────────────
+            // The host of the first OSC 7 read on this page. Another one is a nested shell
+            // (ssh, a container), whose paths mean nothing on this session's server.
+            var cwdAuthority = null;
+
+            // The directory an OSC 7 value names, or '' when it cannot be known.
+            function readReportedDirectory(data) {
+                var scheme = 'file://';
+                if (data.length > osc7MaxChars || data.indexOf(scheme) !== 0) {
+                    return '';
+                }
+                var rest = data.substring(scheme.length);
+                var pathStart = rest.indexOf('/');
+                if (pathStart < 0) {
+                    return '';
+                }
+                var path;
                 try {
-                    if (!data || data.indexOf('file://') !== 0) {
-                        return null;
-                    }
-
-                    var rest = data.substring('file://'.length);
-                    var pathStart = rest.indexOf('/');
-                    if (pathStart < 0) {
-                        return null;
-                    }
-
-                    var encodedPath = rest.substring(pathStart);
-                    if (!encodedPath) {
-                        return null;
-                    }
-
-                    var path = decodeURIComponent(encodedPath);
-                    return path || null;
+                    path = decodeURIComponent(rest.substring(pathStart));
                 }
                 catch (error) {
-                    return null;
+                    return '';
                 }
+                var authority = rest.substring(0, pathStart).toLowerCase();
+                if (cwdAuthority === null) {
+                    cwdAuthority = authority;
+                }
+                return authority === cwdAuthority ? path : '';
+            }
+
+            // OSC 133 prompt marks (FinalTerm / shell integration). Every marker lives in the
+            // normal buffer.
+            var promptMarks = [];
+            // The prompt whose command is not finished: { marker, decoration }.
+            var currentMark = null;
+            // { start, startColumn, startCols, startedAt } between C and D.
+            var runningOutput = null;
+            // { start, startColumn, startCols, end, endColumn, endCols } of the last finished command.
+            var lastOutput = null;
+
+            function isLiveMarker(marker) {
+                return !!marker && !marker.isDisposed && marker.line >= 0;
+            }
+
+            function disposePromptMark(mark) {
+                if (mark.decoration) {
+                    mark.decoration.dispose();
+                }
+                mark.marker.dispose();
+            }
+
+            function forgetRunningOutput() {
+                if (runningOutput) {
+                    runningOutput.start.dispose();
+                    runningOutput = null;
+                }
+            }
+
+            function forgetLastOutput() {
+                if (lastOutput) {
+                    lastOutput.start.dispose();
+                    lastOutput.end.dispose();
+                    lastOutput = null;
+                }
+            }
+
+            // The command in hand and the one before it; the prompt marks stay.
+            function forgetCommands() {
+                currentMark = null;
+                forgetRunningOutput();
+                forgetLastOutput();
+            }
+
+            function forgetShellMarks() {
+                forgetCommands();
+                promptMarks.forEach(disposePromptMark);
+                promptMarks = [];
+            }
+
+            function prunePromptMarks() {
+                promptMarks = promptMarks.filter(function (mark) {
+                    if (isLiveMarker(mark.marker)) {
+                        return true;
+                    }
+                    disposePromptMark(mark);
+                    return false;
+                });
+            }
+
+            function startPrompt() {
+                if (runningOutput) {
+                    // Its end was never said: what the last command printed is not known.
+                    forgetRunningOutput();
+                    forgetLastOutput();
+                }
+                var buffer = term.buffer.active;
+                // A prompt drawn again on its own row is the same prompt.
+                if (currentMark && isLiveMarker(currentMark.marker) && currentMark.marker.line === buffer.baseY + buffer.cursorY) {
+                    return;
+                }
+                prunePromptMarks();
+                var marker = term.registerMarker(0);
+                if (!marker) {
+                    return;
+                }
+                currentMark = { marker: marker, decoration: null };
+                promptMarks.push(currentMark);
+                while (promptMarks.length > maxPromptMarks) {
+                    disposePromptMark(promptMarks.shift());
+                }
+            }
+
+            function startOutput() {
+                if (!currentMark) {
+                    return;
+                }
+                forgetRunningOutput();
+                var start = term.registerMarker(0);
+                if (start) {
+                    runningOutput = {
+                        start: start,
+                        startColumn: term.buffer.active.cursorX,
+                        startCols: term.cols,
+                        startedAt: Date.now()
+                    };
+                }
+            }
+
+            function finishCommand(status) {
+                if (!currentMark) {
+                    return;
+                }
+                var mark = currentMark;
+                var exitCode = parseInt(status, 10) || 0;
+                currentMark = null;
+                if (runningOutput) {
+                    var running = runningOutput;
+                    runningOutput = null;
+                    forgetLastOutput();
+                    var end = term.registerMarker(0);
+                    if (end) {
+                        lastOutput = {
+                            start: running.start,
+                            startColumn: running.startColumn,
+                            startCols: running.startCols,
+                            end: end,
+                            endColumn: term.buffer.active.cursorX,
+                            endCols: term.cols
+                        };
+                    } else {
+                        running.start.dispose();
+                    }
+                    var durationMs = Math.max(0, Date.now() - running.startedAt);
+                    if (durationMs >= longCommandMinMilliseconds) {
+                        postMessage('cmd-done:' + exitCode + ':' + durationMs);
+                    }
+                }
+                decoratePromptMark(mark, exitCode !== 0);
+            }
+
+            function decoratePromptMark(mark, failed) {
+                if (!isLiveMarker(mark.marker) || mark.decoration) {
+                    return;
+                }
+                var theme = term.options.theme || {};
+                var color = failed ? theme.red || failureMarkColor : theme.green || successMarkColor;
+                var width = failed ? failureMarkWidthPixels : successMarkWidthPixels;
+                mark.decoration = term.registerDecoration({ marker: mark.marker, width: 1 });
+                if (mark.decoration) {
+                    mark.decoration.onRender(function (element) {
+                        element.style.boxSizing = 'border-box';
+                        element.style.borderLeft = width + 'px solid ' + color;
+                        element.style.pointerEvents = 'none';
+                    });
+                }
+            }
+
+            function handleShellMark(data) {
+                // A full-screen program's screen is not the command line.
+                if (term.buffer.active.type !== 'normal') {
+                    return;
+                }
+                // Only the head is read: fish sends a long parameter after C.
+                var parts = data.substring(0, osc133MaxChars).split(';');
+                if (parts[0] === 'A') {
+                    startPrompt();
+                } else if (parts[0] === 'C') {
+                    startOutput();
+                } else if (parts[0] === 'D') {
+                    finishCommand(parts[1]);
+                }
+            }
+
+            function navigatePromptMark(direction) {
+                prunePromptMarks();
+                if (promptMarks.length === 0) {
+                    return;
+                }
+                var currentTop = term.buffer.active.viewportY;
+                if (direction < 0) {
+                    for (var i = promptMarks.length - 1; i >= 0; i--) {
+                        var line = promptMarks[i].marker.line;
+                        if (line < currentTop) {
+                            term.scrollToLine(line);
+                            return;
+                        }
+                    }
+                    term.scrollToLine(promptMarks[0].marker.line);
+                } else {
+                    for (var j = 0; j < promptMarks.length; j++) {
+                        var nextLine = promptMarks[j].marker.line;
+                        if (nextLine > currentTop) {
+                            term.scrollToLine(nextLine);
+                            return;
+                        }
+                    }
+                    term.scrollToBottom();
+                }
+            }
+
+            // The last finished command's output, never an older one's. Nothing when its rows left
+            // the buffer, or when a new width moved a position inside a row.
+            function postLastCommandOutput() {
+                var output = lastOutput;
+                if (!output || !isLiveMarker(output.start) || !isLiveMarker(output.end)
+                    || (output.startColumn !== 0 && term.cols !== output.startCols)
+                    || (output.endColumn !== 0 && term.cols !== output.endCols)) {
+                    postMessage('last-cmd-output:');
+                    return;
+                }
+                var buffer = term.buffer.normal;
+                var startRow = output.start.line;
+                var endRow = Math.min(buffer.length - 1, output.end.line);
+                var lines = [];
+                for (var row = startRow; row <= endRow; row++) {
+                    var line = buffer.getLine(row);
+                    if (!line) continue;
+                    var next = row < endRow ? buffer.getLine(row + 1) : null;
+                    // The last row stops where the command did: what follows is the next prompt.
+                    var rowText = line.translateToString(
+                        row < endRow && !(next && next.isWrapped),
+                        row === startRow ? output.startColumn : 0,
+                        row === endRow ? output.endColumn : undefined);
+                    if (line.isWrapped && lines.length > 0) {
+                        lines[lines.length - 1] += rowText;
+                    } else {
+                        lines.push(rowText);
+                    }
+                }
+                while (lines.length > 0 && lines[lines.length - 1] === '') {
+                    lines.pop();
+                }
+                var encoded = new TextEncoder().encode(lines.join('\n'));
+                var truncatedFlag = '0';
+                if (encoded.length > lastOutputMaxBytes) {
+                    truncatedFlag = '1';
+                    var cut = encoded.length - lastOutputMaxBytes;
+                    while (cut < encoded.length && (encoded[cut] & utf8ContinuationMask) === utf8ContinuationBits) {
+                        cut++;
+                    }
+                    encoded = encoded.subarray(cut);
+                }
+                postMessage('last-cmd-output:' + truncatedFlag + ':' + bytesToBase64Chunked(encoded));
+            }
+
+            // xterm's write queue stops for good when a handler throws, so none may.
+            function registerOsc(code, handler) {
+                term.parser.registerOscHandler(code, function (data) {
+                    try {
+                        handler(data);
+                    }
+                    catch (error) {
+                        // The sequence is lost; the output after it is not.
+                    }
+                    return true;
+                });
             }
 
             // Returns whether the cell metrics could be measured. When they cannot, the fit does
@@ -1547,191 +1815,29 @@
                     });
                 }
 
-                // ── OSC 133 Prompt Marks (FinalTerm / shell integration) ──
-                var maxPromptZones = 500;
-                var promptZones = [];
-                var activePromptZone = null;
-
-                function pruneDisposedPromptZones() {
-                    var kept = [];
-                    for (var i = 0; i < promptZones.length; i++) {
-                        var z = promptZones[i];
-                        if (z.promptMarker && !z.promptMarker.isDisposed && z.promptMarker.line >= 0) {
-                            kept.push(z);
-                        } else {
-                            disposeZone(z);
-                        }
-                    }
-                    promptZones = kept;
-                }
-
-                function disposeZone(z) {
-                    if (!z) return;
-                    try { if (z.decoration) z.decoration.dispose(); } catch (e) { }
-                    try { if (z.promptMarker) z.promptMarker.dispose(); } catch (e) { }
-                    try { if (z.outputStartMarker) z.outputStartMarker.dispose(); } catch (e) { }
-                    try { if (z.outputEndMarker) z.outputEndMarker.dispose(); } catch (e) { }
-                }
-
-                function navigatePromptMark(direction) {
-                    pruneDisposedPromptZones();
-                    if (promptZones.length === 0 || !term || !term.buffer) {
+                registerOsc(133, handleShellMark);
+                // An unreadable value is posted as empty: the host forgets the directory it had.
+                registerOsc(7, function (data) {
+                    postMessage('cwd:' + stringToBase64(readReportedDirectory(data)));
+                });
+                // OSC 52 write-only clipboard bridge (remote-to-local). Host enforces opt-in setting.
+                // Clipboard read queries ('?') are strictly refused.
+                registerOsc(52, function (data) {
+                    var sep = data.indexOf(';');
+                    if (sep < 0) {
                         return;
                     }
-                    var currentTop = term.buffer.active.viewportY;
-                    if (direction < 0) {
-                        for (var i = promptZones.length - 1; i >= 0; i--) {
-                            var line = promptZones[i].promptMarker.line;
-                            if (line < currentTop) {
-                                term.scrollToLine(line);
-                                return;
-                            }
-                        }
-                        term.scrollToLine(promptZones[0].promptMarker.line);
-                    } else {
-                        for (var j = 0; j < promptZones.length; j++) {
-                            var nextLine = promptZones[j].promptMarker.line;
-                            if (nextLine > currentTop) {
-                                term.scrollToLine(nextLine);
-                                return;
-                            }
-                        }
-                        term.scrollToBottom();
-                    }
-                }
-
-                function postLastCommandOutput() {
-                    pruneDisposedPromptZones();
-                    if (!term || !term.buffer || !term.buffer.normal) {
-                        postMessage('last-cmd-output:');
+                    var payload = data.substring(sep + 1);
+                    if (!payload || payload === '?' || payload.length > osc52MaxBase64Chars) {
                         return;
                     }
-                    var targetZone = null;
-                    for (var i = promptZones.length - 1; i >= 0; i--) {
-                        var z = promptZones[i];
-                        if (z.outputStartMarker && !z.outputStartMarker.isDisposed && z.outputStartMarker.line >= 0
-                            && z.outputEndMarker && !z.outputEndMarker.isDisposed && z.outputEndMarker.line >= z.outputStartMarker.line) {
-                            targetZone = z;
-                            break;
-                        }
-                    }
-                    if (!targetZone) {
-                        postMessage('last-cmd-output:');
-                        return;
-                    }
-                    var buffer = term.buffer.normal;
-                    var startRow = Math.max(0, targetZone.outputStartMarker.line);
-                    var endRow = Math.min(buffer.length - 1, targetZone.outputEndMarker.line);
-                    var lines = [];
-                    for (var row = startRow; row <= endRow; row++) {
-                        var line = buffer.getLine(row);
-                        if (!line) continue;
-                        var next = row + 1 <= endRow ? buffer.getLine(row + 1) : null;
-                        var rowText = line.translateToString(!(next && next.isWrapped));
-                        if (line.isWrapped && lines.length > 0) {
-                            lines[lines.length - 1] += rowText;
-                        } else {
-                            lines.push(rowText);
-                        }
-                    }
-                    while (lines.length > 0 && lines[lines.length - 1] === '') {
-                        lines.pop();
-                    }
-                    var text = lines.join('\n');
-                    var encoded = new TextEncoder().encode(text);
-                    var maxBytes = 1024 * 1024;
-                    var truncatedFlag = '0';
-                    if (encoded.length > maxBytes) {
-                        truncatedFlag = '1';
-                        var cut = encoded.length - maxBytes;
-                        while (cut < encoded.length && (encoded[cut] & utf8ContinuationMask) === utf8ContinuationBits) {
-                            cut++;
-                        }
-                        encoded = encoded.subarray(cut);
-                    }
-                    postMessage('last-cmd-output:' + truncatedFlag + ':' + bytesToBase64Chunked(encoded));
-                }
-
-                if (typeof term.registerOscHandler === 'function') {
-                    term.registerOscHandler(133, function (data) {
-                        if (!term || !term.buffer || term.buffer.active.type !== 'normal' || typeof term.registerMarker !== 'function') {
-                            return true;
-                        }
-                        var parts = typeof data === 'string' ? data.split(';') : [];
-                        var code = parts[0] || '';
-                        if (code === 'A') {
-                            pruneDisposedPromptZones();
-                            var marker = term.registerMarker(0);
-                            if (marker) {
-                                activePromptZone = {
-                                    promptMarker: marker,
-                                    outputStartMarker: null,
-                                    outputEndMarker: null,
-                                    startedAt: null,
-                                    exitCode: null,
-                                    decoration: null
-                                };
-                                promptZones.push(activePromptZone);
-                                while (promptZones.length > maxPromptZones) {
-                                    disposeZone(promptZones.shift());
-                                }
-                            }
-                        } else if (code === 'C' && activePromptZone) {
-                            activePromptZone.outputStartMarker = term.registerMarker(0);
-                            activePromptZone.startedAt = Date.now();
-                        } else if (code === 'D' && activePromptZone) {
-                            activePromptZone.outputEndMarker = term.registerMarker(0);
-                            var exitCode = parts.length > 1 ? parseInt(parts[1], 10) : 0;
-                            if (isNaN(exitCode)) {
-                                exitCode = 0;
-                            }
-                            activePromptZone.exitCode = exitCode;
-                            var durationMs = activePromptZone.startedAt ? Math.max(0, Date.now() - activePromptZone.startedAt) : 0;
-                            postMessage('cmd-done:' + exitCode + ':' + durationMs);
-                            if (typeof term.registerDecoration === 'function' && activePromptZone.promptMarker && !activePromptZone.promptMarker.isDisposed) {
-                                try {
-                                    var markerColor = exitCode === 0 ? '#50FA7B' : '#FF5555';
-                                    activePromptZone.decoration = term.registerDecoration({
-                                        marker: activePromptZone.promptMarker,
-                                        width: 1,
-                                        overviewRulerOptions: {
-                                            color: markerColor,
-                                            position: 'left'
-                                        }
-                                    });
-                                } catch (e) {
-                                    // Decoration optional if renderer unavailable.
-                                }
-                            }
-                            activePromptZone = null;
-                        }
-                        return true;
-                    });
-                    term.registerOscHandler(7, function (data) {
-                        var path = tryParseOsc7Path(data);
-                        if (path) {
-                            postMessage('cwd:' + stringToBase64(path));
-                        }
-                        return true;
-                    });
-                    // OSC 52 write-only clipboard bridge (remote-to-local). Host enforces opt-in setting.
-                    // Clipboard read queries ('?') are strictly refused.
-                    term.registerOscHandler(52, function (data) {
-                        if (typeof data !== 'string') {
-                            return true;
-                        }
-                        var sep = data.indexOf(';');
-                        if (sep < 0) {
-                            return true;
-                        }
-                        var payload = data.substring(sep + 1);
-                        if (!payload || payload === '?' || payload.length > osc52MaxBase64Chars) {
-                            return true;
-                        }
-                        postMessage('osc52-write:' + payload);
-                        return true;
-                    });
-                }
+                    postMessage('osc52-write:' + payload);
+                });
+                // RIS replaces the buffers without disposing their markers. False: xterm still resets.
+                term.parser.registerEscHandler({ final: 'c' }, function () {
+                    forgetShellMarks();
+                    return false;
+                });
 
                 // ── Selection auto-copy (via C# host for clipboard access) ──
                 term.onSelectionChange(function () {
@@ -2053,7 +2159,13 @@
                     var startsInsideEscape = cutEscape !== '';
                     var scanned = cutEscape + lossyUtf8Decoder.decode(bytes);
                     var tail = /\x1b(?:\[[0-9;:?]*[ -\/]*|\][^\x07\x1b]*)?$/.exec(scanned);
-                    cutEscape = tail && tail[0].length <= cutEscapeMaxChars ? tail[0] : '';
+                    cutEscape = '';
+                    if (tail) {
+                        // A long OSC (a clipboard payload) keeps only its opening: the pieces
+                        // that follow are still inside it and must not be rewritten.
+                        cutEscape = tail[0].length <= cutEscapeMaxChars ? tail[0]
+                            : (tail[0].charAt(1) === ']' ? '\x1b]' : '');
+                    }
                     var attributes = new Set(programAttributes);
                     trackAttributes(scanned, programAttributes);
 
@@ -2144,8 +2256,9 @@
                     }
                     forgetAttributes();
                     // As bytes, and after CAN: ends a character or an escape sequence cut by the drop.
+                    // A mark may be among what was dropped. Forgotten once what came before is parsed.
                     term.write(new TextEncoder().encode(
-                        '\x18\x1b[0m\r\n' + sessionEndedColor + outputDroppedText + '\x1b[0m\r\n'));
+                        '\x18\x1b[0m\r\n' + sessionEndedColor + outputDroppedText + '\x1b[0m\r\n'), forgetCommands);
                 }
 
                 function handOver(data) {

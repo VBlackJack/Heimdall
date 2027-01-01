@@ -336,6 +336,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     private string _sessionLogDisplayName = string.Empty;
     private string _sessionLogEndpoint = string.Empty;
     private string? _lastKnownCwd;
+    // Built in the constructor: the remote program's clipboard writes, paced and gated.
+    private readonly Services.Osc52ClipboardWriter _osc52Writer;
     private Heimdall.Terminal.Logging.AsciinemaCastRecorder? _castRecorder;
     private SshShellSession? _session;
     private Heimdall.Terminal.ITerminalSession? _terminalSession;
@@ -476,6 +478,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// <summary>Terminal appearance settings (font, color scheme). Set by EmbeddedSessionManager before Loaded fires.</summary>
     public AppSettings? TerminalSettings { get; set; }
 
+    /// <summary>
+    /// Whether the remote program may write the clipboard (OSC 52), read from the live settings at
+    /// each write. Set by EmbeddedSessionManager; a missing provider means no.
+    /// </summary>
+    public Func<bool>? Osc52ClipboardAllowedProvider { get; set; }
+
     /// <summary>Per-profile session-logging override. Null means inherit the live global setting.</summary>
     public bool? SessionLoggingOverride { get; set; }
 
@@ -584,6 +592,10 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         _outputCoalescer = new TerminalOutputCoalescer(
             action => BeginInvokeIfAvailable(action),
             PostDataMessage);
+
+        _osc52Writer = new Services.Osc52ClipboardWriter(
+            () => Osc52ClipboardAllowedProvider?.Invoke() == true && !IsWorkspaceLocked(),
+            static text => Clipboard.SetText(text));
 
         InitializeComponent();
 
@@ -870,6 +882,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // Ends a launch that is still waiting for the first size.
         TerminalSizeReport.MarkSurfaceFailed();
 
+        _osc52Writer.Dispose();
         StopHealthMonitor();
         StopTranscript();
         StopCastRecorderSilently();
@@ -1276,27 +1289,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             if (TryParseCmdDoneMessage(payload, out int exitCode, out long durationMs)
                 && durationMs >= LongCommandAlertThresholdMs)
             {
-                string durationText = FormatCommandDuration(durationMs);
-                _ = Dispatcher.BeginInvoke(() =>
-                {
-                    if (_disposed)
-                    {
-                        return;
-                    }
-
-                    string statusText = exitCode == 0
-                        ? string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneSuccess"), durationText)
-                        : string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneFailed"), exitCode, durationText);
-                    UpdateStatus(
-                        CurrentPaneStatus ?? SessionStatusTokens.Connected,
-                        displayTextOverride: statusText,
-                        forceErrorBrush: exitCode != 0);
-
-                    if (!IsVisible)
-                    {
-                        BellReceived?.Invoke();
-                    }
-                });
+                _ = Dispatcher.BeginInvoke(() => ShowCommandDone(exitCode, durationMs));
             }
 
             return;
@@ -1433,18 +1426,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         if (message.StartsWith(MsgCwd, StringComparison.Ordinal))
         {
-            string base64 = message[MsgCwd.Length..];
-            if (!TryAcceptInboundBase64Payload("cwd", base64))
-            {
-                return;
-            }
-
-            if (TryDecodeCurrentDirectoryPayload(base64, out string? path))
-            {
-                _lastKnownCwd = path;
-                CurrentDirectoryChanged?.Invoke(path);
-            }
-
+            ApplyReportedDirectory(message[MsgCwd.Length..]);
             return;
         }
 
@@ -1471,6 +1453,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 string text = Encoding.UTF8.GetString(Convert.FromBase64String(base64));
                 if (!string.IsNullOrEmpty(text))
                 {
+                    // A deferred remote write must not replace what the user just copied.
+                    _osc52Writer.Cancel();
                     Clipboard.SetText(text);
                     PostTerminalMessage(MsgClipboardCopied);
                 }
@@ -1486,21 +1470,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         // Opt-in write-only OSC 52 clipboard write (remote -> local, reads strictly refused)
         if (message.StartsWith(MsgOsc52Write, StringComparison.Ordinal))
         {
-            bool allowOsc52 = TerminalSettings?.TerminalAllowOsc52Clipboard == true;
-            string payload = message[MsgOsc52Write.Length..];
-            if (!TryDecodeOsc52Payload(allowOsc52, payload, out string oscText))
-            {
-                return;
-            }
-
-            try
-            {
-                Clipboard.SetText(oscText);
-            }
-            catch (Exception ex)
-            {
-                Core.Logging.FileLogger.Warn($"EmbeddedSSH osc52-write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            }
+            HandleOsc52Write(message[MsgOsc52Write.Length..]);
             return;
         }
 
@@ -1596,6 +1566,53 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
         Core.Logging.FileLogger.Warn(
             $"EmbeddedSSH dropped unknown WebView2 terminal message: length={message.Length}");
+    }
+
+    private void HandleOsc52Write(string payload)
+    {
+        bool allowOsc52 = Osc52ClipboardAllowedProvider?.Invoke() == true;
+        if (TryDecodeOsc52Payload(allowOsc52, payload, out string oscText))
+        {
+            _osc52Writer.Request(oscText);
+        }
+    }
+
+    // The path is the remote side's word. One that cannot be used also ends what was known, so a
+    // drop never goes to a directory the shell has left.
+    private void ApplyReportedDirectory(string base64)
+    {
+        _lastKnownCwd = TryAcceptInboundBase64Payload("cwd", base64)
+            && TryDecodeCurrentDirectoryPayload(base64, out string? path)
+            && Heimdall.Core.Ssh.TerminalDropPathValidator.TryValidateRemoteDirectory(path, out string? directory)
+                ? directory
+                : null;
+        if (_lastKnownCwd is { } known)
+        {
+            CurrentDirectoryChanged?.Invoke(known);
+        }
+    }
+
+    private void ShowCommandDone(int exitCode, long durationMs)
+    {
+        // A report parsed after the session ended must not overwrite how it ended.
+        if (_disposed || !string.Equals(CurrentPaneStatus, SessionStatusTokens.Connected, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        string durationText = FormatCommandDuration(durationMs);
+        string statusText = exitCode == 0
+            ? string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneSuccess"), durationText)
+            : string.Format(System.Globalization.CultureInfo.CurrentCulture, L("Osc133CmdDoneFailed"), exitCode, durationText);
+        UpdateStatus(
+            CurrentPaneStatus ?? SessionStatusTokens.Connected,
+            displayTextOverride: statusText,
+            forceErrorBrush: exitCode != 0);
+
+        if (!IsVisible)
+        {
+            BellReceived?.Invoke();
+        }
     }
 
     private void HandleLibraryRequest(TerminalLibraryRequest request, string selection)

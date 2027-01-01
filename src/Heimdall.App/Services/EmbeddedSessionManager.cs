@@ -983,7 +983,9 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             Localizer = _localizer,
             TerminalSettings = settings,
             SessionLoggingOverride = server.SessionLoggingOverride,
-            SessionLogService = _sessionLogService
+            SessionLogService = _sessionLogService,
+            Osc52ClipboardAllowedProvider = () =>
+                _configManager?.CurrentSettings?.TerminalAllowOsc52Clipboard == true
         };
         view.TerminalSizeReport.Hints = SizeHints;
         view.InitializeConnecting(sessionTab, displayName, BuildSshEndpointLabel(server));
@@ -1060,7 +1062,9 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             Localizer = _localizer,
             TerminalSettings = settings,
             SessionLoggingOverride = sessionLoggingOverride,
-            SessionLogService = _sessionLogService
+            SessionLogService = _sessionLogService,
+            Osc52ClipboardAllowedProvider = () =>
+                _configManager?.CurrentSettings?.TerminalAllowOsc52Clipboard == true
         };
         view.TerminalSizeReport.Hints = SizeHints;
 
@@ -1093,7 +1097,9 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             Localizer = _localizer,
             TerminalSettings = settings,
             SessionLoggingOverride = sessionLoggingOverride,
-            SessionLogService = _sessionLogService
+            SessionLogService = _sessionLogService,
+            Osc52ClipboardAllowedProvider = () =>
+                _configManager?.CurrentSettings?.TerminalAllowOsc52Clipboard == true
         };
         view.TerminalSizeReport.Hints = SizeHints;
         bool autoReconnectOnProcessExit = TerminalReconnectPolicy.ReconnectsOnProcessExit(
@@ -1344,7 +1350,7 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
             RequestHostReconnect(tab, TerminalRoutingPane(tab, view.OwningPane));
         };
         view.CloseRequested += () => RequestHostClose(tab, TerminalRoutingPane(tab, view.OwningPane));
-        view.CurrentDirectoryChanged += path => FollowSftpToCurrentDirectory(tab, path);
+        view.CurrentDirectoryChanged += path => FollowSftpToCurrentDirectory(tab, view.OwningPane, path);
         view.BellReceived += () => tab.NotifyBell();
         view.FilesDroppedRequested += (paths, cwd) => TerminalFilesDroppedCallback?.Invoke(tab, view, paths, cwd);
     }
@@ -1540,54 +1546,67 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
         internal int? Attempt { get; set; }
     }
 
-    private static void FollowSftpToCurrentDirectory(SessionTabViewModel tab, string path)
+    private void FollowSftpToCurrentDirectory(
+        SessionTabViewModel createdFor,
+        SessionPaneModel? speakingPane,
+        string path)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return;
-        }
-
-        var pane = ResolveSftpFollowPane(
-            tab.RootContent,
+        var pane = ResolveFollowTarget(
+            createdFor,
+            speakingPane,
             static hostControl => hostControl is EmbeddedSftpView);
-        if (pane?.HostControl is not EmbeddedSftpView sftpView)
+        if (pane?.HostControl is EmbeddedSftpView sftpView)
         {
-            return;
+            sftpView.FollowDirectory(path);
         }
-
-        _ = NavigateSftpToCurrentDirectoryAsync(sftpView, path);
     }
 
+    /// <summary>
+    /// The tab a host's pane sits in now (a merge, a split or a detach moves it). Supplied by the
+    /// session coordinator, which knows the open tabs.
+    /// </summary>
+    public Func<SessionTabViewModel, SessionPaneModel?, SessionTabViewModel>? HostOwnerResolver { get; set; }
+
+    /// <summary>The SFTP pane that follows what <paramref name="speakingPane"/> reports.</summary>
+    internal SessionPaneModel? ResolveFollowTarget(
+        SessionTabViewModel createdFor,
+        SessionPaneModel? speakingPane,
+        Func<object?, bool> isSftpHost)
+    {
+        ArgumentNullException.ThrowIfNull(createdFor);
+
+        SessionTabViewModel tab = HostOwnerResolver?.Invoke(createdFor, speakingPane) ?? createdFor;
+        return ResolveSftpFollowPane(tab.RootContent, speakingPane, isSftpHost);
+    }
+
+    /// <summary>
+    /// A follow-enabled SFTP pane of the server that spoke: another server, a local shell or a
+    /// pane with no profile never drives it.
+    /// </summary>
     internal static SessionPaneModel? ResolveSftpFollowPane(
         ISplitContent? root,
+        SessionPaneModel? speakingPane,
         Func<object?, bool> isSftpHost)
     {
         ArgumentNullException.ThrowIfNull(isSftpHost);
 
+        string? profileId = speakingPane?.ProfileLookupServerId;
+        if (string.IsNullOrEmpty(profileId))
+        {
+            return null;
+        }
+
         foreach (var pane in Heimdall.Core.Models.SplitTreeHelper.EnumerateLeaves(root))
         {
-            if (pane.SftpFollowSshDirectory && isSftpHost(pane.HostControl))
+            if (pane.SftpFollowSshDirectory
+                && isSftpHost(pane.HostControl)
+                && string.Equals(pane.ProfileLookupServerId, profileId, StringComparison.Ordinal))
             {
                 return pane;
             }
         }
 
         return null;
-    }
-
-    private static async Task NavigateSftpToCurrentDirectoryAsync(
-        EmbeddedSftpView sftpView,
-        string path)
-    {
-        try
-        {
-            await sftpView.NavigateToPath(path).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            Core.Logging.FileLogger.Debug(
-                $"EmbeddedSFTP follow-current-directory navigation failed ({ex.GetType().Name}).");
-        }
     }
 
     private void WireReconnectRequested(EmbeddedSftpView view, SessionTabViewModel tab)

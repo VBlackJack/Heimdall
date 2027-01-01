@@ -1261,6 +1261,23 @@ public sealed class EmbeddedSftpViewModelTests
         await blocked.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    [Fact]
+    public async Task NavigateToUntrustedPath_SaysWhenAnotherLoadHeldThePane()
+    {
+        FakeUiDispatcher dispatcher = new();
+        EmbeddedSftpViewModel viewModel = new(dispatcher) { CurrentPath = "/srv", IsConnected = true };
+        SetLocalizer(viewModel, await CreateLocalizerAsync("en"));
+        TaskCompletionSource<IReadOnlyList<SftpFileInfo>> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetBrowser(viewModel, new FakeRemoteBrowser { ListDirectoryHandler = (_, _) => release.Task });
+        Task blocked = viewModel.LoadDirectoryAsync("/srv/elsewhere");
+
+        Assert.False(await viewModel.NavigateToUntrustedPath("/srv/followed").WaitAsync(TimeSpan.FromSeconds(5)));
+
+        release.SetResult([]);
+        await blocked.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(await viewModel.NavigateToUntrustedPath("/srv/followed").WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
     /// <remarks>
     /// The privileged script's tooling refusal used to surface as "sudo atomic write failed
     /// (exit 75)": a raw exit status where a sentence about the missing tool belongs.

@@ -85,6 +85,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         TimeSpan.FromSeconds(SftpViewMetrics.HealthCheckIntervalSeconds);
 
     private readonly EmbeddedSftpViewModel _viewModel;
+    // Moves the pane to the directory the terminal beside it reports.
+    private readonly SftpDirectoryFollower _directoryFollower;
     private readonly IHostKeyVerifier _hostKeyVerifier;
     private readonly EmbeddedSftpCloseGuard _closeGuard;
 
@@ -373,6 +375,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
         _hostKeyVerifier = hostKeyVerifier;
         _viewModel = new EmbeddedSftpViewModel(uiDispatcher, remoteClipboard);
+        _directoryFollower = new SftpDirectoryFollower(
+            () => _viewModel.CurrentPath,
+            path => _viewModel.NavigateToUntrustedPath(path));
         _privilegedActs = new SftpPrivilegedActRecorder(SessionOperationEmitter.Disabled, _viewModel.RootActivity);
 
         // Built here rather than at InitializeSession so a pane is guarded for its whole lifetime:
@@ -649,7 +654,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
     /// <summary>Refreshes the directory listing when the pane is connected.</summary>
     internal Task RefreshCurrentDirectoryAsync() =>
         !_disposed && _browser is { IsConnected: true }
-            ? NavigateToPath(_viewModel.CurrentPath)
+            ? _viewModel.NavigateToUntrustedPath(_viewModel.CurrentPath)
             : Task.CompletedTask;
 
     public void Dispose()
@@ -683,6 +688,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         EditRecovery?.Unregister(this);
 
         _disposed = true;
+        _directoryFollower.Stop();
         DismissInlineEditor();
         _viewModel.FilesReplacing -= OnFilesReplacing;
         _viewModel.SelectionRestoreRequested -= OnSelectionRestoreRequested;
@@ -1710,6 +1716,7 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
     private void OnFollowSshDirectoryToggled(object sender, RoutedEventArgs e)
     {
+        _directoryFollower.Reset();
         if (_ownerPane is not null)
         {
             _ownerPane.SftpFollowSshDirectory = IsFollowSshDirectoryEnabled;
@@ -3877,10 +3884,8 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
         return _viewModel.NavigateToPath(path);
     }
 
-    public Task NavigateToPath(string path)
-    {
-        return _viewModel.NavigateToUntrustedPath(path);
-    }
+    /// <summary>Takes this pane to the directory its terminal reports, when it changes.</summary>
+    internal void FollowDirectory(string path) => _directoryFollower.Follow(path);
 
     private Task NavigateInitialAsync(string? initialRemotePath)
     {

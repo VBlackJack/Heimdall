@@ -189,6 +189,23 @@ public partial class EmbeddedSshView
             CurrentPaneStatus ?? SessionStatusTokens.Connected,
             displayTextOverride: L("CastRecordExportCancelled"));
 
+    /// <summary>The text of "copy last command output" as it may be shown.</summary>
+    // A cut text starts in the middle of a line, and a secret whose key was cut away would
+    // survive masking: that line goes.
+    internal static string PrepareLastCommandOutput(string outputText, bool truncated)
+        => truncated ? TerminalBufferReadCoordinator.DropPartialFirstLine(outputText) : outputText;
+
+    private static MainViewModel? ResolveMainViewModel(System.Windows.DependencyObject view)
+        => System.Windows.Window.GetWindow(view)?.DataContext as MainViewModel
+            ?? System.Windows.Application.Current?.MainWindow?.DataContext as MainViewModel;
+
+    private bool IsWorkspaceLocked()
+    {
+        var services = (System.Windows.Application.Current as App)?.Services;
+        var workspaceLock = services?.GetService(typeof(WorkspaceLockService)) as WorkspaceLockService;
+        return workspaceLock?.IsWorkspaceLocked == true || ResolveMainViewModel(this)?.IsWorkspaceLocked == true;
+    }
+
     private async Task OpenMaskedCopyForLastCommandAsync(string outputText, bool truncated)
     {
         if (_disposed)
@@ -196,17 +213,13 @@ public partial class EmbeddedSshView
             return;
         }
 
-        var services = (System.Windows.Application.Current as App)?.Services;
-        var workspaceLock = services?.GetService(typeof(WorkspaceLockService)) as WorkspaceLockService;
-        var mainViewModel =
-            System.Windows.Window.GetWindow(this)?.DataContext as MainViewModel
-            ?? System.Windows.Application.Current?.MainWindow?.DataContext as MainViewModel;
-
-        if (workspaceLock?.IsWorkspaceLocked == true || mainViewModel?.IsWorkspaceLocked == true)
+        if (IsWorkspaceLocked())
         {
             return;
         }
 
+        MainViewModel? mainViewModel = ResolveMainViewModel(this);
+        outputText = PrepareLastCommandOutput(outputText, truncated);
         if (string.IsNullOrEmpty(outputText))
         {
             UpdateStatus(
