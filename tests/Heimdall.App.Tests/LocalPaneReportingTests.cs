@@ -538,6 +538,44 @@ public sealed class LocalPaneReportingTests
             text);
     }
 
+    // Listed last, after more ordinary failures than the dialog lists: it still comes first, since
+    // the sentence is the only place where its two kept files are named.
+    [Fact]
+    public async Task AStrandedReplaceAfterManyFailures_IsListedFirstAndNamesBothKeptFiles()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        Type reportType = typeof(LocalFileBrowserViewModel)
+            .GetNestedType("PasteCopyReport", BindingFlags.NonPublic)!;
+        object report = Activator.CreateInstance(reportType, nonPublic: true)!;
+        var failures = (List<(string Name, Exception Error)>)reportType.GetProperty("Failures")!.GetValue(report)!;
+        for (int index = 1; index <= 6; index++)
+        {
+            failures.Add(($"{index}.txt", new IOException($"refused {index}")));
+        }
+
+        failures.Add(("a.txt", new LocalReplaceStrandedException(
+            "target.txt", "previous.bak", "staged.part", new IOException("held"))));
+        reportType.GetProperty("TotalFiles")!.SetValue(report, failures.Count);
+
+        string text = (string)typeof(LocalFileBrowserViewModel)
+            .GetMethod("BuildPasteIncompleteText", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(pane.ViewModel, [report])!;
+
+        string stranded = string.Join(
+            ' ',
+            pane.Localizer.Format("FileBrowserPasteReplaceStranded", "target.txt"),
+            pane.Localizer.Format("FileBrowserPasteReplaceStrandedPrevious", "previous.bak"),
+            pane.Localizer.Format("FileBrowserPasteReplaceStrandedNew", "staged.part"));
+        string listed = string.Join(
+            Environment.NewLine,
+            [$"a.txt: {stranded}", .. Enumerable.Range(1, 4).Select(index => $"{index}.txt: refused {index}")]);
+        Assert.Equal(
+            pane.Localizer.Format("FileBrowserPasteIncomplete", 0, 7, listed)
+                + Environment.NewLine
+                + pane.Localizer.Format("FileBrowserPasteIncompleteMore", 2),
+            text);
+    }
+
     [Fact]
     public async Task AnExitDuringTheListing_ShowsNoDialog()
     {

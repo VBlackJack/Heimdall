@@ -93,6 +93,17 @@ public static partial class CredentialAutofill
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool IsChild(IntPtr hWndParent, IntPtr hWnd);
 
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetLastInputInfo(ref LastInputInfo info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo
+    {
+        internal uint Size;
+        internal uint Tick;
+    }
+
     private const int GWL_STYLE = -16;
     private const long ES_PASSWORD = 0x0020L;
     private const uint WM_SETTEXT = 0x000C;
@@ -119,6 +130,13 @@ public static partial class CredentialAutofill
     private static bool IsOwnedBySurface(IntPtr ownerHandle, IntPtr surfaceHandle)
         => ownerHandle != IntPtr.Zero
             && (ownerHandle == surfaceHandle || IsChild(surfaceHandle, ownerHandle));
+
+    /// <summary>When Windows last saw user input, or null when it cannot say.</summary>
+    private static uint? ReadLastInputTick()
+    {
+        var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        return GetLastInputInfo(ref info) ? info.Tick : null;
+    }
 
     internal static bool HasPasswordStyle(long style) => (style & ES_PASSWORD) != 0;
 
@@ -230,8 +248,9 @@ public static partial class CredentialAutofill
     /// </param>
     /// <returns>True if the password was successfully injected, false if timed out or cancelled.</returns>
     /// <exception cref="UnrecognizedCredentialConfirmationException">
-    /// The password is in the prompt's field but no button is a known confirmation, or the known
-    /// one stayed disabled. The watch is over: the user finishes by hand.
+    /// The password is in the prompt's field but no button is a known confirmation, the known one
+    /// stayed disabled, or the user gave input before a later scan could press it. The watch is
+    /// over: the user finishes by hand.
     /// </exception>
     /// <remarks>
     /// Measured on Windows 11: the prompt of the external client belongs to CredentialUIBroker, its
@@ -782,12 +801,17 @@ public static partial class CredentialAutofill
     }
 
     /// <summary>
-    /// Presses the confirmation of a prompt an earlier scan filled. Nothing else is touched: the
-    /// user may be typing in it or working elsewhere, so no focus is taken and nothing is written.
+    /// Presses the confirmation of a prompt an earlier scan filled, only if Windows saw no user
+    /// input since. Nothing else is touched: the user may be working elsewhere, so no focus is
+    /// taken and nothing is written.
     /// </summary>
     private static bool PressFilledPrompt(WindowInfo dialog, PromptFillState state)
     {
-        if (TryPressConfirmationViaAutomation(dialog) || TryPressConfirmationViaWin32(dialog))
+        state.ThrowIfUserActed();
+
+        // Asked again by each path just before its press: finding the button takes time.
+        if (TryPressConfirmationViaAutomation(dialog, state.ThrowIfUserActed)
+            || TryPressConfirmationViaWin32(dialog, state.ThrowIfUserActed))
         {
             return true;
         }
@@ -800,13 +824,19 @@ public static partial class CredentialAutofill
         return false;
     }
 
-    private static bool TryPressConfirmationViaAutomation(WindowInfo dialog)
+    private static bool TryPressConfirmationViaAutomation(WindowInfo dialog, Action beforePress)
     {
         try
         {
             var root = AutomationElement.FromHandle(dialog.Handle);
             var okButton = root is null ? null : FindOkButtonElement(root);
-            return okButton is not null && TryInvokeAutomationButton(okButton, takeFocus: false);
+            if (okButton is null)
+            {
+                return false;
+            }
+
+            beforePress();
+            return TryInvokeAutomationButton(okButton, takeFocus: false);
         }
         catch (UnrecognizedCredentialConfirmationException)
         {
@@ -819,7 +849,7 @@ public static partial class CredentialAutofill
         }
     }
 
-    private static bool TryPressConfirmationViaWin32(WindowInfo dialog)
+    private static bool TryPressConfirmationViaWin32(WindowInfo dialog, Action? beforePress)
     {
         var buttons = GetDescendantWindows(dialog.Handle)
             .Where(w => string.Equals(w.ClassName, "Button", StringComparison.OrdinalIgnoreCase))
@@ -835,6 +865,7 @@ public static partial class CredentialAutofill
         }
 
         WindowInfo targetButton = buttons[confirmation];
+        beforePress?.Invoke();
         SendMessage(targetButton.Handle, BM_CLICK, IntPtr.Zero, IntPtr.Zero);
         FileLogger.Info(
             $"CredentialAutofill Win32 clicked button handle=0x{targetButton.Handle.ToInt64():X}");
@@ -896,7 +927,7 @@ public static partial class CredentialAutofill
             bool injected = TryAutofillConfirmedPasswordField(
                 passwordFields,
                 passwordText,
-                (element, text) => state.PasswordWritten |= TrySetAutomationValue(element, text),
+                (element, text) => state.PasswordWritten |= TrySetAutomationValue(element, text, state),
                 () =>
                 {
                     var okButton = FindOkButtonElement(root);
@@ -942,7 +973,8 @@ public static partial class CredentialAutofill
 
     /// <summary>
     /// Falls back to recursive Win32 child enumeration for classic dialogs where direct
-    /// descendant Edit/Button handles are exposed.
+    /// descendant Edit/Button handles are exposed. It belongs to the scan that writes: it may
+    /// write the field again after UI Automation did, and presses without an input check.
     /// </summary>
     private static bool TryInjectPasswordViaWin32(
         WindowInfo dialog,
@@ -973,13 +1005,14 @@ public static partial class CredentialAutofill
             new string(passwordBuffer),
             (passwordEdit, passwordText) =>
             {
+                state.NoteInputBeforeWrite();
                 SendMessageString(passwordEdit.Handle, WM_SETTEXT, IntPtr.Zero, passwordText);
                 FileLogger.Info(
                     $"CredentialAutofill Win32 password text sent to handle=0x{passwordEdit.Handle.ToInt64():X}");
                 state.PasswordWritten = true;
                 return true;
             },
-            () => TryPressConfirmationViaWin32(dialog));
+            () => TryPressConfirmationViaWin32(dialog, beforePress: null));
     }
 
     private static IReadOnlyList<PasswordFieldCandidate<AutomationElement>> FindPasswordElements(
@@ -1121,7 +1154,7 @@ public static partial class CredentialAutofill
         return confirmation;
     }
 
-    private static bool TrySetAutomationValue(AutomationElement element, string value)
+    private static bool TrySetAutomationValue(AutomationElement element, string value, PromptFillState state)
     {
         try
         {
@@ -1135,6 +1168,7 @@ public static partial class CredentialAutofill
         if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var valuePatternObject)
             && valuePatternObject is ValuePattern valuePattern)
         {
+            state.NoteInputBeforeWrite();
             valuePattern.SetValue(value);
             FileLogger.Info("CredentialAutofill UIA password set via ValuePattern.");
             return true;
@@ -1143,6 +1177,7 @@ public static partial class CredentialAutofill
         var nativeHandle = element.Current.NativeWindowHandle;
         if (nativeHandle != 0)
         {
+            state.NoteInputBeforeWrite();
             SendMessageString(new IntPtr(nativeHandle), WM_SETTEXT, IntPtr.Zero, value);
             FileLogger.Info($"CredentialAutofill UIA password set via native handle 0x{nativeHandle:X}.");
             return true;
@@ -1202,11 +1237,52 @@ public static partial class CredentialAutofill
     /// <summary>What a watch has done to one prompt, kept from one scan to the next.</summary>
     internal sealed class PromptFillState
     {
+        private readonly Func<uint?> _readLastInputTick;
+
+        internal PromptFillState(Func<uint?>? readLastInputTick = null)
+            => _readLastInputTick = readLastInputTick ?? ReadLastInputTick;
+
         /// <summary>The password is in the prompt's field: only the confirmation is left.</summary>
         internal bool PasswordWritten { get; set; }
 
         /// <summary>Later scans that found the confirmation still not pressable.</summary>
         internal int ConfirmationRechecks { get; set; }
+
+        private bool _inputNoted;
+        private uint? _inputTickAtWrite;
+
+        /// <summary>
+        /// Notes the input Windows has seen so far, just before the password first goes in. A later
+        /// write changes nothing, even when that first read failed: input between two writes must
+        /// still hold a later scan back.
+        /// </summary>
+        internal void NoteInputBeforeWrite()
+        {
+            if (_inputNoted)
+            {
+                return;
+            }
+
+            _inputNoted = true;
+            _inputTickAtWrite = _readLastInputTick();
+        }
+
+        /// <summary>
+        /// Ends the watch when Windows saw user input since the first write, mouse included: the user
+        /// may be half way through typing, and a partial password or user name pressed then is a
+        /// failed logon that counts towards account lockout. A tick that cannot be read counts as
+        /// input. Asked by later scans only: the scan that writes presses at once, since the tick
+        /// also moves with the mouse and finding the button takes long enough for that to stop a
+        /// normal fill.
+        /// </summary>
+        internal void ThrowIfUserActed()
+        {
+            if (_inputTickAtWrite is not { } atWrite || _readLastInputTick() != atWrite)
+            {
+                FileLogger.Info("CredentialAutofill left the prompt to the user: input may have followed the write.");
+                throw new UnrecognizedCredentialConfirmationException();
+            }
+        }
     }
 
     internal readonly record struct PasswordFieldCandidate<T>(

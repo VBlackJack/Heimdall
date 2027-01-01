@@ -29,6 +29,8 @@ public sealed class CredentialAutofillWin32SubmitTests
     private const uint WsChild = 0x40000000;
     private const uint WsDisabled = 0x08000000;
     private const uint EsPassword = 0x0020;
+    private const uint BsAutoCheckBox = 0x0003;
+    private const uint BmGetCheck = 0x00F0;
 
     [Fact]
     public void ADisabledConfirmationButton_IsNotReportedAsPressed()
@@ -64,13 +66,89 @@ public sealed class CredentialAutofillWin32SubmitTests
 
     [Fact]
     public void ALaterScanOfAPromptNowEnabled_PressesWithoutRewritingTheField()
-        => OnWrittenPrompt((edit, confirmation, laterScan) =>
-        {
-            EnableWindow(confirmation, true);
+        => OnWrittenPrompt(
+            (edit, confirmation, laterScan) =>
+            {
+                EnableWindow(confirmation, true);
 
-            Assert.True(laterScan());
-            Assert.Equal(TypedText, ReadText(edit));
-        });
+                Assert.True(laterScan());
+                Assert.True(IsChecked(confirmation));
+                Assert.Equal(SavedText, ReadText(edit));
+            },
+            retype: false);
+
+    // The user may be half way through typing: pressing then is a failed logon, which counts
+    // towards account lockout.
+    [Fact]
+    public void ALaterScanAfterUserInput_PressesNothingAndStops()
+    {
+        uint tick = 100;
+        OnWrittenPrompt(
+            (edit, confirmation, laterScan) =>
+            {
+                tick++;
+                EnableWindow(confirmation, true);
+
+                Assert.Throws<UnrecognizedCredentialConfirmationException>(() => laterScan());
+                Assert.False(IsChecked(confirmation));
+                Assert.Equal(TypedText, ReadText(edit));
+            },
+            readTick: () => tick);
+    }
+
+    [Fact]
+    public void ALaterScanAfterUserInput_StopsEvenWhileStillDisabled()
+    {
+        uint tick = 100;
+        OnWrittenPrompt(
+            (_, _, laterScan) =>
+            {
+                tick++;
+
+                Assert.Throws<UnrecognizedCredentialConfirmationException>(() => laterScan());
+            },
+            readTick: () => tick);
+    }
+
+    // The tick read when the password went in, then on the later scan.
+    [Theory]
+    [InlineData(null, 100u)]
+    [InlineData(100u, null)]
+    [InlineData(null, null)]
+    public void AnInputTickThatCannotBeRead_CountsAsInput(uint? atWrite, uint? later)
+    {
+        uint? tick = atWrite;
+        OnWrittenPrompt(
+            (_, confirmation, laterScan) =>
+            {
+                tick = later;
+                EnableWindow(confirmation, true);
+
+                Assert.Throws<UnrecognizedCredentialConfirmationException>(() => laterScan());
+                Assert.False(IsChecked(confirmation));
+            },
+            readTick: () => tick);
+    }
+
+    // Looking for the button takes time: input that arrives meanwhile still holds the press back.
+    // The Win32 path on its own: UI Automation does not list the buttons of a window never shown.
+    [Fact]
+    public void TheWin32Path_ChecksForInputJustBeforeThePress()
+        => OnWrittenPrompt(
+            (_, confirmation, _) =>
+            {
+                EnableWindow(confirmation, true);
+                Action beforePress = () => throw new UnrecognizedCredentialConfirmationException();
+
+                TargetInvocationException thrown = Assert.Throws<TargetInvocationException>(() =>
+                    typeof(CredentialAutofill)
+                        .GetMethod("TryPressConfirmationViaWin32", BindingFlags.Static | BindingFlags.NonPublic)!
+                        .Invoke(null, [InfoFor(GetParent(confirmation)), beforePress]));
+
+                Assert.IsType<UnrecognizedCredentialConfirmationException>(thrown.InnerException);
+                Assert.False(IsChecked(confirmation));
+            },
+            retype: false);
 
     // A confirmation that never becomes pressable ends the watch instead of holding it to its end.
     [Fact]
@@ -84,24 +162,82 @@ public sealed class CredentialAutofillWin32SubmitTests
                 }
             }));
 
+    // The tick also moves with the mouse: the scan that writes presses whatever it does.
+    [Fact]
+    public void TheScanThatWrites_PressesEvenWhenTheInputTickMoves()
+    {
+        IntPtr dialog = Create("Static", string.Empty, WsPopup, IntPtr.Zero);
+        try
+        {
+            Create("Edit", string.Empty, WsChild | EsPassword, dialog);
+            IntPtr confirmation = Create("Button", "OK", WsChild | BsAutoCheckBox, dialog);
+            uint tick = 100;
+            CredentialAutofill.PromptFillState state = new(() => tick++);
+
+            Assert.True(Invoke("TryInjectPasswordViaWin32", InfoFor(dialog), state));
+            Assert.True(IsChecked(confirmation));
+        }
+        finally
+        {
+            DestroyWindow(dialog);
+        }
+    }
+
+    // A scan can write twice, UI Automation then the Win32 path: what is compared later is the
+    // tick from before the first write, unreadable included.
+    [Theory]
+    [InlineData(100u, 101u)]
+    [InlineData(null, 100u)]
+    public void ASecondWrite_DoesNotReplaceTheInputNotedBeforeTheFirst(uint? atFirstWrite, uint? afterwards)
+    {
+        uint? tick = atFirstWrite;
+        OnWrittenPrompt(
+            (_, confirmation, laterScan) =>
+            {
+                Assert.Throws<UnrecognizedCredentialConfirmationException>(() => laterScan());
+                Assert.False(IsChecked(confirmation));
+            },
+            readTick: () => tick,
+            betweenScans: (info, state) =>
+            {
+                tick = afterwards;
+                Assert.False(Invoke("TryInjectPasswordViaWin32", info, state));
+                EnableWindow(FindWindowEx(info.Handle, IntPtr.Zero, "Button", "OK"), true);
+            });
+    }
+
+    private const string SavedText = "x";
     private const string TypedText = "typed";
 
-    // A prompt whose confirmation was disabled when the password went in, then retyped by the user.
-    private static void OnWrittenPrompt(Action<IntPtr, IntPtr, Func<bool>> assert)
+    private static CredentialAutofill.WindowInfo InfoFor(IntPtr dialog)
+        => new(dialog, string.Empty, "Static", Environment.ProcessId, string.Empty);
+
+    // A prompt whose confirmation was disabled when the password went in, then retyped by the user
+    // unless told otherwise. No input is seen unless the test moves the tick: the real one would
+    // follow whoever is at the machine.
+    private static void OnWrittenPrompt(
+        Action<IntPtr, IntPtr, Func<bool>> assert,
+        bool retype = true,
+        Func<uint?>? readTick = null,
+        Action<CredentialAutofill.WindowInfo, CredentialAutofill.PromptFillState>? betweenScans = null)
     {
         IntPtr dialog = Create("Static", string.Empty, WsPopup, IntPtr.Zero);
         try
         {
             IntPtr edit = Create("Edit", string.Empty, WsChild | EsPassword, dialog);
-            IntPtr confirmation = Create("Button", "OK", WsChild | WsDisabled, dialog);
+            IntPtr confirmation = Create("Button", "OK", WsChild | WsDisabled | BsAutoCheckBox, dialog);
             Create("Button", "Cancel", WsChild, dialog);
-            CredentialAutofill.WindowInfo info = new(dialog, string.Empty, "Static", Environment.ProcessId, string.Empty);
-            CredentialAutofill.PromptFillState state = new();
+            CredentialAutofill.WindowInfo info = InfoFor(dialog);
+            CredentialAutofill.PromptFillState state = new(readTick ?? (() => 100u));
 
             Assert.False(Invoke("TryInjectPasswordViaWin32", info, state));
             Assert.True(state.PasswordWritten);
-            Assert.True(SetWindowText(edit, TypedText));
+            if (retype)
+            {
+                Assert.True(SetWindowText(edit, TypedText));
+            }
 
+            betweenScans?.Invoke(info, state);
             assert(edit, confirmation, () => Invoke("InjectPassword", info, state));
         }
         finally
@@ -127,6 +263,9 @@ public sealed class CredentialAutofillWin32SubmitTests
             throw ex.InnerException;
         }
     }
+
+    private static bool IsChecked(IntPtr button)
+        => SendMessage(button, BmGetCheck, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero;
 
     private static string ReadText(IntPtr handle)
     {
@@ -177,6 +316,15 @@ public sealed class CredentialAutofillWin32SubmitTests
         IntPtr menu,
         IntPtr instance,
         IntPtr parameter);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetParent(IntPtr handle);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowExW")]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string windowName);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
