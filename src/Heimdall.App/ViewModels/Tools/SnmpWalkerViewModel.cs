@@ -38,12 +38,14 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
     private bool _hasGateway;
     private LocalizedText? _statusRecipe;
     private LocalizedText? _errorRecipe;
+    private LocalizedText? _communityOutcomeRecipe;
 
     [ObservableProperty] private bool _isWalking;
     [ObservableProperty] private string _statusText = string.Empty;
     [ObservableProperty] private bool _showError;
     [ObservableProperty] private string _errorText = string.Empty;
     [ObservableProperty] private bool _showResults;
+    [ObservableProperty] private string _communityOutcomeText = string.Empty;
 
     public SnmpWalkerViewModel(ISnmpWalkerService? service = null)
     {
@@ -113,6 +115,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
             _entries.Clear();
         }
 
+        SetCommunityOutcome(null);
         IsWalking = true;
         ShowResults = true;
         ShowError = false;
@@ -204,6 +207,7 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
 
         ShowError = false;
         ErrorText = string.Empty;
+        SetCommunityOutcome(null);
         IsWalking = true;
 
         try
@@ -217,6 +221,12 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
                 _communityResults.AddRange(results.Select(
                     result => result with { Status = Lk("ToolSnmpCommunityAccepted") }));
             }
+
+            SetCommunityOutcome(results.Count == 0 ? "ToolSnmpCommunityNoAnswer" : "ToolSnmpCommunityFound");
+        }
+        catch (SnmpCommunityNotTestedException)
+        {
+            SetCommunityOutcome("ToolSnmpCommunityNotTested");
         }
         catch (OperationCanceledException)
         {
@@ -225,6 +235,12 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         catch (HostResolutionException)
         {
             SetError(() => Lk("ErrorInvalidHost"));
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn($"SNMP community test failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            string reason = ex.Message;
+            SetError(() => string.Format(Lk("ToolSnmpErrorConnection"), reason));
         }
         finally
         {
@@ -299,6 +315,17 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
         {
             SetErrorText(error);
         }
+
+        if (_communityOutcomeRecipe is { } outcome)
+        {
+            CommunityOutcomeText = outcome.Value;
+        }
+    }
+
+    private void SetCommunityOutcome(string? key)
+    {
+        _communityOutcomeRecipe = key is null ? null : new LocalizedText(() => Lk(key));
+        CommunityOutcomeText = _communityOutcomeRecipe?.Value ?? string.Empty;
     }
 
     // A text written from outside, a route notice for one, has no recipe: it must not be replaced

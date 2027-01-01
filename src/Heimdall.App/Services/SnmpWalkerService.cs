@@ -56,10 +56,20 @@ public interface ISnmpWalkerService
 }
 
 /// <summary>
+/// The communities could not be tried through the gateway: it was not reached, or it has no
+/// <c>snmpget</c>. This says nothing about the device.
+/// </summary>
+public sealed class SnmpCommunityNotTestedException(Exception? innerException = null)
+    : Exception("The communities were not tested.", innerException);
+
+/// <summary>
 /// SNMP walk service for direct UDP and tunnel-based execution.
 /// </summary>
 public sealed class SnmpWalkerService : ISnmpWalkerService
 {
+    /// <summary>Longest wait for one gateway snmpget, which itself gives up after two seconds.</summary>
+    private static readonly TimeSpan GatewayCommunityCommandTimeout = TimeSpan.FromSeconds(10);
+
     private SshGatewayDto? _gateway;
 
     public SnmpWalkerService(SshGatewayDto? gateway = null)
@@ -266,6 +276,11 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
         Func<string, string>? localize,
         CancellationToken ct)
     {
+        if (_gateway is not null)
+        {
+            return await TestCommunitiesViaGatewayAsync(_gateway, host, localize, ct).ConfigureAwait(false);
+        }
+
         var results = new List<CommunityResult>();
 
         // Resolve the name once: the probe takes an address, and a name that does not resolve is an
@@ -304,6 +319,79 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
             catch
             {
                 // Rejected community or transient failure.
+            }
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// Asks the device from the gateway, over one connection. The name is not resolved here and no
+    /// datagram leaves this computer.
+    /// </summary>
+    private static async Task<IReadOnlyList<CommunityResult>> TestCommunitiesViaGatewayAsync(
+        SshGatewayDto gateway,
+        string host,
+        Func<string, string>? localize,
+        CancellationToken ct)
+    {
+        if (!InputValidator.IsValidDiagnosticHost(host))
+        {
+            throw new HostResolutionException("The host name is not valid.");
+        }
+
+        return await Task.Run(async () =>
+        {
+            try
+            {
+                using var client = await ToolGatewayConnector.ConnectAsync(gateway, ct).ConfigureAwait(false);
+                return ReadGatewayCommunities(
+                    host,
+                    script =>
+                    {
+                        using var command = client.CreateCommand(script);
+                        command.CommandTimeout = GatewayCommunityCommandTimeout;
+                        return command.Execute();
+                    },
+                    localize,
+                    ct);
+            }
+            catch (Exception ex) when (ex is not SnmpCommunityNotTestedException && !ct.IsCancellationRequested)
+            {
+                throw new SnmpCommunityNotTestedException(ex);
+            }
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs the gateway query of each common community through <paramref name="execute"/> and keeps
+    /// the accepted ones. A query that did not run ends the test as not tested.
+    /// </summary>
+    internal static IReadOnlyList<CommunityResult> ReadGatewayCommunities(
+        string host,
+        Func<string, string> execute,
+        Func<string, string>? localize,
+        CancellationToken ct)
+    {
+        var results = new List<CommunityResult>();
+        foreach (var community in NetworkToolPresets.SnmpCommonCommunities)
+        {
+            ct.ThrowIfCancellationRequested();
+            var script = DefaultCredentialEngine.BuildTunnelQueryScript(
+                DefaultCredentialScanner.BuildGatewaySnmpCommand(host, community));
+            switch (DefaultCredentialEngine.ClassifyTunnelQuery(
+                execute(script), DefaultCredentialScanner.GatewaySqlExpectedLine))
+            {
+                case TunnelQueryOutcome.Accepted:
+                    results.Add(new CommunityResult
+                    {
+                        Community = community,
+                        Status = L(localize, "ToolSnmpCommunityAccepted"),
+                        SysName = string.Empty,
+                    });
+                    break;
+                case TunnelQueryOutcome.NotRun:
+                    throw new SnmpCommunityNotTestedException();
             }
         }
 
