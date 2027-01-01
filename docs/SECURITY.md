@@ -458,6 +458,10 @@ SSH transport cryptography can be hardened globally or per profile via
 algorithms, or `LegacyCompatible`). Optional remote-to-local OSC 52 clipboard
 writes in the embedded terminal are disabled by default (`TerminalAllowOsc52Clipboard`),
 strictly refuse clipboard read queries (`?`), and cap decoded payloads at 128 KiB.
+Turning the option off applies to sessions already open; a write is refused while the
+workspace is locked, and at most one is made per second. What the terminal page reports
+(directory, prompt marks, clipboard) is treated as remote input: a directory is validated
+before use, and an unreadable one clears the known directory.
 
 When importing OpenSSH configuration files, `OpenSshConfigParser.ParseFile`
 expands recursive `Include` directives (with globbing) under strict security

@@ -488,7 +488,8 @@ confirmation window.
 `StrictModern` (ANSSI / SecNumCloud modern algorithms only), and `LegacyCompatible` globally, with
 per-profile overrides in the session dialog. **Allow remote OSC 52 clipboard write (opt-in)**
 (Terminal) is off by default and only permits write-only clipboard updates capped at 128 KiB (read
-queries `?` are always blocked).
+queries `?` are always blocked), one per second at most and never while the workspace is locked.
+Turning it off applies to open sessions at once.
 
 **Copy text as soon as it is selected** (Terminal) is off by default. Off, selecting text copies
 nothing: right-click or Ctrl+C copies a selection you made that is still visible, then clears it;

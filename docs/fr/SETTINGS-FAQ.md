@@ -554,7 +554,9 @@ laisse le temps de répondre à sa fenêtre de confirmation.
 `Standard`, `StrictModern` (algorithmes modernes ANSSI / SecNumCloud uniquement) et
 `LegacyCompatible`, avec surcharge possible par profil. **Autoriser l'écriture
 presse-papiers OSC 52 distante (opt-in)** (Terminal) est désactivé par défaut et n'autorise que
-l'écriture bornée à 128 Kio (les requêtes de lecture `?` sont toujours bloquées).
+l'écriture bornée à 128 Kio (les requêtes de lecture `?` sont toujours bloquées), une par seconde au
+plus et jamais quand l'espace de travail est verrouillé. Le désactiver s'applique aussitôt aux
+sessions ouvertes.
 
 **Copier le texte dès qu'il est sélectionné** (Terminal) est désactivé par défaut. Désactivé,
 sélectionner du texte ne copie rien : le clic droit ou Ctrl+C copie une sélection que vous avez

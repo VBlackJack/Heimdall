@@ -506,7 +506,11 @@ La cryptographie du transport SSH peut être durcie globalement ou par profil vi
 SHA-1/CBC/3DES/RC4/Blowfish/DSS/`ssh-rsa`, ou `LegacyCompatible`). L'écriture
 presse-papiers distante OSC 52 dans le terminal embarqué est désactivée par défaut
 (`TerminalAllowOsc52Clipboard`), refuse strictement les requêtes de lecture (`?`)
-et plafonne les charges décodées à 128 Kio.
+et plafonne les charges décodées à 128 Kio. La désactiver s'applique aux sessions déjà
+ouvertes ; une écriture est refusée tant que l'espace de travail est verrouillé, et une
+seule est faite par seconde au plus. Ce que signale la page du terminal (répertoire,
+marqueurs d'invite, presse-papiers) est traité comme une entrée distante : un répertoire
+est validé avant usage, et un répertoire illisible efface celui qui était connu.
 
 Lors de l'import de fichiers de configuration OpenSSH,
 `OpenSshConfigParser.ParseFile` développe les directives `Include` récursives

@@ -44,7 +44,9 @@ Only the fixes are listed here; no new feature is added. They come from the full
 - When a Citrix session ended, its tab still showed it as connected; the tab now shows it as disconnected, and shows it as connected again, in the session list too, if the application window appears afterwards.
 - When the process behind the VNC viewer crashed, the tab stayed as if connected; the session now ends, says the viewer stopped and offers to reconnect, without uncovering the dead viewer, and a crash while still connecting is reported as a failed connection.
 - When a credential prompt had no recognised confirmation button, autofill pressed another button; it now presses nothing and asks you to finish the sign-in by hand.
-- When the confirmation button of a credential prompt was not yet enabled, autofill could report the saved password as sent although nothing was submitted; it now waits and looks again.
+- When the confirmation button of a credential prompt was not yet enabled, autofill could report the saved password as sent although nothing was submitted; it now waits a few seconds without writing the password again or taking the focus, presses the button only if you touched neither keyboard nor mouse in the meantime, and otherwise leaves the prompt to you.
+- When you declined a split or a pane reconnection, an earlier vault error could be shown instead of the message about your refusal; the right message now stays.
+- When quitting was blocked by a tab you had renamed, the message used its old name; it now uses the title of the tab.
 - Internal: the log source guard now also refuses a user name or a domain in any log call.
 - When the SSH tunnel under an RDP session was lost, the session could keep retrying a closed local port; once the loss is detected the retries stop and the message says the tunnel was lost.
 - After leaving full screen, the session tabs stayed glued to the top and left edges until a restart; they now get their usual spacing back.
@@ -77,6 +79,11 @@ Only the fixes are listed here; no new feature is added. They come from the full
 - After a disk write failure, a session transcript could show lines out of order or lose them; the lines are now kept and written in order.
 - When you stopped a macro recording that saved nothing, the status bar still said it was recording; it now says why nothing was saved.
 - Pressing Ctrl+Shift+S on a terminal, remote desktop or web console copied an image without its content, and only one pane of a split tab; the whole session area is now copied.
+- Prompt marks, Ctrl+Shift+Up and Ctrl+Shift+Down, the duration of a long command, and "Copy last command output" never worked, because the terminal page registered them in a place the terminal library does not have; they work now, with a shell that emits OSC 133.
+- The directory reported by the shell (OSC 7) was never received for the same reason: following the SSH directory and the drop target now use it. Only the SFTP pane of the same profile follows, and only when the directory changes.
+- The opt-in clipboard write from a server (OSC 52) never ran either; it now works when you allow it. Turning it off applies to open sessions at once, it is refused while the workspace is locked, and limited to one per second.
+- A directory reported by a server is validated before use, and the upload confirmation spells out any hidden character in it.
+- When a transcript had dropped output, the note about it could come after the closing line, or the closing line could be lost; both are now written, in order.
 
 ### Files and FTPS
 
@@ -85,12 +92,12 @@ Only the fixes are listed here; no new feature is added. They come from the full
 - Declining the offer to download a binary file left the file pane on "Loading..."; it now shows "Ready".
 - Replacing many files of one SFTP folder listed that folder twice for each file; the first check now reads it once for the whole batch, which halves the listings.
 - When a folder delete failed on a locked or read-only file, the local pane only said the folder could not be deleted; it now also says the rest of its content may already be deleted.
-- After a folder failed to load, a screen reader announced the local pane's error with the same priority as an item count; errors in that status bar are now announced as assertive.
+- After a folder failed to load, a screen reader announced the local pane's error with the same priority as an item count; errors in that status bar, and in the remote file view, are now announced as assertive.
 - When the clipboard was busy, Copy in the local pane failed silently and the next Paste used older files; the status line now says the files were not copied.
 - Pasting files from a share or drive that had become unreachable did nothing and said nothing; the missing items are now named.
 - Files cut in Explorer and pasted into the local pane were silently copied; they are still copied, and the status line now says the originals were left in place.
-- Replacing a file with a copy that failed half way destroyed the previous version; the previous version is now kept until the new copy is complete and in place.
-- A large paste into the local pane showed no progress and could not be stopped; the pane now shows that it is copying, offers Cancel, refuses a second paste, and asks before quitting while a copy runs.
+- Replacing a file with a copy that failed half way destroyed the previous version; the previous version is now kept until the new copy is complete and in place. If neither can be put in place, the error names where both are; if the previous version cannot be removed, for example a running program, the pane says under which name it was kept.
+- A large paste into the local pane showed no progress and could not be stopped; the pane now shows that it is copying, offers Cancel, refuses a second paste, and asks before quitting while a copy runs. If that exit does not complete, the pane says how many files were copied.
 
 ### Command palette and recipes
 
@@ -117,7 +124,7 @@ Only the fixes are listed here; no new feature is added. They come from the full
 - Command library: a list accepts up to 10 examples and the dialog states its limits while it is open. Before, duplicating some shipped commands was refused after the dialog had closed, and the edits were lost.
 - Command library: exporting the current filter in French or Spanish writes the stored English text. Before, it wrote the translation over it.
 - Opening a large command library or the palette built a row for every command; the grouped lists now create rows as they scroll into view.
-- A damaged or locked command library database, or an unreadable command file or folder, stopped Heimdall from starting; Heimdall now starts, and says when the library is unavailable.
+- A damaged or locked command library database, or an unreadable command file or folder, stopped Heimdall from starting; Heimdall now starts, and says when the library is unavailable, including when the damage is found while the shipped commands are being updated.
 - A command file that could be read only once during startup could drop its shipped command until the next catalogue change; each file is now read once.
 
 ### Import, export and trust
@@ -153,7 +160,7 @@ Only the fixes are listed here; no new feature is added. They come from the full
 
 ### Other tools
 
-- Renaming or duplicating a note that had no title overwrote a '#' comment inside a code block, and each rename added an empty line; comments are now left alone and the ending is kept.
+- Renaming or duplicating a note that had no title overwrote a '#' comment inside a code block, and each rename added an empty line; comments are now left alone and the ending is kept. A line of an indented code block is no longer taken as the title either.
 - Pasting a crontab with @daily, @reboot or similar lines dropped them or read them as a wrong schedule; they are now listed, and the status says how many lines could not be read.
 - Pasting a crontab with a variable written with spaces around '=' counted it as an unreadable line, and a tab-separated job containing an assignment was silently dropped; variables are now ignored and the job is listed.
 - Clearing the Hash Generator while a file was being hashed showed 'Could not hash the file'; clearing now just empties the panel.
@@ -167,8 +174,8 @@ Only the fixes are listed here; no new feature is added. They come from the full
 ### Updates, installers and release
 
 - Using a portable ZIP or MSI copy, you were never told a newer version existed; the startup banner now says so and offers to view the release.
-- Updating while another copy of the same installation was running could replace files under it; Setup now asks you to close every running installed copy first.
-- A release publish could include changes made after the checks ran; it now stops if the tree or the commit changed, and commits only the version file.
+- Updating while another copy of the same installation was running could replace files under it; Setup now asks you to close every running installed copy first, and a copy counts as running until it has completely finished exiting.
+- A release publish could include changes made after the checks ran; it now stops if the tree or the commit changed, says how to undo the version bump, and commits only the version file.
 - Publishing again under an existing version could replace binaries built from another commit; it now stops unless the tag matches the commit being released.
 - Updating from inside an application started with --data-dir brought it back on your usual profile; it now comes back on the same data directory.
 - The installers and ZIP files shipped without licence texts; they now include the Heimdall licence, the third-party notices and the licences of what is redistributed.
