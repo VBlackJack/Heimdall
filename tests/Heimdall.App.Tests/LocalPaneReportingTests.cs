@@ -195,6 +195,103 @@ public sealed class LocalPaneReportingTests
         Assert.Contains("moveRequested: moveRequested", handler, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AReplaceThatFailsHalfWay_KeepsThePreviousVersion()
+    {
+        using SftpTestKit.ScratchFolder source = new();
+        using SftpTestKit.ScratchFolder folder = new();
+        string incoming = Path.Combine(source.Path, "image.iso");
+        File.WriteAllBytes(incoming, new byte[LargeFileLength]);
+        string target = Path.Combine(folder.Path, "image.iso");
+        File.WriteAllText(target, "previous");
+
+        // A locked range lets the copy start and fails it when it gets there, as a dropped share does.
+        using (FileStream held = new(incoming, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            held.Lock(LargeFileLength / 2, LargeFileLength / 2);
+            Assert.Throws<IOException>(() => LocalFileCopy.Copy(incoming, target, overwrite: true));
+        }
+
+        Assert.Equal("previous", File.ReadAllText(target));
+        Assert.Equal([target], Directory.GetFiles(folder.Path));
+    }
+
+    [Fact]
+    public void AReplace_KeepsTheTargetsOwnPermissions()
+    {
+        using SftpTestKit.ScratchFolder source = new();
+        using SftpTestKit.ScratchFolder folder = new();
+        string incoming = Path.Combine(source.Path, "secret.txt");
+        File.WriteAllText(incoming, "new");
+        string target = Path.Combine(folder.Path, "secret.txt");
+        File.WriteAllText(target, "previous");
+        FileInfo info = new(target);
+        FileSecurity restricted = new();
+        restricted.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        restricted.AddAccessRule(new FileSystemAccessRule(
+            WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl, AccessControlType.Allow));
+        info.SetAccessControl(restricted);
+
+        LocalFileCopy.Copy(incoming, target, overwrite: true);
+
+        Assert.Equal("new", File.ReadAllText(target));
+        FileSecurity after = new FileInfo(target).GetAccessControl();
+        Assert.True(after.AreAccessRulesProtected);
+        Assert.Single(after.GetAccessRules(true, true, typeof(SecurityIdentifier)));
+    }
+
+    [Fact]
+    public void AReadOnlyTarget_IsStillRefused()
+    {
+        using SftpTestKit.ScratchFolder source = new();
+        using SftpTestKit.ScratchFolder folder = new();
+        string incoming = Path.Combine(source.Path, "a.txt");
+        File.WriteAllText(incoming, "new");
+        string target = Path.Combine(folder.Path, "a.txt");
+        File.WriteAllText(target, "previous");
+        File.SetAttributes(target, FileAttributes.ReadOnly);
+
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(
+                () => LocalFileCopy.Copy(incoming, target, overwrite: true));
+
+            Assert.Equal("previous", File.ReadAllText(target));
+            Assert.Equal([target], Directory.GetFiles(folder.Path));
+        }
+        finally
+        {
+            File.SetAttributes(target, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public void ACopy_KeepsTheTimestampAndTheAlternateStreams()
+    {
+        using SftpTestKit.ScratchFolder source = new();
+        using SftpTestKit.ScratchFolder folder = new();
+        string incoming = Path.Combine(source.Path, "a.txt");
+        File.WriteAllText(incoming, "x");
+        File.WriteAllText(incoming + ":Zone.Identifier", "zone");
+        DateTime written = new(2020, 5, 4, 3, 2, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(incoming, written);
+        string target = Path.Combine(folder.Path, "a.txt");
+
+        LocalFileCopy.Copy(incoming, target, overwrite: false);
+
+        Assert.Equal(written, File.GetLastWriteTimeUtc(target));
+        Assert.Equal("zone", File.ReadAllText(target + ":Zone.Identifier"));
+    }
+
+    [Fact]
+    public void ThePaste_CopiesThroughTheStagedCopy()
+    {
+        string code = ViewModelLogic();
+
+        Assert.DoesNotContain("File.Copy(", code, StringComparison.Ordinal);
+        Assert.Contains("LocalFileCopy.Copy(", code, StringComparison.Ordinal);
+    }
+
     private const int LargeFileLength = 8 * 1024 * 1024;
 
     private static string ViewLogic() => ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
@@ -239,10 +336,10 @@ public sealed class LocalPaneReportingTests
     {
         private readonly SftpTestKit.ScratchFolder _scratch = new();
 
-        private Pane(LocalizationManager localizer, LocalCopyRegistry? copies)
+        private Pane(LocalizationManager localizer)
         {
             Localizer = localizer;
-            ViewModel = new LocalFileBrowserViewModel(_scratch.Path, localizer, copies: copies);
+            ViewModel = new LocalFileBrowserViewModel(_scratch.Path, localizer);
             ViewModel.SetDialogService(Dialogs);
         }
 
@@ -254,9 +351,9 @@ public sealed class LocalPaneReportingTests
 
         public Dialogs Dialogs { get; } = new();
 
-        public static async Task<Pane> OpenAsync(LocalCopyRegistry? copies = null)
+        public static async Task<Pane> OpenAsync()
         {
-            Pane pane = new(await SftpTestKit.LoadLocalizerAsync(), copies);
+            Pane pane = new(await SftpTestKit.LoadLocalizerAsync());
             await pane.ViewModel.LoadDirectory(pane.Folder);
             return pane;
         }

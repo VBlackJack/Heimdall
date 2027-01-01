@@ -77,6 +77,30 @@ public static class AtomicLocalFile
         }
     }
 
+    /// <summary>
+    /// Publishes the completed temporary file over an existing one, which keeps its own access
+    /// rights: a plain move would give it those the folder hands to a new file.
+    /// </summary>
+    /// <remarks>Retried like <see cref="Commit"/>; on failure the existing file is left as it was.</remarks>
+    public static void Replace(string tempPath, string finalPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tempPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(finalPath);
+
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Replace(tempPath, finalPath, destinationBackupFileName: null);
+                return;
+            }
+            catch (Exception ex) when (IsTransientMoveFailure(ex) && attempt < CommitRetryDelays.Length)
+            {
+                Thread.Sleep(CommitRetryDelays[attempt]);
+            }
+        }
+    }
+
     private static bool IsTransientMoveFailure(Exception exception) =>
         exception is IOException or UnauthorizedAccessException;
 

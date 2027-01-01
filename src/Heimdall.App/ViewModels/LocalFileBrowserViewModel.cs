@@ -721,7 +721,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                         Directory.CreateDirectory(resolved.EffectiveTargetPath);
                         break;
                     case LocalPasteOpKind.CopyFile:
-                        File.Copy(
+                        LocalFileCopy.Copy(
                             operation.SourcePath,
                             resolved.EffectiveTargetPath,
                             ShouldOverwriteOnCopy(analysis[index], resolved.Action));
