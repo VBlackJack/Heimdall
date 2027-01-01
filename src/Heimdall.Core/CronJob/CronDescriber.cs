@@ -36,6 +36,11 @@ public static class CronDescriber
                 string.Join(" ", fields));
         }
 
+        if (fields[0] == CrontabEntry.RebootShortcut)
+        {
+            return localize("ToolCronDescAtReboot");
+        }
+
         var minute = fields[0];
         var hour = fields[1];
         var dom = fields[2];
