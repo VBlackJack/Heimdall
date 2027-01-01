@@ -19,6 +19,7 @@ using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using Heimdall.App.Controls;
+using Heimdall.App.ViewModels;
 using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.App.Views.Dialogs;
 using Heimdall.Core.Localization;
@@ -86,6 +87,26 @@ public sealed class WorkspaceLockPanelTests
         });
     }
 
+    [Fact]
+    public void Lock_CoversTheBulkPasswordDialog()
+    {
+        RunWithApplication(() =>
+        {
+            ServerBulkEditPasswordDialog dialog = new()
+            {
+                DataContext = new ServerBulkEditPasswordViewModel(new LocalizationManager(), 2)
+            };
+
+            (WorkspaceLockPanel panel, FrameworkElement form) =
+                Attach(dialog, "BulkPwd_Form", new FakeLockSource { IsWorkspaceLocked = true });
+
+            Assert.True(panel.IsLocked);
+            Assert.Equal(Visibility.Visible, panel.Visibility);
+            Assert.Equal(Visibility.Hidden, form.Visibility);
+            Assert.False(form.IsEnabled);
+        });
+    }
+
     // One unlock view model per lock: a second window must not double the attempts.
     [Fact]
     public void TwoWindows_ShareTheUnlockViewModel_AndUncoverTogether()
@@ -134,15 +155,29 @@ public sealed class WorkspaceLockPanelTests
             };
             GatewayDialog gateway = new() { DataContext = gatewayViewModel };
             Attach(gateway, "GatewayForm", source);
+            ServerBulkEditPasswordViewModel bulkViewModel = new(new LocalizationManager(), 2);
+            ServerBulkEditPasswordDialog bulk = new() { DataContext = bulkViewModel };
+            Attach(bulk, "BulkPwd_Form", source);
+            ((PasswordBox)bulk.FindName("PasswordInput")).Password = Typed;
+            ((PasswordBox)bulk.FindName("ConfirmPasswordInput")).Password = Typed;
+            Assert.True(bulkViewModel.IsApplyEnabled);
 
             Click((Button)server.FindName("DlgSrv_SaveBtn"));
             Click((Button)gateway.FindName("SaveBtn"));
+            Click(DefaultButton((FrameworkElement)bulk.FindName("BulkPwd_Form")));
 
             Assert.Null(server.SavedProfile);
             Assert.Null(serverViewModel.ValidationError);
             Assert.Null(gateway.SavedGateway);
         });
     }
+
+    private static Button DefaultButton(DependencyObject root)
+        => Descendants(root).OfType<Button>().Single(button => button.IsDefault);
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+        => LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()
+            .SelectMany(child => Descendants(child).Prepend(child));
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
