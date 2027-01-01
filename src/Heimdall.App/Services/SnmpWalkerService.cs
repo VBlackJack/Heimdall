@@ -90,6 +90,8 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
         Action<SnmpWalkProgress>? onProgress,
         CancellationToken ct)
     {
+        // Agents answer without the leading dot net-snmp writes; the subtree test compares text.
+        startOid = startOid.TrimStart('.');
         var currentOid = startOid;
         var prefix = startOid + ".";
         var entries = new List<SnmpEntry>();
