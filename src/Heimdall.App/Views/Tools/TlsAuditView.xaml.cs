@@ -342,7 +342,8 @@ public partial class TlsAuditView : UserControl, IToolView
 
         if (_vm.CertificateSummary is not null)
         {
-            var daysRemaining = (_vm.CertificateSummary.NotAfter - DateTime.UtcNow).Days;
+            var daysRemaining = CertInspectorEngine.DaysRemaining(
+                _vm.CertificateSummary.NotAfter, DateTime.UtcNow);
             TxtCertSubject.Text = _vm.CertificateSummary.Subject;
             TxtCertIssuer.Text = _vm.CertificateSummary.Issuer;
             TxtCertExpiry.Text = FormatCertificateExpiry(
