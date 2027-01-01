@@ -48,6 +48,8 @@ let term = null;
 let keyHandler = null;
 const markers = [];
 const decorations = [];
+// The row height of the stand-in screen a decoration is rendered in.
+const cellHeightPixels = 9;
 const scrolls = [];
 // The page reads Date.now; the first clock step freezes it, later ones move it.
 const realNow = Date.now;
@@ -97,7 +99,11 @@ globalThis.Terminal = class extends XtermTerminal {
         const record = { line: options.marker.line, style: {}, disposed: false };
         decorations.push(record);
         return {
-            onRender: (render) => render({ style: record.style }),
+            // xterm puts a decoration in a container inside the screen element.
+            onRender: (render) => render({
+                style: record.style,
+                parentElement: { parentElement: { offsetHeight: this.rows * cellHeightPixels } }
+            }),
             dispose: () => { record.disposed = true; }
         };
     }

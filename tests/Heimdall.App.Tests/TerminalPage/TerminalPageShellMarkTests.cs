@@ -305,6 +305,15 @@ public sealed class TerminalPageShellMarkTests
     }
 
     [NodeFact]
+    public void ThePromptBar_IsAsTallAsARowIsNow()
+    {
+        TerminalPageResult result = Run(Data(Command("a", "x\r\n", Succeeded)));
+
+        // xterm sizes a decoration once; the font shrinks and grows afterwards. 9 px is the harness row.
+        Assert.Equal("9px", Assert.Single(result.Decorations).Style.GetValueOrDefault("height"));
+    }
+
+    [NodeFact]
     public void OutputDroppedUnderAFlood_LeavesNoCommandToCopy()
     {
         TerminalPageResult result = Run(
