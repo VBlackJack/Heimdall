@@ -81,6 +81,36 @@ public sealed class LocalPaneReportingTests
         }
     }
 
+    [Fact]
+    public async Task AFolderThatCannotBeLoaded_IsShownAsAnError_UntilALoadWorks()
+    {
+        using Pane pane = await Pane.OpenAsync();
+
+        await pane.ViewModel.LoadDirectory(Path.Combine(pane.Folder, "missing"));
+
+        Assert.True(pane.ViewModel.IsErrorStatus);
+
+        await pane.ViewModel.Refresh();
+
+        Assert.False(pane.ViewModel.IsErrorStatus);
+    }
+
+    [Fact]
+    public void TheStatusBarPoliteness_IsAStyleSetter_SoThatAnErrorCanRaiseIt()
+    {
+        XDocument markup = XDocument.Load(Path.Combine(
+            ViewSource.RepoRoot(), "src", "Heimdall.App", "Views", "LocalFileBrowserView.xaml"));
+        XElement bar = ViewSource.NamedElement(markup, "StatusBarText");
+
+        // A value written on the element is a local value, which no style trigger can replace.
+        Assert.Null(bar.Attribute("AutomationProperties.LiveSetting"));
+        XElement style = bar.Descendants(Presentation + "Style").Single();
+        Assert.Contains(
+            style.Elements(Presentation + "Setter"),
+            setter => (string?)setter.Attribute("Property") == "AutomationProperties.LiveSetting"
+                && (string?)setter.Attribute("Value") == "Polite");
+    }
+
     private const int LargeFileLength = 8 * 1024 * 1024;
 
     private static void CreateJunction(string link, string target)
