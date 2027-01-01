@@ -236,27 +236,19 @@ public sealed class TabularOutput
     }
 
     /// <summary>
-    /// Simple RFC 4180-compatible CSV parser. Handles quoted fields with embedded commas and
-    /// double-quotes. First row = headers, which become the column names.
+    /// Simple RFC 4180-compatible CSV parser. Handles quoted fields with embedded commas,
+    /// double-quotes and line breaks. First row = headers, which become the column names.
     /// </summary>
     private static DataTable ParseCsv(string csv, char separator)
     {
         DataTable table = new();
-        using StringReader reader = new(csv);
-        // Some programs (typeperf.exe) print an empty line before the header.
-        string? headerLine;
-        do
-        {
-            headerLine = reader.ReadLine();
-        }
-        while (headerLine is not null && string.IsNullOrWhiteSpace(headerLine));
-
-        if (headerLine is null)
+        using IEnumerator<List<string>> records = ReadRecords(csv, separator).GetEnumerator();
+        if (!records.MoveNext())
         {
             return table;
         }
 
-        foreach (string header in ParseCsvLine(headerLine, separator))
+        foreach (string header in records.Current)
         {
             string colName = header.Trim();
 
@@ -272,15 +264,9 @@ public sealed class TabularOutput
             table.Columns.Add(uniqueName);
         }
 
-        string? line;
-        while ((line = reader.ReadLine()) is not null)
+        while (records.MoveNext())
         {
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
-            List<string> fields = ParseCsvLine(line, separator);
+            List<string> fields = records.Current;
             DataRow row = table.NewRow();
             for (int i = 0; i < Math.Min(fields.Count, table.Columns.Count); i++)
             {
@@ -293,6 +279,57 @@ public sealed class TabularOutput
         return table;
     }
 
+    /// <summary>
+    /// The records of the output, blank lines left out. A cell that opens with a quote keeps the line
+    /// breaks up to its closing quote; a quote inside a cell opens nothing across lines, so one stray
+    /// quote does not swallow the next rows. A quote never closed leaves its lines as they are.
+    /// </summary>
+    private static IEnumerable<List<string>> ReadRecords(string csv, char separator)
+    {
+        List<string> lines = [];
+        using (StringReader reader = new(csv))
+        {
+            while (reader.ReadLine() is { } line)
+            {
+                lines.Add(line);
+            }
+        }
+
+        // Cleared once a cell stays open up to the end: the rest is then read line by line, which
+        // also keeps the reading linear.
+        bool joinLines = true;
+        for (int index = 0; index < lines.Count; index++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[index]))
+            {
+                continue;
+            }
+
+            List<string> fields = [];
+            StringBuilder current = new();
+            bool openCell = ReadCells(lines[index], separator, fields, current, inQuotes: false);
+            int end = index;
+            while (openCell && joinLines && end + 1 < lines.Count)
+            {
+                current.Append('\n');
+                openCell = ReadCells(lines[++end], separator, fields, current, inQuotes: true);
+            }
+
+            if (openCell && end > index)
+            {
+                joinLines = false;
+                fields = [];
+                current.Clear();
+                ReadCells(lines[index], separator, fields, current, inQuotes: false);
+                end = index;
+            }
+
+            fields.Add(current.ToString());
+            index = end;
+            yield return fields;
+        }
+    }
+
     private static char SeparatorChar(RecipeCsvSeparator separator) => separator switch
     {
         RecipeCsvSeparator.Comma => CommaSeparator,
@@ -301,11 +338,11 @@ public sealed class TabularOutput
         _ => throw new ArgumentOutOfRangeException(nameof(separator), separator, "A separator without a character."),
     };
 
-    private static List<string> ParseCsvLine(string line, char separator)
+    // Adds the cells the line ends to the fields and leaves the last one in current. True when the line
+    // ends inside a quoted cell whose opening quote was its first character.
+    private static bool ReadCells(string line, char separator, List<string> fields, StringBuilder current, bool inQuotes)
     {
-        List<string> fields = [];
-        StringBuilder current = new();
-        bool inQuotes = false;
+        bool quoteOpensCell = inQuotes;
 
         for (int i = 0; i < line.Length; i++)
         {
@@ -331,6 +368,7 @@ public sealed class TabularOutput
             }
             else if (c == Quote)
             {
+                quoteOpensCell = current.Length == 0;
                 inQuotes = true;
             }
             else if (c == separator)
@@ -344,7 +382,6 @@ public sealed class TabularOutput
             }
         }
 
-        fields.Add(current.ToString());
-        return fields;
+        return inQuotes && quoteOpensCell;
     }
 }
