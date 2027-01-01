@@ -7710,6 +7710,7 @@
   "TreeCtxFleetAuthorizedKeys": "Buscar authorized_keys en la flota...",
   "SshAuthKeysBtnSearchFleet": "Buscar en flota...",
   "SshFleetAuthKeysDialogTitle": "Claves autorizadas SSH de la flota",
+  "SshFleetAuthKeysExportFailed": "No se pudo escribir el informe. Compruebe que el archivo no est\u00E9 abierto y que la carpeta permita escribir.",
   "SshFleetAuthKeysSubtitle": "Busca en ~/.ssh/authorized_keys en los servidores SSH (d\u00e9jalo vac\u00edo para inventariar todas), exporta o revoca selectivamente.",
   "SshFleetAuthKeysSearchPlaceholder": "Filtrar por huella SHA256, comentario, tipo u opciones...",
   "SshFleetAuthKeysBtnScan": "Analizar flota",

@@ -7710,6 +7710,7 @@
   "TreeCtxFleetAuthorizedKeys": "Rechercher dans le parc authorized_keys...",
   "SshAuthKeysBtnSearchFleet": "Rechercher dans le parc...",
   "SshFleetAuthKeysDialogTitle": "Cl\u00e9s autoris\u00e9es SSH du parc",
+  "SshFleetAuthKeysExportFailed": "Le rapport n'a pas pu \u00EAtre \u00E9crit. V\u00E9rifiez que le fichier n'est pas ouvert et que le dossier autorise l'\u00E9criture.",
   "SshFleetAuthKeysSubtitle": "Recherchez dans ~/.ssh/authorized_keys sur les serveurs SSH (laissez vide pour tout inventorier), exportez ou r\u00e9voquez s\u00e9lectivement.",
   "SshFleetAuthKeysSearchPlaceholder": "Filtrer par empreinte SHA256, commentaire, type ou options...",
   "SshFleetAuthKeysBtnScan": "Analyser le parc",

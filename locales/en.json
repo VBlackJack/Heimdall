@@ -7710,6 +7710,7 @@
   "TreeCtxFleetAuthorizedKeys": "Search Fleet authorized_keys...",
   "SshAuthKeysBtnSearchFleet": "Search Fleet...",
   "SshFleetAuthKeysDialogTitle": "Fleet SSH Authorized Keys",
+  "SshFleetAuthKeysExportFailed": "The report could not be written. Check that the file is not open and that the folder allows writing.",
   "SshFleetAuthKeysSubtitle": "Search ~/.ssh/authorized_keys across SSH servers (leave blank to inventory all keys), export reports, or revoke compromised keys.",
   "SshFleetAuthKeysSearchPlaceholder": "Filter by SHA256 fingerprint, comment, key type, or options...",
   "SshFleetAuthKeysBtnScan": "Scan Fleet",

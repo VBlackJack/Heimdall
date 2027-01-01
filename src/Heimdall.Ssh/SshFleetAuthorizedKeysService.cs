@@ -416,14 +416,28 @@ public static class SshFleetAuthorizedKeysService
         return (host, port);
     }
 
+    /// <summary>The status of a matched entry that was revoked after the scan.</summary>
+    private const string RevokedStatus = "REVOKED";
+
+    private const string ReportTimeFormat = "yyyy-MM-dd HH:mm:ss'Z'";
+
+    /// <summary>The scan as CSV.</summary>
+    /// <param name="isRevoked">Which matched entries were revoked since the scan.</param>
+    /// <param name="scannedAt">When the scan ran; adds a last column carrying it.</param>
     public static string FormatCsvReport(
         IReadOnlyList<SshFleetAuthorizedKeysHostResult> results,
-        string? query = null)
+        string? query = null,
+        Func<SshFleetAuthorizedKeysHostResult, AuthorizedKeyEntry, bool>? isRevoked = null,
+        DateTimeOffset? scannedAt = null)
     {
         ArgumentNullException.ThrowIfNull(results);
 
+        string timeCell = scannedAt is { } time
+            ? "," + SshServerAuditEngine.SanitizeCsvCell(FormatReportTime(time))
+            : string.Empty;
         var sb = new StringBuilder();
-        sb.AppendLine("Server,Host,Port,Status,TotalKeys,Line,KeyType,Fingerprint,Options,Comment,Error,File,FilesInspected,FilesSource");
+        sb.AppendLine("Server,Host,Port,Status,TotalKeys,Line,KeyType,Fingerprint,Options,Comment,Error,File,FilesInspected,FilesSource"
+            + (scannedAt is null ? string.Empty : ",ScannedAtUtc"));
         foreach (var host in results)
         {
             if (!host.Success)
@@ -442,7 +456,7 @@ public static class SshFleetAuthorizedKeysService
                     SshServerAuditEngine.SanitizeCsvCell(host.ErrorCode.ToString()),
                     string.Empty,
                     SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
-                    SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
+                    SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())) + timeCell);
                 continue;
             }
 
@@ -464,7 +478,7 @@ public static class SshFleetAuthorizedKeysService
                         string.Empty,
                         string.Empty,
                         SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
-                        SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
+                        SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())) + timeCell);
                 }
 
                 continue;
@@ -476,7 +490,7 @@ public static class SshFleetAuthorizedKeysService
                     SshServerAuditEngine.SanitizeCsvCell(host.DisplayName),
                     SshServerAuditEngine.SanitizeCsvCell(host.Host),
                     host.Port.ToString(CultureInfo.InvariantCulture),
-                    SshServerAuditEngine.SanitizeCsvCell("MATCH"),
+                    SshServerAuditEngine.SanitizeCsvCell(isRevoked?.Invoke(host, key) == true ? RevokedStatus : "MATCH"),
                     host.TotalKeyCount.ToString(CultureInfo.InvariantCulture),
                     key.LineNumber.ToString(CultureInfo.InvariantCulture),
                     SshServerAuditEngine.SanitizeCsvCell(key.KeyType),
@@ -486,16 +500,21 @@ public static class SshFleetAuthorizedKeysService
                     string.Empty,
                     SshServerAuditEngine.SanitizeCsvCell(key.DisplayFilePath),
                     SshServerAuditEngine.SanitizeCsvCell(FormatInspectedFiles(host)),
-                    SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())));
+                    SshServerAuditEngine.SanitizeCsvCell(host.FilesSource.ToString())) + timeCell);
             }
         }
 
         return sb.ToString();
     }
 
+    /// <summary>The scan as Markdown.</summary>
+    /// <param name="isRevoked">Which matched entries were revoked since the scan.</param>
+    /// <param name="scannedAt">When the scan ran.</param>
     public static string FormatMarkdownReport(
         IReadOnlyList<SshFleetAuthorizedKeysHostResult> results,
-        string? query = null)
+        string? query = null,
+        Func<SshFleetAuthorizedKeysHostResult, AuthorizedKeyEntry, bool>? isRevoked = null,
+        DateTimeOffset? scannedAt = null)
     {
         ArgumentNullException.ThrowIfNull(results);
 
@@ -510,6 +529,11 @@ public static class SshFleetAuthorizedKeysService
         sb.AppendLine(string.IsNullOrWhiteSpace(query)
             ? "- Query: (all keys)"
             : $"- Query: `{EscapeMarkdown(query.Trim())}`");
+        if (scannedAt is { } time)
+        {
+            sb.AppendLine($"- Scanned (UTC): {FormatReportTime(time)}");
+        }
+
         sb.AppendLine($"- Hosts scanned: {results.Count} (OK: {succeeded}, Errors: {errors})");
         sb.AppendLine($"- Matches found: {matchedKeys} across {hostsWithMatches} host(s)");
         sb.AppendLine();
@@ -536,13 +560,17 @@ public static class SshFleetAuthorizedKeysService
 
             foreach (var key in host.MatchedEntries)
             {
+                string revokedMark = isRevoked?.Invoke(host, key) == true ? $" ({RevokedStatus})" : string.Empty;
                 sb.AppendLine(
-                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | `{EscapeMarkdown(key.DisplayFilePath)}` | {key.LineNumber} | `{EscapeMarkdown(key.KeyType)}` | `{EscapeMarkdown(key.Fingerprint)}` | {EscapeMarkdown(key.Comment)} | {EscapeMarkdown(key.Options)} |");
+                    $"| {EscapeMarkdown(host.DisplayName)} | `{EscapeMarkdown(endpoint)}` | `{EscapeMarkdown(key.DisplayFilePath)}` | {key.LineNumber} | `{EscapeMarkdown(key.KeyType)}` | `{EscapeMarkdown(key.Fingerprint)}`{revokedMark} | {EscapeMarkdown(key.Comment)} | {EscapeMarkdown(key.Options)} |");
             }
         }
 
         return sb.ToString();
     }
+
+    private static string FormatReportTime(DateTimeOffset time)
+        => time.UtcDateTime.ToString(ReportTimeFormat, CultureInfo.InvariantCulture);
 
     private static string FormatInspectedFiles(SshFleetAuthorizedKeysHostResult host)
     {

@@ -111,6 +111,10 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
     private CancellationTokenSource? _cts;
     private IReadOnlyList<SshFleetAuthorizedKeysHostResult> _lastHostResults = [];
     private string _lastExecutedQuery = string.Empty;
+    private DateTimeOffset? _lastScannedAt;
+
+    /// <summary>The entries of the last scan that were revoked since: the report marks them.</summary>
+    private readonly HashSet<(string ServerId, string SourceFile, int LineNumber, string RawLine)> _revokedEntries = [];
 
     public SshFleetAuthorizedKeysDialogViewModel(
         IServiceProvider? services,
@@ -202,6 +206,8 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
         StatusMessage = string.Empty;
         Matches.Clear();
         _lastHostResults = [];
+        _lastScannedAt = null;
+        _revokedEntries.Clear();
         NotifyCountsChanged();
 
         try
@@ -262,6 +268,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
             }
 
             _lastHostResults = results;
+            _lastScannedAt = DateTimeOffset.UtcNow;
             PopulateMatchRows(results, targets);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -437,6 +444,7 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
                 if (outcome.Mutation.Success)
                 {
                     revokedCount++;
+                    _revokedEntries.Add(RevocationKey(pairedRow.ServerId, pairedRow.Entry));
                     foreach (SshFleetKeyRow row in outcomeRows)
                     {
                         Matches.Remove(row);
@@ -569,10 +577,40 @@ public sealed partial class SshFleetAuthorizedKeysDialogViewModel : ObservableOb
     };
 
     public string BuildCsvReport()
-        => SshFleetAuthorizedKeysService.FormatCsvReport(_lastHostResults, _lastExecutedQuery);
+        => SshFleetAuthorizedKeysService.FormatCsvReport(_lastHostResults, _lastExecutedQuery, IsRevoked, _lastScannedAt);
 
     public string BuildMarkdownReport()
-        => SshFleetAuthorizedKeysService.FormatMarkdownReport(_lastHostResults, _lastExecutedQuery);
+        => SshFleetAuthorizedKeysService.FormatMarkdownReport(_lastHostResults, _lastExecutedQuery, IsRevoked, _lastScannedAt);
+
+    /// <summary>Writes a report to <paramref name="path"/>, as UTF-8 without a byte order mark.</summary>
+    internal void ExportReport(string path, string content)
+    {
+        string failure = _localizer["SshFleetAuthKeysExportFailed"];
+        try
+        {
+            System.IO.File.WriteAllText(path, content);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            FileLogger.Warn($"[SshFleetAuthorizedKeys] report export failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            ReportStatus(failure, isError: true);
+            return;
+        }
+
+        if (string.Equals(StatusMessage, failure, StringComparison.Ordinal))
+        {
+            IsStatusError = false;
+            StatusMessage = string.Empty;
+        }
+    }
+
+    private bool IsRevoked(SshFleetAuthorizedKeysHostResult host, AuthorizedKeyEntry entry)
+        => _revokedEntries.Contains(RevocationKey(host.ServerId, entry));
+
+    private static (string ServerId, string SourceFile, int LineNumber, string RawLine) RevocationKey(
+        string serverId,
+        AuthorizedKeyEntry entry)
+        => (serverId, entry.SourceFile, entry.LineNumber, entry.RawLine);
 
     private void PopulateMatchRows(
         IReadOnlyList<SshFleetAuthorizedKeysHostResult> results,
