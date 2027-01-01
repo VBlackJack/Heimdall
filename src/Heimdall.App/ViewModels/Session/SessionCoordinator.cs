@@ -306,6 +306,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         _embeddedSessionManager.HostReconnectRequestedCallback = OnHostReconnectRequested;
         _embeddedSessionManager.HostCloseRequestedCallback = OnHostCloseRequested;
         _embeddedSessionManager.TerminalFilesDroppedCallback = OnTerminalFilesDropped;
+        _embeddedSessionManager.HostOwnerResolver = (createdFor, pane) =>
+            ResolveHostOwner(_main.Connection.AllOpenSessions, createdFor, pane).Owner;
 
         // Subscribe to ServerList session lifecycle events to materialize session tabs.
         _main.ServerList.SessionStarting += OnSessionStarting;
@@ -3726,6 +3728,13 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         _ = UploadDroppedFilesToTerminalAsync(tab, sshView, localPaths, remoteCwd);
     }
 
+    /// <summary>The drop target as the confirmation names it.</summary>
+    // The path is the remote side's word: invisible or direction characters are spelled out.
+    internal static string DescribeDropTarget(string sanitizedDirectory)
+        => string.Equals(sanitizedDirectory, Heimdall.Core.Ssh.TerminalDropPathValidator.DefaultRemoteDirectory, StringComparison.Ordinal)
+            ? "~"
+            : ExecutionTrustDescriber.Visible(sanitizedDirectory);
+
     private async Task UploadDroppedFilesToTerminalAsync(
         SessionTabViewModel tab,
         EmbeddedSshView sshView,
@@ -3764,9 +3773,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 previewNames += $" (+{localPaths.Count - 3})";
             }
 
-            string targetLabel = string.Equals(sanitizedDir, Heimdall.Core.Ssh.TerminalDropPathValidator.DefaultRemoteDirectory, StringComparison.Ordinal)
-                ? "~"
-                : sanitizedDir;
+            string targetLabel = DescribeDropTarget(sanitizedDir);
 
             bool confirmed = await _main.DialogService.ShowConfirmAsync(
                 _localizer["TerminalDropUploadTitle"],

@@ -968,21 +968,27 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
     /// is still surfaced through the normal SFTP status path, but logs stay
     /// redacted because terminal cwd values are untrusted remote input.
     /// </summary>
-    internal Task NavigateToUntrustedPath(string? path)
+    /// <returns><see langword="false"/> when another load held the pane, so this one never ran.</returns>
+    internal Task<bool> NavigateToUntrustedPath(string? path)
     {
         return NavigateToPathCore(path, redactPathInLogs: true);
     }
 
-    private Task NavigateToPathCore(string? path, bool redactPathInLogs)
+    private async Task<bool> NavigateToPathCore(string? path, bool redactPathInLogs)
     {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return true;
+        }
+
         // A path read from the terminal output is not something the user typed: it never asks for root.
-        return string.IsNullOrWhiteSpace(path)
-            ? Task.CompletedTask
-            : LoadDirectoryCoreAsync(
+        LoadDirectoryOutcome outcome = await LoadDirectoryCoreAsync(
                 path.Trim(),
                 pushToHistory: true,
                 redactPathInLogs: redactPathInLogs,
-                initiator: redactPathInLogs ? SftpSudoInitiator.Background : SftpSudoInitiator.User);
+                initiator: redactPathInLogs ? SftpSudoInitiator.Background : SftpSudoInitiator.User)
+            .ConfigureAwait(false);
+        return outcome != LoadDirectoryOutcome.Busy;
     }
 
     /// <summary>
