@@ -96,7 +96,15 @@ public sealed class RecipeSettingsViewModel : ObservableObject, IDisposable
     public bool HasItems => Items.Count > 0;
 
     /// <summary>True when no recipe is imported: the list shows its empty line.</summary>
-    public bool IsEmpty => Items.Count == 0;
+    public bool IsEmpty => Items.Count == 0 && !HasIndexWarning;
+
+    /// <summary>True when the index of the imported recipes could not be read.</summary>
+    public bool HasIndexWarning { get; private set; }
+
+    /// <summary>The line that stands for the list when its index could not be read; empty otherwise.</summary>
+    public string IndexWarningText => HasIndexWarning
+        ? _localizer.Format("SettingsRecipeListUnreadable", RecipeStore.IndexFileName)
+        : string.Empty;
 
     /// <summary>True while the organisation policy forbids recipes: nothing can be imported.</summary>
     public bool IsForbiddenByPolicy => _import.IsForbiddenByPolicy;
@@ -149,6 +157,8 @@ public sealed class RecipeSettingsViewModel : ObservableObject, IDisposable
             }
         }
 
+        HasIndexWarning = loadResult.Issues.Any(issue => issue.Code == RecipeLoadIssueCode.IndexUnreadable);
+
         Items.Clear();
         foreach (RecipeStoreEntry entry in _store.List())
         {
@@ -165,6 +175,8 @@ public sealed class RecipeSettingsViewModel : ObservableObject, IDisposable
 
         OnPropertyChanged(nameof(HasItems));
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(HasIndexWarning));
+        OnPropertyChanged(nameof(IndexWarningText));
         NotifyPolicy();
     }
 
@@ -209,6 +221,7 @@ public sealed class RecipeSettingsViewModel : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(PolicyText));
+        OnPropertyChanged(nameof(IndexWarningText));
     }
 
     private async Task ImportAsync()
