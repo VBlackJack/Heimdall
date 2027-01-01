@@ -197,6 +197,83 @@ public sealed class HashGeneratorViewModelTests
     }
 
     [Fact]
+    public async Task ClearFile_WhileHashing_ShowsNoError()
+    {
+        var vm = new HashGeneratorViewModel(new FakeHashGeneratorService
+        {
+            FileFactory = (_, _, ct) => PendingHash(ct),
+        });
+        vm.Initialize(await CreateLocalizerAsync("en"));
+
+        Task run = vm.HashFileCommand.ExecuteAsync("big.bin");
+        vm.ClearFileCommand.Execute(null);
+        await run;
+
+        Assert.Equal(string.Empty, vm.FileStatusText);
+        Assert.True(vm.IsEmptyStateVisible);
+    }
+
+    [Fact]
+    public async Task ClearFile_ThenAResultStillArrives_IsIgnored()
+    {
+        var pending = new TaskCompletionSource<HashFileResult>();
+        var vm = new HashGeneratorViewModel(new FakeHashGeneratorService
+        {
+            FileFactory = (_, _, _) => pending.Task,
+        });
+        vm.Initialize(await CreateLocalizerAsync("en"));
+
+        Task run = vm.HashFileCommand.ExecuteAsync("late.bin");
+        vm.ClearFileCommand.Execute(null);
+        pending.SetResult(new HashFileResult(new Dictionary<HashAlgorithmKind, string> { [HashAlgorithmKind.Md5] = "ab" }, 2));
+        await run;
+
+        Assert.Equal(string.Empty, vm.FileStatusText);
+        Assert.False(vm.IsResultsVisible);
+        Assert.All(vm.Results, row => Assert.Equal(string.Empty, row.HashValue));
+    }
+
+    [Fact]
+    public async Task ClearFile_ThenANewFile_TheCancelledRunLeavesTheNewOneAlone()
+    {
+        var first = new TaskCompletionSource<HashFileResult>();
+        var second = new TaskCompletionSource<HashFileResult>();
+        CancellationToken secondToken = default;
+        var vm = new HashGeneratorViewModel(new FakeHashGeneratorService
+        {
+            FileFactory = (path, _, ct) =>
+            {
+                if (path == "first.bin")
+                {
+                    return first.Task;
+                }
+
+                secondToken = ct;
+                return second.Task;
+            },
+        });
+        vm.Initialize(await CreateLocalizerAsync("en"));
+
+        Task firstRun = vm.HashFileCommand.ExecuteAsync("first.bin");
+        vm.ClearFileCommand.Execute(null);
+        Task secondRun = vm.HashFileCommand.ExecuteAsync("second.bin");
+        first.SetException(new OperationCanceledException());
+        await firstRun;
+
+        Assert.True(vm.IsFileHashing);
+        vm.ClearFileCommand.Execute(null);
+        Assert.True(secondToken.IsCancellationRequested, "Clear no longer cancels the run that is under way");
+        second.SetException(new OperationCanceledException());
+        await secondRun;
+    }
+
+    private static async Task<HashFileResult> PendingHash(CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct);
+        throw new InvalidOperationException("The pending hash was not cancelled.");
+    }
+
+    [Fact]
     public async Task RowCopyCommand_RaisesCopyEvent()
     {
         var vm = new HashGeneratorViewModel(new FakeHashGeneratorService());

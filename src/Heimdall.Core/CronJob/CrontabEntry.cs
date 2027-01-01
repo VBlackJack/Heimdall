@@ -28,5 +28,14 @@ public sealed record CrontabEntry(
     string Command,
     string RawLine)
 {
+    /// <summary>The shortcut of a job run at system start, which has no five-field schedule.</summary>
+    public const string RebootShortcut = "@reboot";
+
     public string[] ScheduleFields() => [Minute, Hour, DayOfMonth, Month, DayOfWeek];
+
+    /// <summary>The schedule as shown to the user.</summary>
+    public string ScheduleText => Minute == RebootShortcut ? RebootShortcut : string.Join(' ', ScheduleFields());
 }
+
+/// <summary>The outcome of reading a crontab: its entries and how many lines were not read.</summary>
+public sealed record CrontabParseResult(IReadOnlyList<CrontabEntry> Entries, int UnreadLineCount);

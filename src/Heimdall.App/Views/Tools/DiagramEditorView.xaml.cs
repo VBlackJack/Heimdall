@@ -458,6 +458,10 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
     {
         if (!ConfirmDiscardUnsavedChanges()) return;
 
+        // Still dirty after an allowed prompt means the user answered Discard.
+        bool abandonsEdits = _document.IsDirty;
+        string? abandonedPath = _document.FilePath;
+
         var xml = template.TryRead();
         if (xml is null)
         {
@@ -467,6 +471,7 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
         // A template is a starting point, not a document: it has no path, so the
         // first save asks where the user's own copy belongs.
+        DiscardAbandonedDraft(abandonsEdits, abandonedPath);
         _document.OpenUnsaved(xml);
         PersistDraftIfDirty();
         UpdateDocumentIndicator();
@@ -567,6 +572,10 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
     {
         if (!ConfirmDiscardUnsavedChanges()) return;
 
+        // Still dirty after an allowed prompt means the user answered Discard.
+        bool abandonsEdits = _document.IsDirty;
+        string? abandonedPath = _document.FilePath;
+
         if (path is null)
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
@@ -580,6 +589,8 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
         if (!TryOpenFile(path)) return;
 
+        DiscardAbandonedDraft(abandonsEdits, abandonedPath);
+
         // A draft left by a run that did not finish belongs to this document, and
         // this is where the user meets it. Offering it only when the tool starts
         // with a document never fired: the tool starts empty, and the file arrives
@@ -588,6 +599,18 @@ public partial class DiagramEditorView : UserControl, IToolView, IRecoverableUns
 
         UpdateDocumentIndicator();
         PostWebMessage($"load:{_document.EditorXml}");
+    }
+
+    /// <summary>
+    /// Removes the draft of work the user threw away, once its document is really left: a draft
+    /// still there later reads as a run that did not finish.
+    /// </summary>
+    private void DiscardAbandonedDraft(bool abandoned, string? documentPath)
+    {
+        if (abandoned)
+        {
+            _drafts.Discard(documentPath);
+        }
     }
 
     /// <summary>Reads <paramref name="path"/> into the document, reporting failure inline.</summary>

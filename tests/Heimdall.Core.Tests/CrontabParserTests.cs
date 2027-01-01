@@ -60,6 +60,30 @@ MAILTO=root@example.com
         Assert.Equal("MAILTO = root@example.com", entries[0].Command);
     }
 
+    [Theory]
+    [InlineData("MAILTO = root")]
+    [InlineData("PATH = /usr/bin")]
+    [InlineData("MAILTO\t=\troot")]
+    [InlineData("\"MAIL TO\" = root")]
+    [InlineData("'MAILTO'=root")]
+    public void ParseDocument_VariableWithSpacesAroundTheSign_IsNotAnUnreadLine(string line)
+    {
+        CrontabParseResult result = CrontabParser.ParseDocument(line);
+
+        Assert.Empty(result.Entries);
+        Assert.Equal(0, result.UnreadLineCount);
+    }
+
+    [Fact]
+    public void ParseDocument_TabSeparatedJobWithAnAssignment_IsKeptAsAnEntry()
+    {
+        CrontabParseResult result = CrontabParser.ParseDocument("0\t1\t*\t*\t*\tFOO=bar /x");
+
+        CrontabEntry entry = Assert.Single(result.Entries);
+        Assert.Equal("FOO=bar /x", entry.Command);
+        Assert.Equal(0, result.UnreadLineCount);
+    }
+
     [Fact]
     public void Parse_TabsAndExtraSpaces_AreCollapsed()
     {
@@ -85,6 +109,31 @@ MAILTO=root@example.com
 
         Assert.Single(entries);
         Assert.Equal("/ok", entries[0].Command);
+    }
+
+    [Theory]
+    [InlineData("@hourly", "0 * * * *")]
+    [InlineData("@daily", "0 0 * * *")]
+    [InlineData("@midnight", "0 0 * * *")]
+    [InlineData("@weekly", "0 0 * * 0")]
+    [InlineData("@monthly", "0 0 1 * *")]
+    [InlineData("@yearly", "0 0 1 1 *")]
+    [InlineData("@annually", "0 0 1 1 *")]
+    public void Parse_Shortcut_IsReadAsItsFiveFields(string shortcut, string fields)
+    {
+        CrontabEntry entry = Assert.Single(CrontabParser.Parse($"{shortcut} /x/backup.sh --a --b --c --d"));
+
+        Assert.Equal(fields, string.Join(' ', entry.ScheduleFields()));
+        Assert.Equal("/x/backup.sh --a --b --c --d", entry.Command);
+    }
+
+    [Fact]
+    public void Parse_RebootShortcut_IsKeptAsAnEntry()
+    {
+        var entries = CrontabParser.Parse("@daily /x\n@reboot /y\n0 1 * * * /z");
+
+        Assert.Equal(["/x", "/y", "/z"], entries.Select(entry => entry.Command));
+        Assert.Equal("@reboot", entries[1].Minute);
     }
 
     [Fact]

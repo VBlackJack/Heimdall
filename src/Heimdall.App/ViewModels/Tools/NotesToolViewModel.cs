@@ -455,6 +455,40 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
         UpdateNavigationState();
     }
 
+    private void RemoveHistoryPath(string path)
+    {
+        RemoveFromStack(_backStack, path);
+        RemoveFromStack(_forwardStack, path);
+        UpdateNavigationState();
+    }
+
+    private static void RemoveFromStack(Stack<string> stack, string path)
+    {
+        string[] entries = stack.Reverse().Where(entry =>
+            !string.Equals(entry, path, StringComparison.OrdinalIgnoreCase)).ToArray();
+        stack.Clear();
+        foreach (string entry in entries)
+        {
+            stack.Push(entry);
+        }
+    }
+
+    /// <summary>Pops the next history entry whose file is still there, dropping the others.</summary>
+    private bool TryPopExistingNote(Stack<string> stack, out string target)
+    {
+        while (stack.TryPop(out string? entry))
+        {
+            if (_storage.NoteExists(entry))
+            {
+                target = entry;
+                return true;
+            }
+        }
+
+        target = string.Empty;
+        return false;
+    }
+
     private static void RewriteStack(Stack<string> stack, string oldPath, string newPath)
     {
         // Stack enumeration runs from the top, so pushing the reversed copy restores the order.
@@ -920,6 +954,9 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
                     DismissConflictNotice();
                 }
 
+                // Going back to it would open an empty note whose first edit recreates the file.
+                RemoveHistoryPath(deletedPath);
+
                 // Edits typed during the delete would otherwise recreate the file.
                 CurrentNotePath = null;
                 IsDirty = false;
@@ -1123,12 +1160,17 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!TryPopExistingNote(_backStack, out string target))
+        {
+            UpdateNavigationState();
+            return;
+        }
+
         if (CurrentNotePath is not null)
         {
             _forwardStack.Push(CurrentNotePath);
         }
 
-        var target = _backStack.Pop();
         UpdateNavigationState();
         await OpenNoteCoreAsync(target, pushCurrentToBackStack: false).ConfigureAwait(true);
     }
@@ -1148,12 +1190,17 @@ internal sealed partial class NotesToolViewModel : ObservableObject, IDisposable
             return;
         }
 
+        if (!TryPopExistingNote(_forwardStack, out string target))
+        {
+            UpdateNavigationState();
+            return;
+        }
+
         if (CurrentNotePath is not null)
         {
             _backStack.Push(CurrentNotePath);
         }
 
-        var target = _forwardStack.Pop();
         UpdateNavigationState();
         await OpenNoteCoreAsync(target, pushCurrentToBackStack: false).ConfigureAwait(true);
     }

@@ -568,6 +568,60 @@ public sealed class NotesToolViewModelTests
     }
 
     [Fact]
+    public async Task DeleteCurrentNote_TakesItOutOfTheHistory()
+    {
+        var storage = CreateStorage(
+            Seed("alpha.md", "# Alpha\nalpha"),
+            Seed("beta.md", "# Beta\nbeta"));
+        var vm = await CreateViewModelAsync(storage);
+        var paths = storage.Paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+        await vm.ReloadAsync();
+        await vm.OpenNoteCommand.ExecuteAsync(paths[0]);
+        await vm.OpenNoteCommand.ExecuteAsync(paths[1]);
+        await vm.OpenNoteCommand.ExecuteAsync(paths[0]);
+
+        await vm.DeleteCurrentNoteCommand.ExecuteAsync(null);
+        var visited = new List<string?>();
+        while (vm.CanGoBack)
+        {
+            await vm.GoBackCommand.ExecuteAsync(null);
+            visited.Add(vm.CurrentNotePath);
+        }
+
+        while (vm.CanGoForward)
+        {
+            await vm.GoForwardCommand.ExecuteAsync(null);
+            visited.Add(vm.CurrentNotePath);
+        }
+
+        Assert.DoesNotContain(paths[0], visited);
+        Assert.Contains(paths[1], visited);
+    }
+
+    [Fact]
+    public async Task GoBackAndForward_SkipANoteRemovedOutsideTheTool()
+    {
+        var storage = CreateStorage(
+            Seed("alpha.md", "# Alpha\nalpha"),
+            Seed("beta.md", "# Beta\nbeta"),
+            Seed("gamma.md", "# Gamma\ngamma"));
+        var vm = await CreateViewModelAsync(storage);
+        var paths = storage.Paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+        await vm.ReloadAsync();
+        await vm.OpenNoteCommand.ExecuteAsync(paths[0]);
+        await vm.OpenNoteCommand.ExecuteAsync(paths[1]);
+        await vm.OpenNoteCommand.ExecuteAsync(paths[2]);
+        await storage.DeleteNoteAsync(paths[1]);
+
+        await vm.GoBackCommand.ExecuteAsync(null);
+        Assert.Equal(paths[0], vm.CurrentNotePath);
+
+        await vm.GoForwardCommand.ExecuteAsync(null);
+        Assert.Equal(paths[2], vm.CurrentNotePath);
+        Assert.False(vm.CanGoForward);
+    }
+
+    [Fact]
     public async Task DeleteCurrentNoteCommand_RemovesNoteAndClearsSelection()
     {
         var storage = CreateStorage(Seed("alpha.md", "# Alpha\nalpha"));

@@ -97,6 +97,8 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     private bool _sidebarLaunchRequested;
     private DispatcherTimer? _rdpImportDragLeaveTimer;
     private bool _suppressFileShareStartDialog;
+    private const string TftpProtocolName = "TFTP";
+    private const string FileShareStartFailedStatusKey = "ToolsSharingStartFailedStatus";
     private bool _settingsRuntimeBridgeInitialized;
     private OnboardingFlowViewModel? _onboardingVm;
     private bool _threadPreprocessMessageHooked;
@@ -4437,8 +4439,24 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
 
         if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
 
-        await _fileShareService.StartAsync(dialog.SelectedPath, vm.CurrentSettings);
+        if (!await _fileShareService.StartAsync(dialog.SelectedPath, vm.CurrentSettings))
+        {
+            _dialogService.ShowError(
+                vm.Localize("ToolsSharingHelpTitle"),
+                FormatFileShareStartFailure(vm, "ToolsSharingStartFailed"));
+        }
     }
+
+    /// <summary>The status bar neither wraps nor limits its height, so its text is one line.</summary>
+    private string DescribeFileShareStartFailure(MainViewModel vm)
+    {
+        return FormatFileShareStartFailure(vm, FileShareStartFailedStatusKey);
+    }
+
+    private string FormatFileShareStartFailure(MainViewModel vm, string messageKey) =>
+        _fileShareService.LastHttpFailure is { } failure
+            ? string.Format(vm.Localize(messageKey), failure.Port, failure.Reason)
+            : vm.Localize("ToolsSharingStopped");
 
     /// <summary>
     /// Restarts a running file share so it serves what the settings now say.
@@ -4461,7 +4479,11 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         {
             _suppressFileShareStartDialog = true;
             await _fileShareService.StopAsync();
-            await _fileShareService.StartAsync(currentDirectory, vm.CurrentSettings);
+            if (!await _fileShareService.StartAsync(currentDirectory, vm.CurrentSettings))
+            {
+                // Status line only, and after the stop, which wrote its own.
+                vm.StatusText = DescribeFileShareStartFailure(vm);
+            }
         }
         catch (Exception ex)
         {
@@ -4673,7 +4695,6 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
     {
         if (DataContext is not MainViewModel vm) return;
 
-        Mw_SharingStatus.Text = e.BaseUrl;
         Mw_SharingStatusPanel.Visibility = Visibility.Visible;
         Mw_TftpCommandText.Text = e.TftpCommand ?? string.Empty;
         bool showTftpCommand = e.IsTftpEnabled && !string.IsNullOrWhiteSpace(e.TftpCommand);
@@ -4687,27 +4708,79 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             ? Visibility.Visible
             : Visibility.Collapsed;
 
+        if (e.BaseUrl is null)
+        {
+            ShowTftpOnlyShare(vm, e);
+            return;
+        }
+
+        Mw_SharingStatus.Text = e.BaseUrl;
+        Mw_CopyShareUrlButton.Visibility = Visibility.Visible;
+
         if (!_suppressFileShareStartDialog)
         {
             try { CopyShareUrlToClipboard(e.BaseUrl); }
             catch { /* clipboard may fail in some RDP sessions */ }
         }
 
-        string helpMessage = string.Format(vm.Localize("ToolsSharingHelp"),
-            e.FolderName,
-            e.BaseUrl,
-            e.WgetCommand,
-            e.CurlCommand,
-            e.TftpCommand ?? vm.Localize("LblTftpDisabledHint"));
+        string helpMessage;
+        if (e.IsHttpLocalOnly)
+        {
+            helpMessage = string.Format(vm.Localize("ToolsSharingLocalOnlyHelp"),
+                e.FolderName,
+                e.BaseUrl,
+                e.UrlAclCommand);
+            if (e.IsTftpEnabled)
+            {
+                helpMessage += Environment.NewLine + Environment.NewLine
+                    + string.Format(vm.Localize("ToolsSharingLocalOnlyTftp"), e.TftpCommand);
+            }
+
+            vm.StatusText = string.Format(vm.Localize("ToolsSharingLocalOnlyStatus"), e.UrlAclCommand);
+        }
+        else
+        {
+            helpMessage = string.Format(vm.Localize("ToolsSharingHelp"),
+                e.FolderName,
+                e.BaseUrl,
+                e.WgetCommand,
+                e.CurlCommand,
+                e.TftpCommand ?? vm.Localize("LblTftpDisabledHint"));
+            vm.StatusText = string.Format(vm.Localize("ToolsSharingReady"), e.BaseUrl);
+        }
+
         if (e.IsTftpEnabled)
         {
             helpMessage += Environment.NewLine + Environment.NewLine + vm.Localize("LblTftpNoAuthWarning");
         }
 
-        vm.StatusText = string.Format(vm.Localize("ToolsSharingReady"), e.BaseUrl);
+        if (!_suppressFileShareStartDialog)
+        {
+            _dialogService.ShowInfo(vm.Localize("ToolsSharingHelpTitle"), helpMessage);
+        }
+    }
+
+    /// <summary>
+    /// A share that runs without HTTP: there is no address to show or copy, and the user has to
+    /// learn why.
+    /// </summary>
+    private void ShowTftpOnlyShare(MainViewModel vm, FileShareStartedEventArgs e)
+    {
+        Mw_SharingStatus.Text = string.Empty;
+        Mw_CopyShareUrlButton.Visibility = Visibility.Collapsed;
+
+        vm.StatusText = string.Format(vm.Localize("ToolsSharingTftpOnlyStatus"),
+            e.HttpPort,
+            e.HttpFailure?.Reason);
 
         if (!_suppressFileShareStartDialog)
         {
+            string helpMessage = string.Format(vm.Localize("ToolsSharingTftpOnlyHelp"),
+                e.FolderName,
+                e.HttpPort,
+                e.HttpFailure?.Reason,
+                e.TftpCommand)
+                + Environment.NewLine + Environment.NewLine + vm.Localize("LblTftpNoAuthWarning");
             _dialogService.ShowInfo(vm.Localize("ToolsSharingHelpTitle"), helpMessage);
         }
     }
@@ -4735,7 +4808,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
             vm.StatusText = string.Format(
                 vm.Localize("ToolsSharingServed"),
                 fileName,
-                _fileShareService.BaseUrl);
+                _fileShareService.BaseUrl ?? TftpProtocolName);
         });
     }
 

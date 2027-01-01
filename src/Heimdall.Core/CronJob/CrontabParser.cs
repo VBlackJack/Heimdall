@@ -21,14 +21,37 @@ namespace Heimdall.Core.CronJob;
 /// </summary>
 public static class CrontabParser
 {
-    public static IReadOnlyList<CrontabEntry> Parse(string? content)
+    private const char ShortcutMarker = '@';
+    private const int ScheduleFieldCount = 5;
+
+    private static readonly Dictionary<string, string[]> Shortcuts = new(StringComparer.Ordinal)
+    {
+        ["@hourly"] = ["0", "*", "*", "*", "*"],
+        ["@daily"] = ["0", "0", "*", "*", "*"],
+        ["@midnight"] = ["0", "0", "*", "*", "*"],
+        ["@weekly"] = ["0", "0", "*", "*", "0"],
+        ["@monthly"] = ["0", "0", "1", "*", "*"],
+        ["@yearly"] = ["0", "0", "1", "1", "*"],
+        ["@annually"] = ["0", "0", "1", "1", "*"],
+        // No calendar schedule: the entry is listed, without a next run.
+        [CrontabEntry.RebootShortcut] = [CrontabEntry.RebootShortcut, "", "", "", ""],
+    };
+
+    public static IReadOnlyList<CrontabEntry> Parse(string? content) => ParseDocument(content).Entries;
+
+    /// <summary>
+    /// The entries of <paramref name="content"/>, and the number of lines that are neither
+    /// blank, comment, variable nor a readable schedule.
+    /// </summary>
+    public static CrontabParseResult ParseDocument(string? content)
     {
         if (string.IsNullOrWhiteSpace(content))
         {
-            return Array.Empty<CrontabEntry>();
+            return new CrontabParseResult(Array.Empty<CrontabEntry>(), 0);
         }
 
         var entries = new List<CrontabEntry>();
+        var unreadLineCount = 0;
         foreach (var line in content.Split('\n'))
         {
             var trimmed = line.Trim();
@@ -37,15 +60,30 @@ public static class CrontabParser
                 continue;
             }
 
-            var eqIdx = trimmed.IndexOf('=');
-            if (eqIdx > 0 && !trimmed[..eqIdx].Contains(' '))
+            if (trimmed.StartsWith(ShortcutMarker))
+            {
+                CrontabEntry? shortcut = ParseShortcut(trimmed);
+                if (shortcut is null)
+                {
+                    unreadLineCount++;
+                }
+                else
+                {
+                    entries.Add(shortcut);
+                }
+
+                continue;
+            }
+
+            if (IsVariableAssignment(trimmed))
             {
                 continue;
             }
 
             var parts = trimmed.Split([' ', '\t'], 6, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 6)
+            if (parts.Length < ScheduleFieldCount + 1)
             {
+                unreadLineCount++;
                 continue;
             }
 
@@ -59,6 +97,41 @@ public static class CrontabParser
                 trimmed));
         }
 
-        return entries;
+        return new CrontabParseResult(entries, unreadLineCount);
+    }
+
+    /// <summary>
+    /// Whether the text before the first '=' is a variable name: one word, or a quoted string.
+    /// crontab(5) allows blanks around the sign, and a job has blanks between its fields.
+    /// </summary>
+    private static bool IsVariableAssignment(string line)
+    {
+        int signIndex = line.IndexOf('=');
+        if (signIndex <= 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> name = line.AsSpan(0, signIndex).TrimEnd();
+        bool isQuoted = name.Length > 1 && name[0] is '"' or '\'' && name[^1] == name[0];
+        return isQuoted || name.IndexOfAny(' ', '\t') < 0;
+    }
+
+    private static CrontabEntry? ParseShortcut(string line)
+    {
+        var parts = line.Split([' ', '\t'], 2, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || !Shortcuts.TryGetValue(parts[0], out var fields))
+        {
+            return null;
+        }
+
+        return new CrontabEntry(
+            fields[0],
+            fields[1],
+            fields[2],
+            fields[3],
+            fields[4],
+            parts[1].TrimStart(),
+            line);
     }
 }
