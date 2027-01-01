@@ -211,7 +211,8 @@ internal static class TwinShellBootstrapper
             Heimdall.Core.Logging.FileLogger.Info(
                 $"[TwinShell] Seed applied from {jsonFiles.Length} files: {result.Inserted} inserted, "
                 + $"{result.Updated} updated, {result.Removed} removed, {result.Retired} retired, "
-                + $"{result.FavoritesRemoved} orphan favorite(s) removed");
+                + $"{result.FavoritesRemoved} orphan favorite(s) removed, "
+                + $"{result.Shadowed} kept as the operator's own copy");
         }
         catch (Exception ex)
         {
