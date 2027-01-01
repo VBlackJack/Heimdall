@@ -84,8 +84,8 @@ public sealed class InstallerScriptGuardTests
     /// </summary>
     /// <remarks>
     /// Inno Setup's [Files] only adds and overwrites, so the script deletes the shipped seed
-    /// and packs before copying. The MSI needs no entry: its MajorUpgrade removes the
-    /// previous product's files before the new ones are installed.
+    /// and packs before copying. The MSI needs no entry: its MajorUpgrade, on the default
+    /// schedule, removes the previous product's files before the new ones are installed.
     /// </remarks>
     [Fact]
     public void Installers_DoNotKeepASeedFileAnUpgradeNoLongerShips()

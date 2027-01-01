@@ -108,9 +108,13 @@ and a dry run pass the same values to MSBuild (`-p:Version`,
 
 `Heimdall.App.csproj` carries:
 
-- `<Version>1.0.MMDD.N</Version>`, `N` being the day's sequence without padding
-  (`1.0.1127.1`); the MSI gets its own ProductVersion from the build number
-  (`ConvertTo-MsiProductVersion` in `scripts/BuildVersioning.ps1`)
+- `<Version>1.Y.MMDD.N</Version>`, `Y` being the year minus 2026 and `N` the day's
+  sequence without padding (`1.0.1127.1` in 2026, `1.1.0101.1` in 2027). This value
+  must never go down: Windows Installer skips a file when the installed one has a
+  higher version, then removes the old product, so an MSI upgrade would end without
+  `Heimdall.exe` (`ConvertTo-AssemblyVersion` in `scripts/BuildVersioning.ps1`)
+- the MSI gets its own ProductVersion from the build number
+  (`ConvertTo-MsiProductVersion` in the same script)
 - `<InformationalVersion>YYYY.MMDDxx</InformationalVersion>`
 
 `Build.ps1` auto-increments `xx` based on existing distribution folders, the
