@@ -4803,6 +4803,7 @@
   "ToolSnmpCommunityFound": "The device answered with the communities listed.",
   "ToolSnmpCommunityNoAnswer": "No answer with these communities. A silent device looks the same as a refused community.",
   "ToolSnmpCommunityNotTested": "Not tested: the gateway could not be reached, or snmpget is not installed on it.",
+  "ToolSnmpCommunityNotTestedReason": "Not tested: {0}",
   "ToolSnmpBtnCopy": "Copy",
   "ToolSnmpBtnExport": "Export CSV",
   "ToolSnmpEmptyState": "Enter a host and community string to walk the SNMP tree",

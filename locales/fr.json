@@ -4803,6 +4803,7 @@
   "ToolSnmpCommunityFound": "L'\u00e9quipement a r\u00e9pondu avec les communaut\u00e9s list\u00e9es.",
   "ToolSnmpCommunityNoAnswer": "Aucune r\u00e9ponse avec ces communaut\u00e9s. Un \u00e9quipement muet se comporte comme une communaut\u00e9 refus\u00e9e.",
   "ToolSnmpCommunityNotTested": "Non test\u00e9 : la passerelle n'a pas pu \u00eatre jointe, ou snmpget n'y est pas install\u00e9.",
+  "ToolSnmpCommunityNotTestedReason": "Non test\u00e9 : {0}",
   "ToolSnmpBtnCopy": "Copier",
   "ToolSnmpBtnExport": "Exporter CSV",
   "ToolSnmpEmptyState": "Saisissez un h\u00f4te et une communaut\u00e9 pour parcourir l'arbre SNMP",

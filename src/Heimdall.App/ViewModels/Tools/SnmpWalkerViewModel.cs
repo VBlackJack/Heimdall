@@ -237,9 +237,19 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
 
             SetCommunityOutcome(results.Count == 0 ? "ToolSnmpCommunityNoAnswer" : "ToolSnmpCommunityFound");
         }
-        catch (SnmpCommunityNotTestedException)
+        catch (SnmpCommunityNotTestedException notTested)
         {
-            SetCommunityOutcome("ToolSnmpCommunityNotTested");
+            if (notTested.InnerException is { } cause)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"SNMP community test not run: {cause.GetType().Name} 0x{cause.HResult:X8}");
+                string reason = cause.Message;
+                ShowCommunityOutcome(() => string.Format(Lk("ToolSnmpCommunityNotTestedReason"), reason));
+            }
+            else
+            {
+                SetCommunityOutcome("ToolSnmpCommunityNotTested");
+            }
         }
         catch (OperationCanceledException)
         {
@@ -336,8 +346,11 @@ public sealed partial class SnmpWalkerViewModel : ObservableObject, IDisposable
     }
 
     private void SetCommunityOutcome(string? key)
+        => ShowCommunityOutcome(key is null ? null : () => Lk(key));
+
+    private void ShowCommunityOutcome(Func<string>? render)
     {
-        _communityOutcomeRecipe = key is null ? null : new LocalizedText(() => Lk(key));
+        _communityOutcomeRecipe = render is null ? null : new LocalizedText(render);
         CommunityOutcomeText = _communityOutcomeRecipe?.Value ?? string.Empty;
     }
 

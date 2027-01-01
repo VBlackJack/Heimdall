@@ -14,9 +14,11 @@
  * limitations under the License.
  */
 
+using System.IO;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Configuration;
+using Heimdall.Core.Localization;
 using Heimdall.Core.Network;
 
 namespace Heimdall.App.Tests;
@@ -60,6 +62,22 @@ public sealed class SnmpCommunityTestRouteTests
         await vm.TestCommunitiesAsync("10.0.0.1");
 
         Assert.Equal("ToolSnmpCommunityNotTested", vm.CommunityOutcomeText);
+        Assert.False(vm.IsWalking);
+    }
+
+    [Fact]
+    public async Task ViewModel_ATestThatFailed_SaysWhy()
+    {
+        const string Cause = "SSH gateway host key is not trusted for gw:22.";
+        var localizer = new LocalizationManager();
+        await localizer.LoadAsync(Path.Combine(AppContext.BaseDirectory, "locales"), "en");
+        using var vm = new SnmpWalkerViewModel(new FailingService(
+            new SnmpCommunityNotTestedException(new InvalidOperationException(Cause))));
+        vm.Initialize(localizer);
+
+        await vm.TestCommunitiesAsync("10.0.0.1");
+
+        Assert.Equal("Not tested: " + Cause, vm.CommunityOutcomeText);
         Assert.False(vm.IsWalking);
     }
 

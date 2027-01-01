@@ -4803,6 +4803,7 @@
   "ToolSnmpCommunityFound": "El equipo respondi\u00f3 con las comunidades indicadas.",
   "ToolSnmpCommunityNoAnswer": "Sin respuesta con estas comunidades. Un equipo mudo se comporta como una comunidad rechazada.",
   "ToolSnmpCommunityNotTested": "No comprobado: no se pudo acceder a la pasarela, o snmpget no est\u00e1 instalado en ella.",
+  "ToolSnmpCommunityNotTestedReason": "No comprobado: {0}",
   "ToolSnmpBtnCopy": "Copiar",
   "ToolSnmpBtnExport": "Exportar CSV",
   "ToolSnmpEmptyState": "Introduce un host y una cadena de comunidad para explorar el \u00e1rbol SNMP",
