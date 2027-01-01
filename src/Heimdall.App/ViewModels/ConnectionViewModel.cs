@@ -63,13 +63,20 @@ public partial class ConnectionViewModel : ObservableObject
 
     private readonly ISessionWindowService _sessionWindows;
 
+    private readonly LocalCopyRegistry? _localCopies;
+
+    /// <summary>How long the exit waits for a cancelled local copy to remove its partial file.</summary>
+    private static readonly TimeSpan LocalCopyStopTimeout = TimeSpan.FromSeconds(10);
+
     public ConnectionViewModel(
         LocalizationManager localizer,
         IDialogService dialogService,
         ISplitService splitService,
         IPaneCloseArbiter closeArbiter,
-        ISessionWindowService sessionWindows)
+        ISessionWindowService sessionWindows,
+        LocalCopyRegistry? localCopies = null)
     {
+        _localCopies = localCopies;
         _localizer = localizer;
         _dialogService = dialogService;
         _splitService = splitService;
@@ -611,7 +618,25 @@ public partial class ConnectionViewModel : ObservableObject
         // pane recorded stands for this exit.
         if (workspaceLocked)
         {
+            if (_localCopies is { HasRunning: true })
+            {
+                Core.Logging.FileLogger.Warn("[LocalFileBrowser] exit while locked: the running local copies are stopped");
+                await StopLocalCopiesAsync();
+            }
+
             return true;
+        }
+
+        // Asked of the application, not of the views: a copy goes on after its tab has closed.
+        if (_localCopies is { HasRunning: true }
+            && !await _dialogService.ShowConfirmAsync(
+                _localizer["FileBrowserCopyExitTitle"],
+                _localizer["FileBrowserCopyExitMessage"],
+                "warning",
+                _localizer["FileBrowserCopyExitConfirm"],
+                _localizer["BtnCancel"]))
+        {
+            return false;
         }
 
         List<ExitCloseHost> hosts =
@@ -649,7 +674,27 @@ public partial class ConnectionViewModel : ObservableObject
             }
         }
 
+        // Stopped only once nothing else can keep the window open.
+        if (confirmed)
+        {
+            await StopLocalCopiesAsync();
+        }
+
         return confirmed;
+    }
+
+    private async Task StopLocalCopiesAsync()
+    {
+        if (_localCopies is null)
+        {
+            return;
+        }
+
+        Task stopped = _localCopies.CancelAllAsync();
+        if (await Task.WhenAny(stopped, Task.Delay(LocalCopyStopTimeout)) != stopped)
+        {
+            Core.Logging.FileLogger.Warn("[LocalFileBrowser] a local copy did not stop before the exit");
+        }
     }
 
     /// <summary>

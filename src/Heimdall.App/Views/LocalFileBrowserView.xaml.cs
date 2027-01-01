@@ -110,7 +110,7 @@ public partial class LocalFileBrowserView : UserControl
     public LocalFileBrowserView(string startPath, LocalizationManager? localizer = null, string? editorPath = null)
     {
         _localizer = localizer;
-        _viewModel = new LocalFileBrowserViewModel(startPath, localizer, editorPath);
+        _viewModel = new LocalFileBrowserViewModel(startPath, localizer, editorPath, LocalCopyRegistry.Shared);
 
         InitializeComponent();
         DataContext = _viewModel;
@@ -530,6 +530,8 @@ public partial class LocalFileBrowserView : UserControl
             _viewModel.ReportCopyFilesResult(copied: false);
         }
     }
+
+    private void OnCancelPasteClick(object sender, RoutedEventArgs e) => _viewModel.CancelPaste();
 
     private async void OnCtxPaste(object sender, RoutedEventArgs e)
     {

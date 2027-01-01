@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using Heimdall.Sftp;
 
 namespace Heimdall.App.Services;
@@ -25,13 +27,29 @@ namespace Heimdall.App.Services;
 /// </summary>
 internal static class LocalFileCopy
 {
-    /// <summary>Copies a file, replacing an existing target only when asked to.</summary>
-    public static void Copy(string sourcePath, string targetPath, bool overwrite)
+    private const uint CopyFileFailIfExists = 0x00000001;
+
+    private const int ErrorFileNotFound = 2;
+    private const int ErrorPathNotFound = 3;
+    private const int ErrorAccessDenied = 5;
+    private const int ErrorRequestAborted = 1235;
+
+    private const int HResultWin32Facility = unchecked((int)0x80070000);
+
+    private const string DevicePrefix = @"\\?\";
+    private const string UncPrefix = @"\\";
+    private const string DeviceUncPrefix = @"\\?\UNC\";
+
+    /// <summary>
+    /// Copies a file, replacing an existing target only when asked to. A cancellation stops the
+    /// copy inside the file and leaves the target as it was.
+    /// </summary>
+    public static void Copy(string sourcePath, string targetPath, bool overwrite, CancellationToken cancellationToken)
     {
         string tempPath = AtomicLocalFile.CreateTempPath(targetPath);
         try
         {
-            File.Copy(sourcePath, tempPath);
+            CopyInterruptibly(sourcePath, tempPath, cancellationToken);
             if (overwrite && File.Exists(targetPath))
             {
                 AtomicLocalFile.Replace(tempPath, targetPath);
@@ -47,6 +65,77 @@ internal static class LocalFileCopy
             throw;
         }
     }
+
+    // File.Copy cannot be stopped; this is the same system copy, with its cancel flag.
+    private static void CopyInterruptibly(string sourcePath, string targetPath, CancellationToken cancellationToken)
+    {
+        IntPtr cancelFlag = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            Marshal.WriteInt32(cancelFlag, 0);
+            using CancellationTokenRegistration registration =
+                cancellationToken.Register(() => Marshal.WriteInt32(cancelFlag, 1));
+            if (CopyFileEx(
+                    ToDevicePath(sourcePath),
+                    ToDevicePath(targetPath),
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    cancelFlag,
+                    CopyFileFailIfExists))
+            {
+                return;
+            }
+
+            int error = Marshal.GetLastWin32Error();
+            if (error == ErrorRequestAborted)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            throw ToException(error);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(cancelFlag);
+        }
+    }
+
+    // The exception types and codes File.Copy gives, which the paste reads to decide whether to go on.
+    private static Exception ToException(int error)
+    {
+        string message = new Win32Exception(error).Message;
+        return error switch
+        {
+            ErrorFileNotFound => new FileNotFoundException(message),
+            ErrorPathNotFound => new DirectoryNotFoundException(message),
+            ErrorAccessDenied => new UnauthorizedAccessException(message),
+            _ => new IOException(message, HResultWin32Facility | error),
+        };
+    }
+
+    // A direct system call does not lift the path length limit as the framework's own calls do.
+    private static string ToDevicePath(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (full.StartsWith(DevicePrefix, StringComparison.Ordinal))
+        {
+            return full;
+        }
+
+        return full.StartsWith(UncPrefix, StringComparison.Ordinal)
+            ? DeviceUncPrefix + full[UncPrefix.Length..]
+            : DevicePrefix + full;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CopyFileExW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CopyFileEx(
+        string existingFileName,
+        string newFileName,
+        IntPtr progressRoutine,
+        IntPtr data,
+        IntPtr cancel,
+        uint copyFlags);
 
     private static void Discard(string tempPath)
     {
