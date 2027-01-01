@@ -39,7 +39,18 @@ internal sealed record TerminalPageResult(
     string[] Posted,
     string[] Errors,
     string[] Writes,
-    string[] Lines);
+    string[] Lines,
+    TerminalPageApi Api,
+    int LiveMarkers,
+    TerminalPageDecoration[] Decorations,
+    int DecorationCount,
+    int[] Scrolls);
+
+/// <summary>Where the shipped xterm.js exposes the OSC handler registration.</summary>
+internal sealed record TerminalPageApi(string Terminal, string Parser);
+
+/// <summary>A decoration the page registered, with the style its render callback set.</summary>
+internal sealed record TerminalPageDecoration(int Line, Dictionary<string, string> Style, bool Disposed);
 
 /// <summary>Runs the script of the shipped terminal page in node.</summary>
 internal static class TerminalPageHarness

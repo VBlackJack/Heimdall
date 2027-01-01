@@ -16,7 +16,8 @@
 
 // Runs the script of the shipped terminal page in node, on the shipped xterm.js.
 // Only the DOM and the fit and WebGL addons are stand-ins: parser, buffer, markers and the
-// write queue are xterm's own. Usage: node terminal-page-harness.js <page.html> < steps.json
+// write queue are xterm's own. Decorations and viewport scrolls need a renderer, so they are
+// recorded instead. Usage: node terminal-page-harness.js <page.html> < steps.json
 'use strict';
 
 const fs = require('fs');
@@ -44,6 +45,13 @@ const errors = [];
 const writes = [];
 let hostListener = null;
 let term = null;
+let keyHandler = null;
+const markers = [];
+const decorations = [];
+const scrolls = [];
+// The page reads Date.now; the first clock step freezes it, later ones move it.
+const realNow = Date.now;
+let frozenAt = null;
 
 globalThis.self = globalThis;
 globalThis.window = globalThis;
@@ -77,6 +85,22 @@ globalThis.Terminal = class extends XtermTerminal {
     open() {}
     loadAddon() {}
     focus() {}
+    attachCustomKeyEventHandler(handler) { keyHandler = handler; }
+    scrollToLine(line) { scrolls.push(line); }
+    scrollToBottom() { scrolls.push(-1); }
+    registerMarker(offset) {
+        const marker = super.registerMarker(offset);
+        if (marker) { markers.push(marker); }
+        return marker;
+    }
+    registerDecoration(options) {
+        const record = { line: options.marker.line, style: {}, disposed: false };
+        decorations.push(record);
+        return {
+            onRender: (render) => render({ style: record.style }),
+            dispose: () => { record.disposed = true; }
+        };
+    }
     write(data, callback) {
         writes.push(typeof data === 'string' ? data : Buffer.from(data).toString('utf8'));
         super.write(data, callback);
@@ -116,6 +140,15 @@ async function run() {
             const line = step.flood.line + '\r\n';
             const message = 'data:' + Buffer.from(line.repeat(step.flood.linesPerMessage), 'utf8').toString('base64');
             for (let i = 0; i < step.flood.messages; i++) { send(message); }
+        } else if (step.clock !== undefined) {
+            if (frozenAt === null) { frozenAt = realNow(); }
+            const now = frozenAt + step.clock;
+            Date.now = () => now;
+        } else if (step.key !== undefined) {
+            keyHandler({
+                type: 'keydown', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false,
+                key: step.key, code: '', keyCode: 0, preventDefault() {}
+            });
         } else if (step.drain) {
             await drain();
         }
@@ -133,7 +166,15 @@ async function run() {
         posted: posted,
         errors: errors,
         writes: writes.filter((text) => text.length < 4096),
-        lines: lines.filter((text) => text !== '').slice(-200)
+        lines: lines.filter((text) => text !== '').slice(-200),
+        api: {
+            terminal: typeof term.registerOscHandler,
+            parser: typeof term.parser.registerOscHandler
+        },
+        liveMarkers: markers.filter((marker) => !marker.isDisposed).length,
+        decorations: decorations.slice(-20),
+        decorationCount: decorations.length,
+        scrolls: scrolls
     }));
     process.exit(0);
 }
