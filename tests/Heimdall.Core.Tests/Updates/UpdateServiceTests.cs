@@ -106,6 +106,7 @@ public sealed class UpdateServiceTests : IDisposable
         var result = await service.CheckForUpdatesAsync(HeimdallVersion.Parse(CurrentTag), "o", "r", CancellationToken.None);
 
         Assert.Equal(UpdateCheckStatus.UpdateNotInstallable, result.Status);
+        Assert.True(result.IsCopyNotInstalled);
         Assert.Null(result.Update);
         AssertReleaseRef(result);
     }
@@ -377,6 +378,7 @@ public sealed class UpdateServiceTests : IDisposable
         var result = await service.CheckForUpdatesAsync(HeimdallVersion.Parse(CurrentTag), "o", "r", CancellationToken.None);
 
         Assert.Equal(UpdateCheckStatus.UpdateNotInstallable, result.Status);
+        Assert.False(result.IsCopyNotInstalled);
         Assert.Null(result.Update);
         AssertReleaseRef(result);
     }

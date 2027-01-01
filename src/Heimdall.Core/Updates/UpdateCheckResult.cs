@@ -27,6 +27,13 @@ public sealed record ReleaseRef(HeimdallVersion Version, string TagName, string 
 public sealed record UpdateCheckResult(UpdateCheckStatus Status, UpdateInfo? Update, ReleaseRef? Release = null)
 {
     /// <summary>
+    /// True when a newer release exists and the installer did not register this copy, so it
+    /// can never be replaced in place. False for an installed copy whose release only lacks
+    /// its installer or checksum, often because publication is still under way.
+    /// </summary>
+    public bool IsCopyNotInstalled { get; init; }
+
+    /// <summary>
     /// Why the check failed, when <see cref="Status"/> is
     /// <see cref="UpdateCheckStatus.CheckFailed"/>.
     /// </summary>

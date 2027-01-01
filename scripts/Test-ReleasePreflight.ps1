@@ -280,6 +280,112 @@ $pinnedCreate = @($buildLines | Where-Object { $_ -match '-TargetSha \$releaseSh
 Assert-True ($pinnedCreate.Count -eq 1) "the real release is created pinned to `$releaseSha ($($pinnedCreate.Count) site(s))"
 Assert-True ($buildText -match '\$releaseShaOut\s*=\s*&\s*git rev-parse HEAD') 'the release SHA is read from HEAD after the commit'
 
+# 15. The tree is still the one the preflight read when the release is committed.
+$appProject = 'src/Heimdall.App/Heimdall.App.csproj'
+function Get-Drift {
+    param($Before, [hashtable]$World)
+    $git = {
+        param([string[]]$GitArgs)
+        switch -Regex ($GitArgs -join ' ') {
+            '^status --porcelain$' { return $World.Status }
+            '^rev-parse --abbrev-ref HEAD$' { return $World.Branch }
+            '^rev-parse HEAD$' { return $World.Head }
+            default { throw "unexpected git call: $($GitArgs -join ' ')" }
+        }
+    }.GetNewClosure()
+    return @(Get-ReleaseTreeDrift -Preflight $Before -ExcludePath $appProject -Git $git)
+}
+
+$before = Invoke-WithWorld -World (New-World)
+$after = New-World
+$after.Status = New-Reply -Lines @(" M $appProject")
+Assert-True (@(Get-Drift $before $after).Count -eq 0) 'the version bump of the application project is not a drift'
+
+$after = New-World
+$after.Head = New-Reply -Lines @($otherSha)
+$drift = @(Get-Drift $before $after)
+Assert-True (($drift.Count -eq 1) -and ($drift[0] -match $otherSha)) 'a moved HEAD refuses the publish'
+
+$after = New-World
+$after.Status = New-Reply -Lines @(" M $appProject", 'M  src/Heimdall.Core/Other.cs')
+$drift = @(Get-Drift $before $after)
+Assert-True (($drift.Count -eq 1) -and ($drift[0] -match 'Other\.cs')) 'a second changed file refuses the publish and is named'
+
+$after = New-World
+$after.Branch = New-Reply -Lines @('feature/x')
+$drift = @(Get-Drift $before $after)
+Assert-True (($drift.Count -eq 1) -and ($drift[0] -match 'feature/x')) 'a switched branch refuses the publish'
+
+# What -AcceptCiFailure accepted at the start does not stop the publish at its end.
+$world = New-World
+$world.Status = New-Reply -Lines @('?? stray.txt')
+$world.Branch = New-Reply -Lines @('feature/x')
+$overridden = Invoke-WithWorld -World $world
+Assert-True (@(Get-Drift $overridden $world).Count -eq 0) 'an unchanged dirty tree on another branch is not a drift'
+$after = New-World
+$after.Branch = $world.Branch
+$drift = @(Get-Drift $overridden $after)
+Assert-True (($drift.Count -eq 1) -and ($drift[0] -match 'stray\.txt')) 'a file that left the tree since the preflight is a drift'
+
+$after = New-World
+$after.Status = New-Reply -ExitCode 128 -Lines @('fatal: not a git repository')
+Assert-True (@(Get-Drift $before $after).Count -ge 1) 'a git status that fails refuses the publish'
+
+# 16. An existing release or tag is reused only for the commit it names.
+function Get-Existing {
+    param($View, $Tags)
+    $git = {
+        param([string[]]$GitArgs)
+        if (($GitArgs -join ' ') -ne 'ls-remote --tags origin refs/tags/v2027.010102 refs/tags/v2027.010102^{}') {
+            throw "unexpected git call: $($GitArgs -join ' ')"
+        }
+        return $Tags
+    }.GetNewClosure()
+    $gh = {
+        param([string[]]$GhArgs)
+        if (($GhArgs -join ' ') -ne 'release view v2027.010102 --json isDraft,targetCommitish') {
+            throw "unexpected gh call: $($GhArgs -join ' ')"
+        }
+        return $View
+    }.GetNewClosure()
+    return (Resolve-ExistingRelease -BuildNumber '2027.010102' -ReleaseSha $sha -Git $git -Gh $gh)
+}
+function New-View {
+    param([bool]$Draft, [string]$Target = 'master')
+    return (New-Reply -Lines @(('{{"isDraft":{0},"targetCommitish":"{1}"}}' -f $Draft.ToString().ToLowerInvariant(), $Target)))
+}
+$noRelease = New-Reply -ExitCode 1 -Lines @('release not found')
+$noTag = New-Reply -Lines @()
+$sameTag = New-Reply -Lines @("$sha`trefs/tags/v2027.010102")
+$otherTag = New-Reply -Lines @("$otherSha`trefs/tags/v2027.010102")
+
+$decision = Get-Existing $noRelease $noTag
+Assert-True ($decision.Decision -eq 'Create') 'no release and no tag: create'
+$decision = Get-Existing (New-View -Draft $false) $sameTag
+Assert-True (($decision.Decision -eq 'Update') -and (@($decision.EditArgs).Count -eq 0)) 'a retry on the tagged commit uploads again'
+$decision = Get-Existing (New-View -Draft $false) $otherTag
+Assert-True (($decision.Decision -eq 'Abort') -and (($decision.Messages -join ' ') -match 'next version number')) 'a tag on another commit refuses the publish'
+$decision = Get-Existing $noRelease $otherTag
+Assert-True ($decision.Decision -eq 'Abort') 'a leftover tag on another commit refuses the creation too'
+# An annotated tag lists its own object first; the peeled line names the commit.
+$annotated = New-Reply -Lines @("$otherSha`trefs/tags/v2027.010102", "$sha`trefs/tags/v2027.010102^{}")
+Assert-True ((Get-Existing (New-View -Draft $false) $annotated).Decision -eq 'Update') 'an annotated tag is read through to its commit'
+$decision = Get-Existing (New-View -Draft $true -Target $sha) $noTag
+Assert-True (($decision.Decision -eq 'Update') -and ((@($decision.EditArgs) -join ' ') -eq '--draft=false')) 'a draft of this commit is published'
+Assert-True ((Get-Existing (New-View -Draft $true -Target $otherSha) $noTag).Decision -eq 'Abort') 'a draft of another commit refuses the publish'
+$decision = Get-Existing (New-View -Draft $false) (New-Reply -ExitCode 128 -Lines @('fatal: unable to access'))
+Assert-True ($decision.Decision -eq 'Abort') 'a tag that cannot be read refuses the publish'
+
+# 17. Build.ps1 asks both before it writes to git or GitHub.
+$driftIndex = $buildText.LastIndexOf('Get-ReleaseTreeDrift')
+$commitIndex = $buildText.IndexOf('& git commit')
+Assert-True (([regex]::Matches($buildText, 'Get-ReleaseTreeDrift')).Count -eq 2) 'the tree is compared on the publish and on the dry run'
+Assert-True ($driftIndex -ge 0 -and $commitIndex -gt $driftIndex) 'before the release commit'
+Assert-True ($buildText -match '& git commit -m "release: v\$\{buildNumber\}" -- \$AppProject') 'the release commit takes the application project and nothing else staged'
+$existingIndex = $buildText.IndexOf('Resolve-ExistingRelease')
+$uploadIndex = $buildText.IndexOf('& gh release upload')
+Assert-True ($existingIndex -ge 0 -and $uploadIndex -gt $existingIndex) 'the existing release is judged before an asset is replaced'
+
 if ($failures -gt 0) {
     Write-Host "FAILED: $failures expectation(s)" -ForegroundColor Red
     exit 1

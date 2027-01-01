@@ -52,6 +52,13 @@ public static class UpdateSource
     public const string UninstallKeyPath =
         @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + InnoSetupAppId + "_is1";
 
+    /// <summary>
+    /// The mutex every running installed copy holds, in every Windows session, so Setup and
+    /// the uninstaller ask to close them before touching a file. The <c>AppMutex</c> directive
+    /// of <c>installer/innosetup.iss</c> names the same object.
+    /// </summary>
+    public const string RunningMutexName = @"Global\Heimdall-Running";
+
     /// <summary>The value under that key naming the directory the installer wrote to.</summary>
     public const string InstallLocationValueName = "InstallLocation";
 }

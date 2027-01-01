@@ -245,17 +245,68 @@ public sealed class UpdateBannerViewModelTests
     }
 
     [Fact]
-    public async Task CheckOnStartup_UpdateNotInstallable_HidesBannerButPersistsLastCheck()
+    public async Task CheckOnStartup_CopyNotInstalled_ShowsReleaseWithoutInstallAndPersistsLastCheck()
     {
         var settings = BaseSettings();
+        var update = new StubUpdateService { Result = NotInstallable(Newer) };
+        var vm = CreateViewModel(settings, update, Current, localizer: await CreateLocalizerAsync());
+
+        await vm.CheckOnStartupAsync(CancellationToken.None);
+
+        Assert.True(update.WasCalled);
+        Assert.True(vm.IsBannerVisible);
+        Assert.True(vm.IsUpdateOffer);
+        Assert.False(vm.IsInstallOffered);
+        Assert.False(vm.DownloadAndInstallCommand.CanExecute(null));
+        Assert.True(vm.ViewReleaseCommand.CanExecute(null));
+        Assert.Equal(Newer, vm.BannerVersionText);
+        Assert.Contains("cannot install it automatically", vm.BannerStatusText, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrEmpty(settings.UpdateLastCheckUtc));
+    }
+
+    [Fact]
+    public async Task CheckOnStartup_InstalledCopyWithoutInstallerOrChecksum_StaysSilent()
+    {
+        var settings = BaseSettings();
+        var update = new StubUpdateService { Result = NotInstallable(Newer, copyNotInstalled: false) };
+        var vm = CreateViewModel(settings, update, Current);
+
+        await vm.CheckOnStartupAsync(CancellationToken.None);
+
+        Assert.False(vm.IsBannerVisible);
+        Assert.False(string.IsNullOrEmpty(settings.UpdateLastCheckUtc));
+    }
+
+    [Fact]
+    public async Task CheckOnStartup_CopyNotInstalled_SkippedVersionStaysSilent()
+    {
+        var settings = BaseSettings();
+        settings.UpdateSkippedVersion = Newer;
         var update = new StubUpdateService { Result = NotInstallable(Newer) };
         var vm = CreateViewModel(settings, update, Current);
 
         await vm.CheckOnStartupAsync(CancellationToken.None);
 
-        Assert.True(update.WasCalled);
         Assert.False(vm.IsBannerVisible);
-        Assert.False(string.IsNullOrEmpty(settings.UpdateLastCheckUtc));
+    }
+
+    [Fact]
+    public async Task CheckOnStartup_CopyNotInstalledAfterAnInstallableOffer_DropsTheInstallAction()
+    {
+        var settings = BaseSettings();
+        var update = new StubUpdateService { Result = Available(Newer) };
+        var vm = CreateViewModel(settings, update, Current);
+        await vm.CheckOnStartupAsync(CancellationToken.None);
+        Assert.True(vm.IsInstallOffered);
+
+        vm.LaterCommand.Execute(null);
+        settings.UpdateLastCheckUtc = null;
+        update.Result = NotInstallable(Newer);
+        await vm.CheckOnStartupAsync(CancellationToken.None);
+
+        Assert.True(vm.IsBannerVisible);
+        Assert.False(vm.IsInstallOffered);
+        Assert.False(vm.DownloadAndInstallCommand.CanExecute(null));
     }
 
     [Fact]
@@ -689,13 +740,16 @@ public sealed class UpdateBannerViewModelTests
     private static UpdateCheckResult UpToDate()
         => new(UpdateCheckStatus.UpToDate, null);
 
-    private static UpdateCheckResult NotInstallable(string version)
+    private static UpdateCheckResult NotInstallable(string version, bool copyNotInstalled = true)
     {
         var release = new ReleaseRef(
             HeimdallVersion.Parse(version),
             $"v{version}",
             $"https://github.com/VBlackJack/Heimdall/releases/tag/v{version}");
-        return new UpdateCheckResult(UpdateCheckStatus.UpdateNotInstallable, null, release);
+        return new UpdateCheckResult(UpdateCheckStatus.UpdateNotInstallable, null, release)
+        {
+            IsCopyNotInstalled = copyNotInstalled,
+        };
     }
 
     private static UpdateCheckResult Available(string version)

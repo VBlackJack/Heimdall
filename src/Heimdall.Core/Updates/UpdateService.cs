@@ -143,7 +143,10 @@ public sealed class UpdateService : IUpdateService
         if (!_variantDetector.IsInstalledInPlace())
         {
             FileLogger.Info($"Update check: release {LogValueText.ForLog(release.TagName)} is available but this copy was not installed by the installer.");
-            return new UpdateCheckResult(UpdateCheckStatus.UpdateNotInstallable, null, releaseRef);
+            return new UpdateCheckResult(UpdateCheckStatus.UpdateNotInstallable, null, releaseRef)
+            {
+                IsCopyNotInstalled = true,
+            };
         }
 
         var variant = _variantDetector.Detect();

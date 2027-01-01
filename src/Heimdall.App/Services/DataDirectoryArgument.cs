@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using Heimdall.Core.Updates;
 
 namespace Heimdall.App.Services;
 
@@ -25,7 +26,7 @@ namespace Heimdall.App.Services;
 internal static class DataDirectoryArgument
 {
     /// <summary>The option's name, as Heimdall-rs spells it.</summary>
-    internal const string OptionName = "--data-dir";
+    internal const string OptionName = UpdateRelaunchScript.DataDirectoryOption;
 
     /// <summary>
     /// The data directory named on the command line, made absolute against the current directory,

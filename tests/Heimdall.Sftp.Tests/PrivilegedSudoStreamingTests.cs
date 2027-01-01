@@ -495,8 +495,19 @@ public sealed class PrivilegedSudoStreamingTests
     // one role per run. It records its arguments, reads the password line the way sudo -S does,
     // and otherwise runs the installer as the current user, the way sudo would as root.
 
+    // Asked through the same lookup as production before the command is given a sudo: anything
+    // but the fake, a real sudo included, ends the run. A real sudo rejects the unknown option.
+    private const string FakeSudoProbe = "--heimdall-fake-probe";
+
+    private const string FakeSudoAnswer = "heimdall-fake-sudo";
+
+    private const int NotTheFakeSudoStatus = 97;
+
+    private const string NotTheFakeSudoStatusText = "97";
+
     private const string FakeSudoScript =
         "#!/bin/sh\n"
+        + "if [ \"$1\" = " + FakeSudoProbe + " ]; then echo " + FakeSudoAnswer + "; exit 0; fi\n"
         + "printf 'CALL %s\\n' \"$1\" >> sudo-calls.log\n"
         + "printf '%s\\n' \"$@\" >> sudo-args.log\n"
         + "case \"$FAKE_SUDO_MODE\" in\n"
@@ -541,7 +552,10 @@ public sealed class PrivilegedSudoStreamingTests
         + "echo \"$(command stat -c %u -- \"$4\") 770\"; else command stat \"$@\"; fi; }; ";
 
     private const string RunnerScript =
-        "mkdir stage-tmp\n"
+        "if [ \"$(env sudo " + FakeSudoProbe + " 2>/dev/null)\" != " + FakeSudoAnswer + " ]; then\n"
+        + "  echo 'The sudo found first is not the fake.' >&2; exit " + NotTheFakeSudoStatusText + "\n"
+        + "fi\n"
+        + "mkdir stage-tmp\n"
         + "sh -c \"$HEIMDALL_TEST_COMMAND\" 2> stderr.txt\n"
         + "echo $? > rc.txt\n"
         + "cat > rest.bin\n";
@@ -783,6 +797,23 @@ public sealed class PrivilegedSudoStreamingTests
         Assert.Empty(run.StagingLeftovers);
     }
 
+    // The stand-in answers nothing to the probe, like a real sudo that the search would find
+    // first: the run has to stop there, before the command reaches it.
+    [PosixShellFact]
+    public async Task Run_ASudoThatIsNotTheFake_IsNeverGivenTheCommand()
+    {
+        Xunit.Sdk.XunitException refused = await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(
+            () => RunAsync(
+                "nopasswd",
+                passwordMode: false,
+                null,
+                null,
+                PayloadWithNulBytes,
+                sudoScript: "#!/bin/sh\nexit 1\n"));
+
+        Assert.Contains("not the fake", refused.Message, StringComparison.Ordinal);
+    }
+
     private sealed record RunResult(
         bool Completed,
         int ExitCode,
@@ -806,13 +837,20 @@ public sealed class PrivilegedSudoStreamingTests
         string? sentPassword,
         byte[] payload,
         string tamper = "",
-        long? declaredBytes = null)
+        long? declaredBytes = null,
+        string sudoScript = FakeSudoScript)
     {
         string directory = Path.Combine(Path.GetTempPath(), "heimdall-sudo-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         try
         {
-            File.WriteAllText(Path.Combine(directory, "sudo"), FakeSudoScript, new UTF8Encoding(false));
+            string fakeSudo = Path.Combine(directory, "sudo");
+            File.WriteAllText(fakeSudo, sudoScript, new UTF8Encoding(false));
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(fakeSudo, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
             File.WriteAllText(Path.Combine(directory, "run.sh"), RunnerScript, new UTF8Encoding(false));
 
             string command = PrivilegedFileCommands.BuildStagedWriteCommand(
@@ -878,6 +916,9 @@ public sealed class PrivilegedSudoStreamingTests
             }
 
             await Task.WhenAll(stdout, stderr);
+
+            // Nothing of a run is to be trusted when the search found another sudo.
+            Assert.True(process.ExitCode != NotTheFakeSudoStatus, await stderr);
 
             string rcPath = Path.Combine(directory, "rc.txt");
             if (!File.Exists(rcPath))

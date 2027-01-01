@@ -14,7 +14,8 @@
 
 Heimdall est distribué sous licence Apache 2.0 (voir [LICENSE](LICENSE)). Il
 redistribue les composants tiers listés ci-dessous, chacun sous sa propre licence.
-Ce fichier couvre ce qui est livré à l'utilisateur. Les composants servant
+Ce fichier couvre ce qui est livré à l'utilisateur, et il est livré avec
+Heimdall, à côté des textes de licence du dossier [licenses](licenses). Les composants servant
 uniquement à construire ou à tester Heimdall figurent à part, en fin de fichier,
 et ne sont pas redistribués.
 
@@ -22,6 +23,9 @@ Chaque licence enregistrée ici a été lue dans le composant lui-même, jamais
 déduite : les licences NuGet proviennent de l'élément `<license>` du `.nuspec` de
 chaque paquet, et les composants vendorisés de leur texte de licence amont. Voir
 la section "Comment ce fichier est vérifié" en fin de document.
+Un texte fait exception : [licenses/gsudo.txt](licenses/gsudo.txt) a été reconstitué
+à partir de la mention de droit d'auteur de `gsudo.exe` et des termes MIT standard,
+et n'est pas une copie du fichier amont.
 
 ## Composants vendorisés
 
