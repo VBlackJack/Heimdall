@@ -1093,8 +1093,13 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
     {
         if (_disposed) return;
 
+        bool keyboardElsewhere = false;
+
         Dispatcher.Invoke(() =>
         {
+            // Read on the UI thread, before the viewer is collapsed.
+            keyboardElsewhere = SessionFocusPolicy.IsKeyboardElsewhere(this, VncWebView.Handle);
+
             if (!string.IsNullOrEmpty(message))
             {
                 ReconnectMessageText.Text = message;
@@ -1118,6 +1123,11 @@ public partial class EmbeddedVncView : UserControl, IDisposable, ISessionPaneOwn
             () =>
             {
                 if (_disposed || ReconnectOverlay.Visibility != Visibility.Visible)
+                {
+                    return;
+                }
+
+                if (keyboardElsewhere)
                 {
                     return;
                 }

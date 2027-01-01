@@ -1017,6 +1017,9 @@ public partial class EmbeddedRdpView
             $"EmbeddedRdpView.ClearHostChild: host handleCreated before={before} after={_rdpHost?.IsHandleCreated ?? false}");
     }
 
+    private IntPtr RdpHostHandle()
+        => _rdpHost is { IsHandleCreated: true } host ? host.Handle : IntPtr.Zero;
+
     /// <summary>
     /// Hands the Win32 focus to the window hosting this view when the RDP control holds it.
     /// A focused control reparented out of the main window takes the focus along and activates
@@ -1024,7 +1027,7 @@ public partial class EmbeddedRdpView
     /// </summary>
     private void MoveFocusOutOfHost()
     {
-        IntPtr hostHandle = _rdpHost is { IsHandleCreated: true } host ? host.Handle : IntPtr.Zero;
+        IntPtr hostHandle = RdpHostHandle();
         IntPtr focusHandle = WindowNative.GetFocus();
         if (!RdpHostFocusPolicy.IsFocusInsideHost(focusHandle, hostHandle, WindowNative.IsChild))
         {
@@ -1140,6 +1143,13 @@ public partial class EmbeddedRdpView
     }
 
     private void FocusRdpSurfaceIfAppropriate()
+        => FocusRdpSurfaceIfAppropriate(yieldToOtherPane: false);
+
+    /// <param name="yieldToOtherPane">
+    /// True for a focus nobody asked for (an automatic reconnect): it is then not taken from
+    /// another pane or a text input. A first connect and a requested reconnect take it.
+    /// </param>
+    private void FocusRdpSurfaceIfAppropriate(bool yieldToOtherPane)
     {
         if (_disposed)
         {
@@ -1150,7 +1160,7 @@ public partial class EmbeddedRdpView
         {
             _ = Dispatcher.BeginInvoke(
                 DispatcherPriority.Input,
-                new Action(FocusRdpSurfaceIfAppropriate));
+                new Action(() => FocusRdpSurfaceIfAppropriate(yieldToOtherPane)));
             return;
         }
 
@@ -1158,12 +1168,15 @@ public partial class EmbeddedRdpView
         bool reconnectOverlayVisible = ReconnectOverlay.Visibility == System.Windows.Visibility.Visible;
         bool windowIsForeground = System.Windows.Window.GetWindow(this)?.IsActive == true;
         bool autofillInFlight = _autofillAttemptInFlight;
+        bool keyboardElsewhere = yieldToOtherPane
+            && SessionFocusPolicy.IsKeyboardElsewhere(this, RdpHostHandle());
 
         if (RdpSurfaceFocusPolicy.ShouldFocusSurface(
             viewVisible,
             reconnectOverlayVisible,
             windowIsForeground,
-            autofillInFlight))
+            autofillInFlight,
+            keyboardElsewhere))
         {
             _rdpHost?.FocusRdpSurface();
             return;
@@ -3133,7 +3146,7 @@ public partial class EmbeddedRdpView
 
             _ = Dispatcher.BeginInvoke(
                 DispatcherPriority.Input,
-                new Action(FocusRdpSurfaceIfAppropriate));
+                new Action(() => FocusRdpSurfaceIfAppropriate(yieldToOtherPane: true)));
         });
     }
 
@@ -5178,6 +5191,10 @@ public partial class EmbeddedRdpView
             : System.Windows.Visibility.Collapsed;
         ApplyReconnectOverlayPrimaryAction(primaryAction);
 
+        // Read before the host is collapsed: a dropped pane must not take the keyboard from
+        // the pane or the text box the user is typing in.
+        bool keyboardElsewhere = SessionFocusPolicy.IsKeyboardElsewhere(this, RdpHostHandle());
+
         // WindowsFormsHost is backed by a child HWND and otherwise paints over
         // WPF overlays due to airspace rules. Once the RDP session is gone, hide
         // the native host so the reconnect diagnostics are actually visible.
@@ -5188,6 +5205,11 @@ public partial class EmbeddedRdpView
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
         {
             if (_disposed || ReconnectOverlay.Visibility != System.Windows.Visibility.Visible)
+            {
+                return;
+            }
+
+            if (keyboardElsewhere)
             {
                 return;
             }

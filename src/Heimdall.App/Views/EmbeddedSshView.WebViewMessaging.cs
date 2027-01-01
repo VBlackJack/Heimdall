@@ -202,10 +202,12 @@ public partial class EmbeddedSshView
 
             // Only steal focus on first mount if this view is actually visible
             // and no other focusable control currently has keyboard focus
-            var currentFocus = System.Windows.Input.Keyboard.FocusedElement;
-            var focusIsElsewhere = currentFocus is not null
-                && currentFocus is not System.Windows.Window
-                && !IsKeyboardFocusWithin;
+            System.Windows.IInputElement? currentFocus = System.Windows.Input.Keyboard.FocusedElement;
+            bool focusIsElsewhere = (currentFocus is not null
+                    && currentFocus is not System.Windows.Window
+                    && !IsKeyboardFocusWithin)
+                || (_createdByAutoReconnect
+                    && SessionFocusPolicy.IsKeyboardElsewhere(this, TerminalWebView.Handle));
 
             if (IsVisible && !focusIsElsewhere)
             {

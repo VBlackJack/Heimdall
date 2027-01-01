@@ -41,4 +41,13 @@ public sealed class RdpSurfaceFocusPolicyTests
 
         Assert.Equal(expected, result);
     }
+
+    [Fact]
+    public void ShouldFocusSurface_LeavesTheKeyboardWhereTheUserIsTyping()
+        => Assert.False(RdpSurfaceFocusPolicy.ShouldFocusSurface(
+            viewVisible: true,
+            reconnectOverlayVisible: false,
+            windowIsForeground: true,
+            autofillInFlight: false,
+            keyboardElsewhere: true));
 }

@@ -406,6 +406,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
     /// only once the shell is reached, not when the session or process starts.
     /// </summary>
     private int _autoReconnectAttempt;
+
+    // Kept apart from the attempt count, which goes back to zero once the shell is reached.
+    private bool _createdByAutoReconnect;
     private int _autoReconnectMaxAttempts;
     private int _autoReconnectSecondsRemaining;
 
@@ -979,9 +982,11 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 if (_disposed || !_terminalReady) return;
 
                 IInputElement? currentFocus = System.Windows.Input.Keyboard.FocusedElement;
-                bool focusIsElsewhere = currentFocus is not null
-                    && currentFocus is not System.Windows.Window
-                    && !IsKeyboardFocusWithin;
+                // The WPF test alone is stale while another WebView2 pane has the keyboard.
+                bool focusIsElsewhere = (currentFocus is not null
+                        && currentFocus is not System.Windows.Window
+                        && !IsKeyboardFocusWithin)
+                    || SessionFocusPolicy.IsKeyboardElsewhere(this, TerminalWebView.Handle);
 
                 if (!focusIsElsewhere)
                 {
