@@ -235,6 +235,7 @@ public partial class FloatingSessionWindow : Window
         _session.PropertyChanged -= OnSessionPropertyChanged;
         _localizer.LocaleChanged -= OnLocaleChanged;
         base.OnClosed(e);
+        MainViewModelLocator.FindCurrent()?.Connection.NotifyDetachedSessionsChanged();
     }
 
     /// <summary>

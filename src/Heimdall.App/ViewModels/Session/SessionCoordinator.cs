@@ -316,6 +316,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // The targeted-pane count spans every open tab, and several paths outside this class
         // close one; follow the list rather than ask each of them to announce it.
         _main.Connection.ActiveSessions.CollectionChanged += OnActiveSessionsChanged;
+        _main.Connection.DetachedSessionsChanged += RefreshBroadcastChrome;
     }
 
     /// <summary>The open tabs whose split layout this coordinator follows.</summary>
@@ -339,6 +340,17 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         }
 
         OnPropertyChanged(nameof(BroadcastScopeLabel));
+        RefreshBroadcastChrome();
+    }
+
+    // A tab moved to its own window, or back, changes what its terminal may show.
+    private void RefreshBroadcastChrome()
+    {
+        if (IsBroadcastMode)
+        {
+            UpdateBroadcastIndicators(true);
+            RefreshBroadcastTabMarkers();
+        }
     }
 
     /// <summary>
@@ -546,18 +558,28 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Updates the per-pane broadcast chrome on all active SSH/Local terminal views.
-    /// In SelectedPanes mode each terminal pane shows an include/exclude toggle whose
-    /// state mirrors <see cref="SessionPaneModel.IsBroadcastTarget"/>; otherwise the
-    /// generic broadcast badge reflects whether broadcast mode is active.
+    /// Whether a detached terminal shows the BROADCAST badge: what is typed there is sent to other
+    /// terminals in every scope but Current tab, where its own window holds the only pane.
+    /// </summary>
+    internal static bool ShowsBroadcastBadgeWhenDetached(BroadcastScope scope)
+        => scope != BroadcastScope.CurrentTab;
+
+    /// <summary>
+    /// Updates the per-pane broadcast chrome on all open SSH/Local terminal views.
+    /// In SelectedPanes mode each terminal pane of a tab in the strip shows an include/exclude
+    /// toggle whose state mirrors <see cref="SessionPaneModel.IsBroadcastTarget"/>; otherwise
+    /// the generic broadcast badge reflects whether broadcast mode is active. A detached window
+    /// can never be a target, so it shows no toggle, and a badge only where what is typed there
+    /// is sent (<see cref="ShowsBroadcastBadgeWhenDetached"/>).
     /// </summary>
     private void UpdateBroadcastIndicators(bool active)
     {
         bool selectionMode = active && BroadcastScope == BroadcastScope.SelectedPanes;
         int matchedTerminalPanes = 0;
 
-        foreach (var session in _main.Connection.ActiveSessions)
+        foreach (var session in _main.Connection.AllOpenSessions.Distinct())
         {
+            bool detached = !_main.Connection.ActiveSessions.Contains(session);
             foreach (var pane in SplitTreeHelper.EnumerateLeaves(session.RootContent))
             {
                 if (pane.HostControl is not EmbeddedSshView sshView)
@@ -566,9 +588,14 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
                 }
 
                 matchedTerminalPanes++;
-                sshView.SetBroadcastSelectionMode(selectionMode);
+                sshView.SetBroadcastSelectionMode(selectionMode && !detached);
 
-                if (selectionMode)
+                if (detached)
+                {
+                    sshView.BroadcastTargetToggleRequested = null;
+                    sshView.SetBroadcastIndicator(active && ShowsBroadcastBadgeWhenDetached(BroadcastScope));
+                }
+                else if (selectionMode)
                 {
                     var capturedPane = pane;
                     var capturedView = sshView;
@@ -670,8 +697,9 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
     /// <summary>Clears the broadcast-target flag on every pane (used when entering SelectedPanes).</summary>
     private void ResetBroadcastTargets()
     {
-        foreach (var session in _main.Connection.ActiveSessions)
+        foreach (var session in _main.Connection.AllOpenSessions)
         {
+            session.IsBroadcastTarget = false;
             foreach (var pane in SplitTreeHelper.EnumerateLeaves(session.RootContent))
             {
                 pane.IsBroadcastTarget = false;
@@ -742,9 +770,19 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             ? static pane => pane.HostControl is EmbeddedSshView && pane.IsBroadcastTarget
             : static pane => pane.HostControl is EmbeddedSshView;
 
+        // Current tab is the tab that was typed in, which a detached window is not: the selected
+        // tab of the main window stands in only when no view originated the input. A sender found
+        // in no open tab reaches nobody.
+        ISplitContent? currentRoot = sender is null
+            ? _main.Connection.ActiveSession?.RootContent
+            : _main.Connection.AllOpenSessions
+                .FirstOrDefault(session => SplitTreeHelper.EnumerateLeaves(session.RootContent)
+                    .Any(pane => ReferenceEquals(pane.HostControl, sender)))
+                ?.RootContent;
+
         return BroadcastTargetResolver.ResolveTargets(
             roots,
-            _main.Connection.ActiveSession?.RootContent,
+            currentRoot,
             BroadcastScope,
             sender,
             isBroadcastTarget);
@@ -1010,7 +1048,8 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
             }
         }
 
-        SessionTabViewModel? tab = _main.Connection.ActiveSessions.FirstOrDefault(
+        // A connecting tab may have moved to its own window: its failure belongs there.
+        SessionTabViewModel? tab = _main.Connection.AllOpenSessions.FirstOrDefault(
             t => string.Equals(t.ServerId, sessionId, StringComparison.Ordinal));
         if (tab is null)
         {
@@ -1150,7 +1189,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         if (string.Equals(connectionType, "SSH", StringComparison.OrdinalIgnoreCase)
             && session is SshSessionResult or TerminalSessionResult)
         {
-            var existingTab = _main.Connection.ActiveSessions.FirstOrDefault(
+            var existingTab = _main.Connection.AllOpenSessions.FirstOrDefault(
                 t => string.Equals(t.ServerId, sessionId, StringComparison.Ordinal));
             if (existingTab is not null)
             {
@@ -1943,7 +1982,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         // A quick-connect session has no saved profile to edit: its Edit profile opens the session
         // dialog on what was typed, the dialog the tab menu's Save as profile opens. Resolved by the
         // open tab rather than by the identifier's prefix, which a saved profile may share.
-        ServerProfileDto? adHocSnapshot = _main.Connection.ActiveSessions
+        ServerProfileDto? adHocSnapshot = _main.Connection.AllOpenSessions
             .FirstOrDefault(tab => tab.IsAdHoc
                 && string.Equals(tab.ProfileLookupServerId, serverId, StringComparison.Ordinal))
             ?.AdHocProfileSnapshot;
@@ -3621,6 +3660,7 @@ public sealed partial class SessionCoordinator : ObservableObject, IDisposable
         _main.ServerList.SessionReady -= OnSessionReady;
         _main.ServerList.SessionFailed -= OnSessionFailed;
         _main.Connection.ActiveSessions.CollectionChanged -= OnActiveSessionsChanged;
+        _main.Connection.DetachedSessionsChanged -= RefreshBroadcastChrome;
         foreach (SessionTabViewModel tab in _observedTabs)
         {
             tab.PropertyChanged -= OnObservedTabPropertyChanged;

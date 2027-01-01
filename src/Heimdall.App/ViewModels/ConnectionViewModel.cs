@@ -269,6 +269,14 @@ public partial class ConnectionViewModel : ObservableObject
         ActiveSessions.Concat(_sessionWindows.DetachedSessions);
 
     /// <summary>
+    /// Raised when a floating session window has been shown or has closed. A detached tab leaves the
+    /// strip before its window exists, so the change of the strip alone does not say where it went.
+    /// </summary>
+    internal event Action? DetachedSessionsChanged;
+
+    internal void NotifyDetachedSessionsChanged() => DetachedSessionsChanged?.Invoke();
+
+    /// <summary>
     /// Adds a new embedded connection, and shows the open-sessions notice when it goes past
     /// <paramref name="sessionThreshold"/>. Never refuses: see <see cref="NoteNewConnection"/>.
     /// Local tool tabs, external-client tabs, and reintroduced sessions use the three-argument
@@ -759,7 +767,7 @@ public partial class ConnectionViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(session);
 
-        if (!ActiveSessions.Contains(session))
+        if (!AllOpenSessions.Contains(session))
         {
             return;
         }
