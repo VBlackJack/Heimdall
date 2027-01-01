@@ -48,7 +48,7 @@ internal sealed class SshGatewayDiagnosticSession(IHostCertificateRules? certifi
         SshConnectionParams dial = hop;
         if (_clients.Count > 0)
         {
-            ForwardedPortLocal forward = new(LoopbackBinding.DefaultHost, 0, hop.Host, (uint)hop.Port);
+            ForwardedPortLocal forward = new(LoopbackBinding.DefaultHost, 0, ForwardTargetHost.Unbracket(hop.Host), (uint)hop.Port);
             _ports.Add(forward);
             _clients[^1].AddForwardedPort(forward);
             forward.Start();

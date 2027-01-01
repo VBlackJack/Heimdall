@@ -93,7 +93,11 @@ public sealed partial class TunnelManager
 
         if (hasLocalForward)
         {
-            context.FinalPort = new ForwardedPortLocal(localBindHost, (uint)localPort, remoteHost, (uint)remotePort);
+            context.FinalPort = new ForwardedPortLocal(
+                localBindHost,
+                (uint)localPort,
+                ForwardTargetHost.Unbracket(remoteHost),
+                (uint)remotePort);
             context.FinalPort.Exception += (_, args) =>
             {
                 int reportedLocalPort = ResolveStartedLocalPortOrDefault(context.FinalPort, localPort);

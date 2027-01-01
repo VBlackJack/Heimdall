@@ -2017,6 +2017,8 @@ public class TunnelManagerTests : IDisposable
 
         public List<(SshClient Client, int RequestedPort)> Forwards { get; } = [];
 
+        public List<string> ForwardTargets { get; } = [];
+
         private readonly Dictionary<SshClient, SshConnectionParams> _paramsByClient = [];
 
         public TunnelManager CreateManager() => new(Resolve, Create, Connect, StartForward);
@@ -2070,8 +2072,30 @@ public class TunnelManagerTests : IDisposable
         private int StartForward(SshClient client, ForwardedPortLocal port, int requestedLocalPort, string logContext)
         {
             Forwards.Add((client, requestedLocalPort));
+            ForwardTargets.Add(port.Host);
             return requestedLocalPort > 0 ? requestedLocalPort : _nextBoundPort++;
         }
+    }
+
+    // A bracketed IPv6 literal is how the address is written beside a port. The gateway is asked
+    // for the address itself; the tunnel keeps the text it was asked for, which reuse compares.
+    [Fact]
+    public async Task OpenChainedTunnel_BracketedIpv6_AsksTheGatewaysForTheBareAddress()
+    {
+        ChainHarness harness = new();
+        using TunnelManager manager = harness.CreateManager();
+
+        TunnelResult result = await manager.OpenChainedTunnelAsync(
+            [MakeSshParams("bastion1.example", 22), MakeSshParams("[2001:db8::2]", 22)],
+            "[2001:db8::1]",
+            3389,
+            0,
+            TestHostKeyStore(),
+            TestHostKeyVerifier());
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(["2001:db8::2", "2001:db8::1"], harness.ForwardTargets);
+        Assert.Equal("[2001:db8::1]", result.Tunnel!.RemoteHost);
     }
 
     // ── TunnelSession.Dispose ─────────────────────────────────────────

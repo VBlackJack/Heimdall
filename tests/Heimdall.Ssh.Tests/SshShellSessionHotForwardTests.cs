@@ -48,6 +48,23 @@ public sealed class SshShellSessionHotForwardTests
     }
 
     [Fact]
+    public void TryBuildSessionForward_LocalToABracketedIpv6_ForwardsToTheBareAddress()
+    {
+        var req = new SshSessionForwardRequest(
+            SshSessionForwardKind.Local,
+            LocalPort: 8081,
+            RemoteHost: "[2001:db8::1]",
+            RemotePort: 5432);
+
+        bool ok = SshShellSession.TryBuildSessionForward(req, "bastion.corp", out var port, out _, out _, out _);
+
+        Assert.True(ok);
+        var local = Assert.IsType<Renci.SshNet.ForwardedPortLocal>(port);
+        Assert.Equal("2001:db8::1", local.Host);
+        port.Dispose();
+    }
+
+    [Fact]
     public void TryBuildSessionForward_DynamicSocks_BuildsSocks5Info()
     {
         var req = new SshSessionForwardRequest(

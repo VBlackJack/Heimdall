@@ -671,7 +671,7 @@ public sealed class DefaultCredentialScanner : ICredentialScanner
         await _commandLock!.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, host, (uint)port);
+            var forward = new ForwardedPortLocal(LoopbackBinding.DefaultHost, 0, ForwardTargetHost.Unbracket(host), (uint)port);
             try
             {
                 gatewayClient.AddForwardedPort(forward);
