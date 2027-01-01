@@ -5648,6 +5648,7 @@
   "TerminalLoadingLabel": "Initializing terminal...",
   "TerminalSearchPlaceholder": "Search...",
   "TerminalSessionEnded": "--- Session ended ---",
+  "TerminalOutputDropped": "--- Output was dropped: it arrived faster than it could be shown ---",
   "TerminalSaveSelectionToLibrary": "Save selection to Command Library",
   "TerminalSearchPrevious": "Previous match",
   "TerminalSearchNext": "Next match",

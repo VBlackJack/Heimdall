@@ -5648,6 +5648,7 @@
   "TerminalLoadingLabel": "Initialisation du terminal...",
   "TerminalSearchPlaceholder": "Rechercher...",
   "TerminalSessionEnded": "--- Session termin\u00e9e ---",
+  "TerminalOutputDropped": "--- Une partie de la sortie a \u00e9t\u00e9 abandonn\u00e9e : elle arrivait trop vite pour \u00eatre affich\u00e9e ---",
   "TerminalSaveSelectionToLibrary": "Enregistrer la s\u00e9lection dans la biblioth\u00e8que de commandes",
   "TerminalSearchPrevious": "Occurrence pr\u00e9c\u00e9dente",
   "TerminalSearchNext": "Occurrence suivante",

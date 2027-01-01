@@ -410,6 +410,10 @@
             var sessionEndedMarked = 'marked';
             var sessionEndedText = /*{{TERMINAL_SESSION_ENDED_LITERAL}}*/;
             var sessionEndedColor = '\x1b[33m';
+            // Written where output was dropped under a flood.
+            var outputDroppedText = /*{{TERMINAL_OUTPUT_DROPPED_LITERAL}}*/;
+            // The paced output queue, set once the terminal exists.
+            var outputQueue = null;
             var searchMatches = [];
             var searchMatchIndex = -1;
             var searchCaseSensitive = false;
@@ -1181,6 +1185,7 @@
                 searchCountFormat = labels.countFormat;
                 searchInvalidRegexText = labels.invalidRegex;
                 sessionEndedText = labels.sessionEnded;
+                outputDroppedText = labels.outputDropped;
                 copiedIndicatorText = labels.copied;
                 if (copyIndicator.classList.contains('visible')) {
                     if (copyIndicator.textContent === copyFailedText) {
@@ -1403,13 +1408,15 @@
                     // The host writes its own marker, with the reason, when it has one; the
                     // page adds the generic line only when the host has not.
                     if (message.substring('session-ended:'.length) !== sessionEndedMarked) {
-                        term.write('\r\n' + sessionEndedColor + sessionEndedText + '\x1b[0m\r\n');
+                        outputQueue.write('\r\n' + sessionEndedColor + sessionEndedText + '\x1b[0m\r\n');
                     }
                     term.options.disableStdin = true;
                     // After the output already queued is parsed: the grid it was written to is the
                     // held one, and the release refits.
-                    term.write('', function () {
-                        releaseHeldGrid();
+                    outputQueue.after(function () {
+                        term.write('', function () {
+                            releaseHeldGrid();
+                        });
                     });
                     return;
                 }
@@ -2027,13 +2034,103 @@
                     return changed ? segments.join('') : null;
                 }
 
+                // ── Paced output ─────────────────────────────────────
+                // xterm.js throws output away once 50 MB wait to be parsed, and what it throws
+                // away is the newest: a hidden tab, whose timers are slowed, gets there at an
+                // ordinary rate. Only a few MB are handed to it at a time; the rest waits here,
+                // and past the cap the oldest is dropped. The host's transcript is fed before
+                // the page and loses nothing.
+                var outputPieceBytes = 256 * 1024;
+                var outputInFlightMaxBytes = 4 * 1024 * 1024;
+                var outputQueueMaxBytes = 16 * 1024 * 1024;
+                // Output ({ data }) and what must run once the output before it is handed over
+                // ({ task }), in order.
+                var waiting = [];
+                var waitingBytes = 0;
+                var inFlightBytes = 0;
+                var outputWasDropped = false;
+
+                function dropOldestOutput() {
+                    var index = 0;
+                    while (waitingBytes > outputQueueMaxBytes && index < waiting.length - 1) {
+                        if (waiting[index].task) {
+                            index++;
+                            continue;
+                        }
+                        waitingBytes -= waiting.splice(index, 1)[0].data.length;
+                        outputWasDropped = true;
+                    }
+                }
+
+                // Starts again after a line feed, with default attributes, and says what happened.
+                function resumeAfterDrop() {
+                    outputWasDropped = false;
+                    for (var i = 0; i < waiting.length; i++) {
+                        var data = waiting[i].data;
+                        var lineFeed = data ? data.indexOf(typeof data === 'string' ? '\n' : 10) : -1;
+                        if (lineFeed < 0) {
+                            continue;
+                        }
+                        waiting[i] = { data: data.slice(lineFeed + 1) };
+                        waitingBytes -= lineFeed + 1;
+                        for (var before = i - 1; before >= 0; before--) {
+                            if (!waiting[before].task) {
+                                waitingBytes -= waiting.splice(before, 1)[0].data.length;
+                            }
+                        }
+                        break;
+                    }
+                    // As bytes, and after CAN: ends a character or an escape sequence cut by the drop.
+                    term.write(new TextEncoder().encode(
+                        '\x18\x1b[0m\r\n' + sessionEndedColor + outputDroppedText + '\x1b[0m\r\n'));
+                }
+
+                function handOver(data) {
+                    var length = data.length;
+                    var highlighted = typeof data === 'string' ? null : applyTerminalHighlights(data);
+                    inFlightBytes += length;
+                    term.write(highlighted !== null ? highlighted : data, function () {
+                        inFlightBytes -= length;
+                        pumpOutput();
+                    });
+                }
+
+                function pumpOutput() {
+                    while (waiting.length > 0 && inFlightBytes < outputInFlightMaxBytes) {
+                        if (outputWasDropped) {
+                            resumeAfterDrop();
+                        }
+                        var next = waiting.shift();
+                        if (next.task) {
+                            next.task();
+                            continue;
+                        }
+                        waitingBytes -= next.data.length;
+                        handOver(next.data);
+                    }
+                }
+
+                outputQueue = {
+                    write: function (data) {
+                        for (var offset = 0; offset < data.length; offset += outputPieceBytes) {
+                            var piece = data.slice(offset, offset + outputPieceBytes);
+                            waiting.push({ data: piece });
+                            waitingBytes += piece.length;
+                        }
+                        pumpOutput();
+                        dropOldestOutput();
+                    },
+                    after: function (task) {
+                        waiting.push({ task: task });
+                        pumpOutput();
+                    }
+                };
+
                 window.writeTerminal = function (base64data) {
                     if (!term || !base64data) {
                         return;
                     }
-                    var rawBytes = base64ToBytes(base64data);
-                    var highlighted = applyTerminalHighlights(rawBytes);
-                    term.write(highlighted !== null ? highlighted : rawBytes);
+                    outputQueue.write(base64ToBytes(base64data));
                 };
 
                 ready = true;

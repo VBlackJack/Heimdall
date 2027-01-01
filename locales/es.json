@@ -5648,6 +5648,7 @@
   "TerminalLoadingLabel": "Inicializando la terminal...",
   "TerminalSearchPlaceholder": "Buscar...",
   "TerminalSessionEnded": "--- Sesi\u00f3n finalizada ---",
+  "TerminalOutputDropped": "--- Se descart\u00f3 parte de la salida: lleg\u00f3 m\u00e1s r\u00e1pido de lo que se pod\u00eda mostrar ---",
   "TerminalSaveSelectionToLibrary": "Guardar la selecci\u00f3n en la biblioteca de comandos",
   "TerminalSearchPrevious": "Coincidencia anterior",
   "TerminalSearchNext": "Coincidencia siguiente",
