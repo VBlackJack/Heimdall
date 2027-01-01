@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -94,6 +95,13 @@ public static partial class CredentialAutofill
     private const uint BM_CLICK = 0x00F5;
     private const uint GW_OWNER = 4;
 
+    // Why a broker prompt that passed the host hint is still not filled.
+    private const string HostNameNotWholeReason = "host-name-not-whole";
+    private const string OwnerUnknownReason = "owner-unknown";
+    private const string OtherProcessOwnerReason = "owned-by-another-process";
+    private const string NotSurfaceOwnerReason = "not-owned-by-session-surface";
+    private const string NoSurfaceReason = "no-session-surface";
+
     #endregion
 
     /// <summary>
@@ -141,6 +149,10 @@ public static partial class CredentialAutofill
     /// Regex pattern matching credential dialog titles across supported locales.
     /// Covers common Windows Security and CredUI titles, plus mstsc prompts.
     /// </summary>
+    /// <remarks>
+    /// The stems take their plural ending so that <see cref="TitleNamesHost"/> sees the whole word
+    /// as generic. Only that ending, not any letters: "credentialsrv" is a host name.
+    /// </remarks>
     internal static readonly Regex TitlePattern = new(
         @"Windows Security"
         + @"|S[e\u00e9]curit[e\u00e9](\s+de)?\s+Windows"
@@ -150,7 +162,7 @@ public static partial class CredentialAutofill
         + @"|Seguran[c\u00e7]a do Windows"
         + @"|Windows-beveiliging"
         + @"|Zabezpieczenia systemu Windows"
-        + @"|Credential|Credenziale|Credencial|Anmeldeinformation"
+        + @"|Credentials?|Credenziale|Credencial(es)?|Anmeldeinformation(en)?"
         + @"|mstsc",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -193,17 +205,25 @@ public static partial class CredentialAutofill
     /// to the password edit control, then a Tab + Enter sequence submits the dialog.
     /// </summary>
     /// <param name="mstscProcessId">Process ID of the mstsc.exe instance.</param>
-    /// <param name="targetHost">Hostname hint used to disambiguate multiple credential dialogs.</param>
+    /// <param name="targetHost">
+    /// The host the session connects to. A prompt raised by a credential broker is filled only when
+    /// its title names this host as a whole name, the generic words of the title apart.
+    /// </param>
     /// <param name="password">Cleartext password to inject.</param>
     /// <param name="timeout">Maximum time to wait for the credential dialog to appear.</param>
     /// <param name="cancellationToken">Cancellation token to abort the operation.</param>
     /// <param name="sessionSurfaceHandle">
-    /// For a prompt raised inside this process: the window of the session the prompt must be
-    /// owned by. Two embedded sessions prompting at once show two identical dialogs, and the
-    /// owner is the only thing that says which belongs to which. <see cref="IntPtr.Zero"/> for
-    /// an external client, whose prompts are already told apart by process.
+    /// The window of the embedded session the prompt must be owned by. Two embedded sessions
+    /// prompting at once show two identical dialogs, and the owner is the only thing that says
+    /// which belongs to which. <see cref="IntPtr.Zero"/> for an external client: its own windows
+    /// are told apart by process, and a broker prompt must be owned by a window of that process.
     /// </param>
     /// <returns>True if the password was successfully injected, false if timed out or cancelled.</returns>
+    /// <remarks>
+    /// Measured on Windows 11: the prompt of the external client belongs to CredentialUIBroker, its
+    /// title never names the host and its owner is a window of the client. With these rules such a
+    /// prompt is left to the user.
+    /// </remarks>
     public static async Task<bool> WaitAndFillAsync(
         int mstscProcessId,
         string targetHost,
@@ -309,7 +329,8 @@ public static partial class CredentialAutofill
         int? visibleWindowCount = null,
         Func<WindowInfo, bool>? isCredentialBroker = null,
         IntPtr sessionSurfaceHandle = default,
-        Func<IntPtr, IntPtr, bool>? isOwnedBySurface = null)
+        Func<IntPtr, IntPtr, bool>? isOwnedBySurface = null,
+        Func<IntPtr, int>? resolveOwnerProcessId = null)
     {
         var evaluation = EvaluateCredentialDialogTarget(
             mstscProcessId,
@@ -320,7 +341,8 @@ public static partial class CredentialAutofill
             visibleWindowCount,
             isCredentialBroker ?? (window => IsCredentialBroker(window.ProcessId, window.ProcessName)),
             sessionSurfaceHandle,
-            isOwnedBySurface ?? IsOwnedBySurface);
+            isOwnedBySurface ?? IsOwnedBySurface,
+            resolveOwnerProcessId ?? GetOwnerProcessId);
 
         // OS window titles are already public desktop metadata; log them as-is for diagnostics.
         FileLogger.Debug(
@@ -346,6 +368,119 @@ public static partial class CredentialAutofill
         return evaluation.Selected;
     }
 
+    /// <summary>
+    /// Whether a dialog title names the host as a whole name, outside the generic words that mark
+    /// it as a credential dialog.
+    /// </summary>
+    /// <remarks>
+    /// A bare substring search finds a host called "win" or "sec" in "Windows Security", and "srv1"
+    /// in a prompt for "srv10". The generic words are located in the title rather than cut out of
+    /// it: cutting "Credential" out of "credentials" would leave an "s" standing as a name, and
+    /// would break a host whose own name contains one of those words.
+    /// </remarks>
+    internal static bool TitleNamesHost(string title, string? targetHost)
+    {
+        if (string.IsNullOrWhiteSpace(targetHost))
+        {
+            return false;
+        }
+
+        var genericWords = TitlePattern.Matches(title);
+        var isColonAddress = targetHost.Contains(':');
+
+        for (var start = title.IndexOf(targetHost, StringComparison.OrdinalIgnoreCase);
+             start >= 0;
+             start = title.IndexOf(targetHost, start + 1, StringComparison.OrdinalIgnoreCase))
+        {
+            var end = start + targetHost.Length;
+            if (!ContinuesName(title, start - 1, -1, isColonAddress)
+                && !ContinuesName(title, end, 1, isColonAddress)
+                && !genericWords.Any(word => word.Index <= start && end <= word.Index + word.Length))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the character next to a found host makes it part of a longer name.
+    /// </summary>
+    /// <param name="title">The title searched.</param>
+    /// <param name="index">The character just before or just after the found text.</param>
+    /// <param name="step">The direction leading away from the found text.</param>
+    /// <param name="isColonAddress">
+    /// Whether the host is an IPv6 address, where ':' joins groups as '.' joins labels:
+    /// "fe80::1" is another machine than "fe80::1:2". For any other host ':' starts a port.
+    /// </param>
+    private static bool ContinuesName(string title, int index, int step, bool isColonAddress)
+    {
+        if (index < 0 || index >= title.Length)
+        {
+            return false;
+        }
+
+        if (IsNameCharacter(title[index]))
+        {
+            return true;
+        }
+
+        // A separator joins only when something follows it: a full stop can end a sentence.
+        var farIndex = index + step;
+        return (title[index] == '.' || (isColonAddress && title[index] == ':'))
+            && farIndex >= 0
+            && farIndex < title.Length
+            && (IsNameCharacter(title[farIndex]) || (isColonAddress && title[farIndex] == ':'));
+    }
+
+    // A combining mark is the accent of the letter before it: "cafe" followed by one is not "cafe".
+    private static bool IsNameCharacter(char value)
+        => char.IsLetterOrDigit(value)
+            || value is '_' or '-'
+            || char.GetUnicodeCategory(value) == UnicodeCategory.NonSpacingMark;
+
+    /// <summary>
+    /// Why the direct owner of a broker prompt does not tie it to the watched session, or null when
+    /// it does.
+    /// </summary>
+    private static string? FindOwnerRefusal(
+        IntPtr ownerHandle,
+        int mstscProcessId,
+        IntPtr sessionSurfaceHandle,
+        Func<IntPtr, IntPtr, bool> isOwnedBySurface,
+        Func<IntPtr, int> resolveOwnerProcessId)
+    {
+        // Not set yet is possible on a dialog that has just appeared: the next scan looks again.
+        if (ownerHandle == IntPtr.Zero)
+        {
+            return OwnerUnknownReason;
+        }
+
+        if (sessionSurfaceHandle != IntPtr.Zero)
+        {
+            // The owner can be any program's window, not only another session's surface.
+            return isOwnedBySurface(ownerHandle, sessionSurfaceHandle) ? null : NotSurfaceOwnerReason;
+        }
+
+        var ownerProcessId = resolveOwnerProcessId(ownerHandle);
+        if (ownerProcessId == 0)
+        {
+            return OwnerUnknownReason;
+        }
+
+        if (ownerProcessId != mstscProcessId)
+        {
+            return OtherProcessOwnerReason;
+        }
+
+        // Without a surface, this process as the owner would accept any embedded session's prompt.
+        return mstscProcessId == Environment.ProcessId ? NoSurfaceReason : null;
+    }
+
+    internal static int GetOwnerProcessId(IntPtr ownerHandle)
+        => GetWindowThreadProcessId(ownerHandle, out var processId) == 0 ? 0 : processId;
+
     private static CredentialBrokerMatchEvaluation EvaluateCredentialDialogTarget(
         int mstscProcessId,
         Regex? hostHintPattern,
@@ -355,7 +490,8 @@ public static partial class CredentialAutofill
         int? visibleWindowCount,
         Func<WindowInfo, bool> isCredentialBroker,
         IntPtr sessionSurfaceHandle,
-        Func<IntPtr, IntPtr, bool> isOwnedBySurface)
+        Func<IntPtr, IntPtr, bool> isOwnedBySurface,
+        Func<IntPtr, int> resolveOwnerProcessId)
     {
         var selected = (WindowInfo?)null;
         var outcome = "no-match";
@@ -372,6 +508,8 @@ public static partial class CredentialAutofill
             // owner, only the candidates owned by that surface are eligible; the rest belong to
             // another session, whose own watcher will fill them. When no candidate carries an
             // owner at all, nothing is known and the process match stands as it always has.
+            // This branch checks no host, so a prompt drawn inside the watched process is accepted
+            // whatever machine it names.
             var ownedBySurface = sessionSurfaceHandle == IntPtr.Zero
                 ? null
                 : ownedByTarget.Where(w => isOwnedBySurface(w.OwnerHandle, sessionSurfaceHandle)).ToList();
@@ -406,11 +544,29 @@ public static partial class CredentialAutofill
         else
         {
             var brokerClassifications = new Dictionary<IntPtr, bool>();
+
+            // For each broker prompt that passes the host hint: why it is refused, or null.
+            var refusals = new Dictionary<IntPtr, string?>();
             try
             {
                 foreach (var candidate in candidates)
                 {
                     brokerClassifications[candidate.Handle] = isCredentialBroker(candidate);
+                }
+
+                foreach (var candidate in candidates.Where(w =>
+                    brokerClassifications[w.Handle] && hostHintPattern?.IsMatch(w.Title) == true))
+                {
+                    // A caller that gives a pattern and no host has no name to check whole.
+                    refusals[candidate.Handle] =
+                        targetHost is not null && !TitleNamesHost(candidate.Title, targetHost)
+                            ? HostNameNotWholeReason
+                            : FindOwnerRefusal(
+                                candidate.OwnerHandle,
+                                mstscProcessId,
+                                sessionSurfaceHandle,
+                                isOwnedBySurface,
+                                resolveOwnerProcessId);
                 }
             }
             catch (Exception ex)
@@ -431,14 +587,18 @@ public static partial class CredentialAutofill
 
                 if (brokerMatches.Count > 0)
                 {
-                    if (hostHintPattern is not null)
+                    // Refused prompts leave before the pick, so one listed first hides no other.
+                    var eligible = brokerMatches
+                        .Where(w => refusals.TryGetValue(w.Handle, out var refusal) && refusal is null)
+                        .ToList();
+                    if (eligible.Count > 0)
                     {
-                        var hostMatched = brokerMatches.Where(w => hostHintPattern.IsMatch(w.Title)).ToList();
-                        if (hostMatched.Count > 0)
-                        {
-                            selected = SelectBestMatch(hostMatched, hostHintPattern);
-                            outcome = "matched-broker-host-title";
-                        }
+                        selected = SelectBestMatch(eligible, hostHintPattern);
+                        outcome = "matched-broker-host-title";
+                    }
+                    else if (refusals.Values.Any(refusal => refusal != HostNameNotWholeReason))
+                    {
+                        outcome = "no-match-broker-owner";
                     }
 
                     foreach (var candidate in candidates)
@@ -448,6 +608,7 @@ public static partial class CredentialAutofill
                             candidate,
                             isBroker,
                             hostHintPattern,
+                            refusals.GetValueOrDefault(candidate.Handle),
                             selected);
                     }
                 }
@@ -496,6 +657,7 @@ public static partial class CredentialAutofill
         WindowInfo candidate,
         bool isBroker,
         Regex? hostHintPattern,
+        string? refusal,
         WindowInfo? selected)
     {
         if (!isBroker)
@@ -511,6 +673,11 @@ public static partial class CredentialAutofill
         if (!hostHintPattern.IsMatch(candidate.Title))
         {
             return ("rejected", "host-title-mismatch");
+        }
+
+        if (refusal is not null)
+        {
+            return ("rejected", refusal);
         }
 
         return selected is { } selectedWindow && selectedWindow.Handle == candidate.Handle
@@ -1080,10 +1247,10 @@ public static partial class CredentialAutofill
     /// </summary>
     /// <remarks>
     /// A process identifier can be reused by a new process during the watcher's lifetime, so
-    /// the cached name can be stale for such a window. That costs nothing here: the target
-    /// process is matched by identifier, not by name, and the name only classifies credential
-    /// brokers, which are not the kind of process that comes and goes inside a ninety-second
-    /// window.
+    /// the cached name can be stale for such a window. The target process is matched by
+    /// identifier, but the name classifies credential brokers, and the prompt broker appears when
+    /// a prompt is raised: a stale name can misclassify a window. The owner rule on broker prompts
+    /// is what keeps a wrong window from being filled.
     /// </remarks>
     internal static string ResolveProcessName(
         int processId,
