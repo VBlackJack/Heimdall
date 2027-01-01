@@ -274,6 +274,97 @@ public sealed partial class SessionCoordinatorPreMountTests
         Assert.Equal(harness.Main.GetLocalizer()["ErrorConnectionFailed"], harness.Main.StatusText);
     }
 
+    // ── Scheduled connections behind the lock ────────────────────────
+
+    [Fact]
+    public async Task ScheduledTask_DueWhileLocked_RunsOnceAfterTheUnlock()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        ScheduledTaskDto task = await SeedScheduledTaskAsync(harness);
+        harness.Main.IsWorkspaceLocked = true;
+
+        await RunDueTaskAsync(harness, task);
+        await RunDueTaskAsync(harness, task);
+
+        Assert.Equal(0, handler.ConnectCount);
+
+        harness.Main.IsWorkspaceLocked = false;
+        Task resume = harness.Main.Scheduled.ResumeTasksDeferredWhileLockedAsync();
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        handler.Result.SetResult(SuccessWithTerminalSession());
+        await resume.WaitAsync(TestTimeout);
+        await harness.Main.Scheduled.ResumeTasksDeferredWhileLockedAsync();
+
+        Assert.Equal(1, handler.ConnectCount);
+        Assert.NotNull(task.LastRun);
+        Assert.Equal(
+            harness.Main.GetLocalizer().Format("StatusScheduledTasksResumedOne", 1),
+            harness.Main.StatusText);
+    }
+
+    [Fact]
+    public async Task ScheduledTask_DisabledWhileLocked_DoesNotRunAfterTheUnlock()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ScheduledTaskDto task = await SeedScheduledTaskAsync(harness);
+        harness.Main.IsWorkspaceLocked = true;
+        await RunDueTaskAsync(harness, task);
+        task.Enabled = false;
+
+        harness.Main.IsWorkspaceLocked = false;
+        await harness.Main.Scheduled.ResumeTasksDeferredWhileLockedAsync().WaitAsync(TestTimeout);
+
+        Assert.Equal(0, harness.GetHandler("SSH").ConnectCount);
+    }
+
+    [Fact]
+    public async Task ScheduledTask_WhoseServerIsGoneAtTheUnlock_KeepsItsErrorOnTheStatusLine()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ScheduledTaskDto task = await SeedScheduledTaskAsync(harness);
+        harness.Main.IsWorkspaceLocked = true;
+        await RunDueTaskAsync(harness, task);
+        task.ServerId = "deleted-profile";
+
+        harness.Main.IsWorkspaceLocked = false;
+        await harness.Main.Scheduled.ResumeTasksDeferredWhileLockedAsync().WaitAsync(TestTimeout);
+
+        Assert.Equal(
+            harness.Main.GetLocalizer().Format("ErrorScheduledTaskServerNotFound", task.ServerName),
+            harness.Main.StatusText);
+    }
+
+    [Fact]
+    public async Task ScheduledTask_ThatFails_SaysSoOnTheStatusLineWithoutADialog()
+    {
+        using TestHarness harness = TestHarness.Create();
+        ControlledProtocolHandler handler = harness.GetHandler("SSH");
+        ScheduledTaskDto task = await SeedScheduledTaskAsync(harness);
+        handler.Result.SetResult(new ConnectionResult(false, "refused by the server", null));
+
+        await RunDueTaskAsync(harness, task);
+        await handler.Started.Task.WaitAsync(TestTimeout);
+        await WaitUntilAsync(() => harness.Main.StatusText.Contains("refused by the server", StringComparison.Ordinal));
+
+        Assert.Contains("refused by the server", harness.Main.StatusText, StringComparison.Ordinal);
+        Assert.Equal(0, harness.DialogService.ErrorCallCount);
+    }
+
+    [Fact]
+    public void TheWorkspaceUnlock_ResumesTheDeferredScheduledTasks()
+    {
+        string logic = SourceStatements.Method(
+            SourceStatements.Logic("src", "Heimdall.App", "ViewModels", "MainViewModel.cs"),
+            "private void OnWorkspaceLockStateChanged()");
+
+        SourceStatements.AssertStatementChain(
+            logic,
+            "_uiDispatcher.Invoke(() =>",
+            "else",
+            "Scheduled.ResumeTasksDeferredWhileLockedAsync().SafeFireAndForget();");
+    }
+
     private static SessionWindowService DetachedWindows(List<SessionTabViewModel> detached)
         => new(static (_, _) => { }, () => detached);
 

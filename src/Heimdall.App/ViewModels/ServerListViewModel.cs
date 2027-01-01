@@ -1526,10 +1526,20 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// caller that does not check <c>CanExecute</c> first (scheduled tasks, the palette,
     /// Duplicate and Reopen closed tab).
     /// </summary>
-    internal Task<bool> ConnectAlongsideAsync(ServerItemViewModel server)
+    /// <param name="failureReport">
+    /// <see cref="ConnectFailureReport.FailedTabOnly"/> for a connection nobody is waiting in front
+    /// of: no dialog, and every failure is said on the status line.
+    /// </param>
+    internal Task<bool> ConnectAlongsideAsync(
+        ServerItemViewModel server,
+        ConnectFailureReport failureReport = ConnectFailureReport.Dialog)
     {
         ArgumentNullException.ThrowIfNull(server);
-        return ConnectCoreAsync(server, CancellationToken.None);
+        return ConnectCoreAsync(
+            server,
+            CancellationToken.None,
+            failureReport: failureReport,
+            failureOnStatusLine: failureReport == ConnectFailureReport.FailedTabOnly);
     }
 
     /// <summary>
@@ -1571,7 +1581,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
         ConnectFailureReport failureReport = ConnectFailureReport.Dialog,
         BackgroundPromptRecorder? backgroundPrompts = null,
         bool replacesClosedTab = false,
-        bool quietVaultReport = false)
+        bool quietVaultReport = false,
+        bool failureOnStatusLine = false)
     {
         // Prevent duplicate connections from rapid double-clicks. A reconnect goes on without
         // the guard when another connection of the profile holds it: each has its own session.
@@ -1625,6 +1636,11 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                     cancellationToken,
                     showMessage: failureReport == ConnectFailureReport.Dialog))
             {
+                if (failureOnStatusLine)
+                {
+                    ReportScheduledFailure(server, _localizer["ErrorEmbeddedCredentialGuardRequired"]);
+                }
+
                 return false;
             }
 
@@ -1774,6 +1790,12 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
                 _ => false
             };
 
+            if (failureOnStatusLine
+                && outcome.Status is BulkConnectOutcomeStatus.PreflightFailed or BulkConnectOutcomeStatus.ConnectionFailed)
+            {
+                ReportScheduledFailure(server, outcome.ErrorMessage ?? _localizer["ErrorConnectionFailed"]);
+            }
+
             // The connection that went ahead without the vault's password failed in turn, and its
             // own message ("connection refused", "authentication failed") replaced the vault's on
             // the status line. The vault failure is the cause, so it has the last word. The same
@@ -1794,6 +1816,10 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             }
         }
     }
+
+    private void ReportScheduledFailure(ServerItemViewModel server, string message)
+        => StatusMessageRequested?.Invoke(
+            _localizer.Format("StatusScheduledConnectFailed", server.DisplayName, message));
 
     /// <summary>
     /// Fills a split or reconnected pane's connection copy with the passwords a tab connect would
