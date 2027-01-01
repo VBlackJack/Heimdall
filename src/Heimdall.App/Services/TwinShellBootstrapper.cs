@@ -15,6 +15,7 @@
  */
 
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -143,8 +144,8 @@ internal static class TwinShellBootstrapper
     /// </summary>
     /// <remarks>
     /// The library is optional and never stops the application: a database that cannot be
-    /// opened is recorded in <see cref="CommandLibraryState"/>, and a seed that cannot be read
-    /// leaves the stored catalogue for the next start to refresh.
+    /// opened or read is recorded in <see cref="CommandLibraryState"/>, and a seed that cannot be
+    /// read leaves the stored catalogue for the next start to refresh.
     /// </remarks>
     public static async Task InitializeAsync(IServiceProvider services)
     {
@@ -177,11 +178,6 @@ internal static class TwinShellBootstrapper
             return;
         }
 
-        var jsonFiles = Directory.GetFiles(seedDir, "*.json")
-            .Where(f => !Path.GetFileName(f).StartsWith('_'))
-            .OrderBy(f => f)
-            .ToArray();
-
         // The seed reaches a database whenever it differs from the one last applied, not
         // only on the first launch: see SystemSeedRefresher. The seed files are read only when
         // their metadata moved since the hash was taken, and then off the UI thread: reading all
@@ -190,11 +186,22 @@ internal static class TwinShellBootstrapper
         var bodies = new ConcurrentDictionary<string, byte[]>();
         var resolver = new SeedHashResolver(
             refresher, path => bodies[path] = File.ReadAllBytes(path), SeedFileStamp.FromFileSystem);
+        string[] jsonFiles;
         SeedHashResolution seedResolution;
         try
         {
+            jsonFiles = Directory.GetFiles(seedDir, "*.json")
+                .Where(f => !Path.GetFileName(f).StartsWith('_'))
+                .OrderBy(f => f)
+                .ToArray();
             seedResolution = await StartupStageTimer.RunAsync(
                 SeedHashStage, () => resolver.ResolveAsync(jsonFiles));
+        }
+        catch (Exception ex) when (ex is DbException or DbUpdateException)
+        {
+            // The resolver also reads and writes the database: that is not a seed read failure.
+            MarkDatabaseUnusable(scope.ServiceProvider, SeedHashStage, ex);
+            return;
         }
         catch (Exception ex)
         {
@@ -212,9 +219,7 @@ internal static class TwinShellBootstrapper
                 : $"[TwinShell] Seed fingerprint unchanged: {jsonFiles.Length} files not read");
         if (seedResolution.MatchesApplied)
         {
-            var actionCount = await StartupStageTimer.RunAsync(ActionCountStage, () => repo.CountAsync());
-            Heimdall.Core.Logging.FileLogger.Info(
-                $"[TwinShell] Command library ready ({actionCount} actions)");
+            await LogCatalogueSizeAsync(scope.ServiceProvider, repo);
             return;
         }
 
@@ -267,6 +272,32 @@ internal static class TwinShellBootstrapper
                 + "starting without the library", ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Logs how many actions the catalogue holds. The count scans the table, so it is where a
+    /// database with a readable schema and damaged pages is first found out.
+    /// </summary>
+    private static async Task LogCatalogueSizeAsync(IServiceProvider services, IActionRepository repo)
+    {
+        try
+        {
+            var actionCount = await StartupStageTimer.RunAsync(ActionCountStage, () => repo.CountAsync());
+            Heimdall.Core.Logging.FileLogger.Info(
+                $"[TwinShell] Command library ready ({actionCount} actions)");
+        }
+        catch (DbException ex)
+        {
+            MarkDatabaseUnusable(services, ActionCountStage, ex);
+        }
+    }
+
+    private static void MarkDatabaseUnusable(IServiceProvider services, string stage, Exception ex)
+    {
+        Heimdall.Core.Logging.FileLogger.Error(
+            $"[TwinShell] The command library database failed during {stage}; "
+            + "starting without the library", ex);
+        services.GetRequiredService<CommandLibraryState>().MarkUnavailable();
     }
 
     /// <summary>

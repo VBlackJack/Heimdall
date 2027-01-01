@@ -23,6 +23,7 @@ using Microsoft.Extensions.DependencyInjection;
 using TwinShell.Core.Enums;
 using TwinShell.Core.Interfaces;
 using TwinShell.Persistence;
+using TwinShell.Persistence.Configurations;
 using TwinShell.Persistence.Repositories;
 using TwinShell.Persistence.Seeding;
 using ActionModel = TwinShell.Core.Models.Action;
@@ -156,10 +157,146 @@ public sealed class TwinShellLibraryStartupTests : IDisposable
         Assert.True(ViewSource.IsStatementOfTheMethodBody(logic, "_ = RunStartupGitSyncAsync("));
     }
 
+    // A valid header and schema let the open and upgrade stages pass; the damage is met later.
+    [Fact]
+    public async Task DamagedActionPages_LeaveTheLibraryUnavailable_InsteadOfStoppingTheStart()
+    {
+        string database = Path.Combine(_root, "twinshell.db");
+        using ServiceProvider provider = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(provider);
+        await DamageTableAsync(database, "Actions");
+
+        using ServiceProvider restarted = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(restarted);
+
+        Assert.True(restarted.GetRequiredService<CommandLibraryState>().IsUnavailable);
+    }
+
+    [Fact]
+    public async Task ADatabaseErrorWhileReadingTheSeedState_LeavesTheLibraryUnavailable()
+    {
+        string database = Path.Combine(_root, "twinshell.db");
+        using ServiceProvider provider = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(provider);
+        await DamageTableAsync(database, SeedStateConfiguration.TableName);
+
+        using ServiceProvider restarted = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(restarted);
+
+        Assert.True(restarted.GetRequiredService<CommandLibraryState>().IsUnavailable);
+    }
+
+    [Fact]
+    public async Task ADatabaseErrorWhileRecordingTheFingerprint_LeavesTheLibraryUnavailable()
+    {
+        string database = Path.Combine(_root, "twinshell.db");
+        using ServiceProvider provider = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(provider);
+
+        // A stale fingerprint makes the next start read the seed and write the new one back.
+        await ExecuteAsync(
+            database,
+            $"UPDATE {SeedStateConfiguration.TableName} SET Value = 'stale' "
+            + $"WHERE Key = '{SystemSeedRefresher.SeedFingerprintKey}';"
+            + $"CREATE TRIGGER refuse_write BEFORE UPDATE ON {SeedStateConfiguration.TableName} "
+            + "BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+
+        using ServiceProvider restarted = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(restarted);
+
+        Assert.True(restarted.GetRequiredService<CommandLibraryState>().IsUnavailable);
+    }
+
+    // A seed folder that cannot be listed cannot be produced without changing rights on the
+    // shared output folder, so the guard around the listing is pinned on the source.
+    [Fact]
+    public void StartupListsTheSeedFilesUnderTheSeedReadGuard()
+    {
+        string logic = Logic(
+            "public static async Task InitializeAsync(IServiceProvider services)",
+            "src", "Heimdall.App", "Services", "TwinShellBootstrapper.cs");
+
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(
+            logic,
+            """
+            try
+                    {
+                        jsonFiles = Directory.GetFiles(
+            """.ReplaceLineEndings("\n")));
+    }
+
+    [Fact]
+    public void TheUnsealedNotice_KeepsTheReasonTheLibraryIsUnavailable()
+    {
+        string logic = Logic(
+            "private void ShowUnsealedStoresStatus(", "src", "Heimdall.App", "App.xaml.cs");
+
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(
+            logic,
+            """
+            string[] names = storeNameKeys
+                        .Where(key => !libraryUnavailable || key != HistoryVaultSecretStore.NameKey)
+                        .Select(key => localization.GetString(key))
+                        .ToArray();
+            """.ReplaceLineEndings("\n")));
+        // Blanked like the method it is looked for in: the interpolated text is a literal.
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(logic, ViewSource.WithoutCommentsAndLiterals(
+            """
+            _mainViewModel.StatusText = libraryUnavailable
+                        ? $"{localization[CommandLibraryState.UnavailableMessageKey]} {notice}"
+                        : notice;
+            """.ReplaceLineEndings("\n"))));
+    }
+
     private static string Logic(string signature, params string[] path) => ViewSource.HandlerBody(
         ViewSource.WithoutCommentsAndLiterals(
             File.ReadAllText(Path.Combine([ViewSource.RepoRoot(), .. path])).ReplaceLineEndings("\n")),
         signature);
+
+    private static async Task ExecuteAsync(string database, string sql)
+    {
+        await using var connection = new SqliteConnection($"Data Source={database};Pooling=False");
+        await connection.OpenAsync();
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>
+    /// Overwrites the root page of a table and of each of its indexes, leaving the header and the
+    /// schema readable.
+    /// </summary>
+    private static async Task DamageTableAsync(string database, string table)
+    {
+        SqliteConnection.ClearAllPools();
+        var pages = new List<long>();
+        long pageSize;
+        await using (var connection = new SqliteConnection($"Data Source={database};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+            await command.ExecuteNonQueryAsync();
+            command.CommandText = "PRAGMA page_size";
+            pageSize = (long)(await command.ExecuteScalarAsync())!;
+            command.CommandText = "SELECT rootpage FROM sqlite_master WHERE tbl_name = $table AND rootpage > 0";
+            command.Parameters.AddWithValue("$table", table);
+            await using SqliteDataReader reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                pages.Add(reader.GetInt64(0));
+            }
+        }
+
+        Assert.NotEmpty(pages);
+        byte[] garbage = Enumerable.Repeat((byte)0xFF, (int)pageSize).ToArray();
+        await using var file = new FileStream(database, FileMode.Open, FileAccess.Write);
+        foreach (long page in pages)
+        {
+            file.Position = (page - 1) * pageSize;
+            await file.WriteAsync(garbage);
+        }
+    }
 
     private static ServiceProvider Provider(string database)
     {

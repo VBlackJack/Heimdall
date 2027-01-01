@@ -26,11 +26,11 @@ internal sealed class CommandLibraryState
     public const string UnavailableMessageKey = "ToolCmdLibUnavailable";
 
     /// <summary>
-    /// True when the database could not be opened or upgraded: nothing reads or writes it until
-    /// the next start.
+    /// True when the database could not be opened, upgraded or read at startup: the library
+    /// refuses to read or write it until the next start.
     /// </summary>
     public bool IsUnavailable { get; private set; }
 
-    /// <summary>Records that the database could not be opened or upgraded.</summary>
+    /// <summary>Records that the database could not be opened, upgraded or read.</summary>
     public void MarkUnavailable() => IsUnavailable = true;
 }
