@@ -5801,6 +5801,7 @@
   "ToolCmdLibSyncResultCloneFailed": "The repository could not be cloned.",
   "ToolCmdLibSyncResultInitializeFailed": "The repository could not be initialized.",
   "ToolCmdLibSyncResultMergeConflicts": "Files in conflict with your local commits: {0}. The remote version was taken, then your library was exported and pushed again on top of it.",
+  "ToolCmdLibSyncResultMergeConflictsNotPushed": "Files in conflict with your local commits: {0}. The remote version was taken and imported. Nothing was pushed, because pushing local changes is turned off: your newer local entries stay on this computer.",
   "ToolCmdLibSyncResultPullCompleted": "Pull completed. Commits merged: {0}.",
   "ToolCmdLibSyncResultImportFailed": "The pull succeeded but the import failed.",
   "ToolCmdLibSyncResultPullFailed": "The changes could not be pulled.",

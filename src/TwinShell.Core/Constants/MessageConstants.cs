@@ -220,6 +220,7 @@ public static class MessageKeys
     public const string GitSyncResultCloneFailed = "ToolCmdLibSyncResultCloneFailed";
     public const string GitSyncResultInitializeFailed = "ToolCmdLibSyncResultInitializeFailed";
     public const string GitSyncResultMergeConflicts = "ToolCmdLibSyncResultMergeConflicts";
+    public const string GitSyncResultMergeConflictsNotPushed = "ToolCmdLibSyncResultMergeConflictsNotPushed";
     public const string GitSyncResultPullCompleted = "ToolCmdLibSyncResultPullCompleted";
     public const string GitSyncResultImportFailed = "ToolCmdLibSyncResultImportFailed";
     public const string GitSyncResultPullFailed = "ToolCmdLibSyncResultPullFailed";

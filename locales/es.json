@@ -5801,6 +5801,7 @@
   "ToolCmdLibSyncResultCloneFailed": "No se ha podido clonar el repositorio.",
   "ToolCmdLibSyncResultInitializeFailed": "No se ha podido inicializar el repositorio.",
   "ToolCmdLibSyncResultMergeConflicts": "Archivos en conflicto con tus commits locales: {0}. Se tom\u00f3 la versi\u00f3n remota y despu\u00e9s tu biblioteca se export\u00f3 y se volvi\u00f3 a enviar encima.",
+  "ToolCmdLibSyncResultMergeConflictsNotPushed": "Archivos en conflicto con tus commits locales: {0}. Se tom\u00f3 e import\u00f3 la versi\u00f3n remota. No se envi\u00f3 nada, porque el env\u00edo de los cambios locales est\u00e1 desactivado: tus entradas locales m\u00e1s recientes siguen en este equipo.",
   "ToolCmdLibSyncResultPullCompleted": "Descarga completada. Commits fusionados: {0}.",
   "ToolCmdLibSyncResultImportFailed": "La descarga se complet\u00f3, pero la importaci\u00f3n fall\u00f3.",
   "ToolCmdLibSyncResultPullFailed": "No se han podido descargar los cambios.",

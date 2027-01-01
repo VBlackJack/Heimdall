@@ -710,6 +710,26 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
                     })
                     .ToList();
 
+                if (tookRemote && Settings?.GitAutoPush != true)
+                {
+                    // The push option is off: the remote side is taken and imported, and what
+                    // the local commits held stays in the database.
+                    var keptResult = new GitOperationResult
+                    {
+                        Success = true,
+                        Message = LF(MessageKeys.GitSyncResultMergeConflictsNotPushed, conflictedFiles!.Count),
+                        ItemsImported = totalImported,
+                        ItemsUpdated = importResult.TotalUpdated,
+                        CommitsMerged = commitsMerged,
+                        ConflictsDetected = keptLocal.Count,
+                        Conflicts = keptLocal,
+                        ConflictedFiles = conflictedFiles!,
+                        Warnings = DescribeUnsynced(importResult.UnsyncedEntries)
+                    };
+                    await LogSyncOperationAsync(keptResult, SyncOperationType.Pull, startedAt);
+                    return keptResult;
+                }
+
                 if (tookRemote)
                 {
                     GitOperationResult pushResult = await ExportAndPushInternalAsync(null, cancellationToken);
@@ -1048,6 +1068,13 @@ public sealed class GitSyncService : IGitSyncService, IDisposable
         if (!pullResult.Success)
         {
             _logger.LogWarning("Full sync aborted - pull failed with error code {ErrorCode}", pullResult.ErrorCode);
+            return pullResult;
+        }
+
+        // A pull that conflicted already exported and pushed as the push option says, and its
+        // result is the one that says which side was taken.
+        if (pullResult.ConflictedFiles.Count > 0)
+        {
             return pullResult;
         }
 
