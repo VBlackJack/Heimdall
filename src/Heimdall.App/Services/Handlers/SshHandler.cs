@@ -1449,6 +1449,7 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
                 if (preparation.Error is { } prepareError)
                 {
                     LogLaunchFailure("Plink launch preparation failed", prepareError);
+                    settings.SshKeepAliveIntervalSeconds,
                     string prepareFailure = _localizer[SshLocalizationKeys.ErrorSshLaunchPreparationFailed];
                     _connectionSm.SetError(server.Id, prepareFailure);
                     return new ConnectionResult(

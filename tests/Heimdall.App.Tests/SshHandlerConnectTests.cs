@@ -1234,6 +1234,46 @@ public sealed class SshHandlerConnectTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ConnectSshViaPlinkAsync_SizeSessionCarriesTheKeepAliveInterval()
+    {
+        string plinkPath = Path.GetTempFileName();
+        try
+        {
+            HostKeyStore hostKeyStore = new HostKeyStore();
+            hostKeyStore.Trust(
+                "server01.contoso.local",
+                DefaultPorts.Ssh,
+                "SHA256:stored-test-fingerprint");
+            RecordingPuttySessionRegistry registry = new();
+            using SshHandler handler = CreateHandler(
+                new FakeTunnelService(),
+                new HostKeyTrustService(hostKeyStore),
+                new FakePlinkHostKeyProbe(null),
+                plinkAttestation: _ => PlinkAttestationLease.NotAttested,
+                puttySessionRegistry: registry);
+            ServerProfileDto server = CreateGatewayServer();
+            server.SshPasswordEncrypted = CredentialProtector.Protect("temporary-password");
+
+            await handler.ConnectSshViaPlinkAsync(
+                server,
+                new AppSettings { PlinkPath = plinkPath, SshKeepAliveIntervalSeconds = 45 },
+                "127.0.0.1",
+                49159,
+                usesTunnel: true,
+                originalFailure: null,
+                CancellationToken.None);
+
+            IReadOnlyList<PuttyRegistryValue> written = Assert.Single(registry.Writes);
+            Assert.Contains(new PuttyRegistryValue("PingInterval", 0, Microsoft.Win32.RegistryValueKind.DWord), written);
+            Assert.Contains(new PuttyRegistryValue("PingIntervalSecs", 45, Microsoft.Win32.RegistryValueKind.DWord), written);
+        }
+        finally
+        {
+            TemporaryFileCleanup.Delete(plinkPath);
+        }
+    }
+
     private static SshHandler CreateHandler(
         FakeTunnelService tunnelService,
         IHostKeyTrustService? hostKeyTrustService = null,

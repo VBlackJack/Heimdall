@@ -143,6 +143,7 @@ internal sealed partial class SshHandler
         SshAgentIdentityMatch? chosenAgentKey,
         Heimdall.Terminal.PipeModeSession terminalSession,
         bool firstByteProvesConsumption,
+        int keepAliveIntervalSeconds,
         bool usesTunnel = false)
     {
         string? passwordFilePath = null;
@@ -171,7 +172,8 @@ internal sealed partial class SshHandler
             sizeSessionName = PlinkSizeSession.TryCreate(
                 _puttySessionRegistry,
                 initialSize.Columns,
-                initialSize.Rows);
+                initialSize.Rows,
+                keepAliveIntervalSeconds: keepAliveIntervalSeconds);
 
             agentKeyFilePath = chosenAgentKey is null ? null : PlinkAgentKeyFile.NewPath();
 

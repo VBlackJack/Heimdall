@@ -63,11 +63,15 @@ internal static class PlinkSizeSession
     /// <param name="columns">Initial terminal width, in columns.</param>
     /// <param name="rows">Initial terminal height, in rows.</param>
     /// <param name="warn">Receives the warning when the session cannot be created.</param>
+    /// <param name="keepAliveIntervalSeconds">
+    /// Keep-alive interval of the session, or <see langword="null"/> to write none.
+    /// </param>
     internal static string? TryCreate(
         IPuttySessionRegistry registry,
         int columns,
         int rows,
-        Action<string>? warn = null)
+        Action<string>? warn = null,
+        int? keepAliveIntervalSeconds = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         warn ??= FileLogger.Warn;
@@ -78,6 +82,10 @@ internal static class PlinkSizeSession
             List<PuttyRegistryValue> values = [.. PlinkCleanSession.SafeValues];
             values.Add(new PuttyRegistryValue(TermWidthValueName, columns, RegistryValueKind.DWord));
             values.Add(new PuttyRegistryValue(TermHeightValueName, rows, RegistryValueKind.DWord));
+            if (keepAliveIntervalSeconds is { } interval)
+            {
+                values.AddRange(PlinkCleanSession.KeepAliveValues(interval));
+            }
 
             registry.WriteSession(sessionName, values);
 

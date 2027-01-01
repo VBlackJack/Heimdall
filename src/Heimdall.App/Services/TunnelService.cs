@@ -917,7 +917,12 @@ public sealed class TunnelService : ITunnelService
         string? cleanSessionName = null;
         if (PlinkWillLaunch(gatewayParams, remoteHost, remotePort, localPort, localBindHost))
         {
-            cleanSessionName = PlinkCleanSession.TryCreate(_puttySessionRegistry);
+            cleanSessionName = PlinkCleanSession.TryCreate(
+                _puttySessionRegistry,
+                [
+                    .. PlinkCleanSession.SafeValues,
+                    .. PlinkCleanSession.KeepAliveValues(settings.SshKeepAliveIntervalSeconds)
+                ]);
             if (cleanSessionName is null)
             {
                 _tunnelManager.ReleaseLoopbackAliasReservation(localBindHost);
