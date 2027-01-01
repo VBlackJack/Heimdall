@@ -1039,12 +1039,14 @@ public static partial class CredentialAutofill
     }
 
     // The button to press, for both paths. Buttons that can be pressed and none recognised: stop,
-    // rather than guess. With none enabled the prompt may still be drawing itself: -1, and the
-    // next scan looks again.
+    // rather than guess. A known confirmation that is not yet enabled, or no enabled button at
+    // all, means the prompt may still be drawing itself: -1, and the next scan looks again.
     private static int SelectConfirmationButton(IReadOnlyList<(string Label, bool IsEnabled)> buttons)
     {
         int confirmation = FindConfirmationButton(buttons);
-        if (confirmation < 0 && buttons.Any(button => button.IsEnabled))
+        if (confirmation < 0
+            && buttons.Any(button => button.IsEnabled)
+            && !buttons.Any(button => OkButtonPattern.IsMatch(button.Label)))
         {
             throw new UnrecognizedCredentialConfirmationException();
         }

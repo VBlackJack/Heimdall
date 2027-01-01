@@ -39,6 +39,12 @@ public sealed class CredentialAutofillWin32SubmitTests
     public void OnlyDisabledButtonsWithNoKnownLabel_WaitForTheNextScan()
         => Assert.False(Submit(("Zzz", WsDisabled)));
 
+    // A prompt normally keeps Cancel enabled: a known confirmation that is not yet enabled is
+    // still waited for.
+    [Fact]
+    public void ADisabledConfirmationButtonBesideAnEnabledCancel_WaitsForTheNextScan()
+        => Assert.False(Submit(("OK", WsDisabled), ("Cancel", 0)));
+
     [Fact]
     public void AnEnabledUnknownButton_Stops()
         => Assert.Throws<UnrecognizedCredentialConfirmationException>(() => Submit(("Zzz", 0)));
