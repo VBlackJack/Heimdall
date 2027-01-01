@@ -570,6 +570,12 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
 
         string? connectWarning = _main.ServerList.ConnectionService.TakeConnectWarning(dto.Id);
 
+        // A typed destination has no inventory row, so the server list never records it.
+        if (result.Success)
+        {
+            RecordTypedDestination(dto.RemoteServer, connType);
+        }
+
         if (result.Success && result.Session is not null)
         {
             var tab = _main.Connection.AddSession(
@@ -607,6 +613,13 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             _main.StatusText = result.ErrorMessage ?? _localizer["ErrorConnectionFailed"];
         }
     }
+
+    /// <summary>
+    /// Records a typed destination that was reached, by the palette or by another connection of
+    /// its tab, so its last protocol is proposed first.
+    /// </summary>
+    internal void RecordTypedDestination(string? host, string? protocol)
+        => _recentConnections.Record(host, protocol);
 
     /// <summary>
     /// Opens a tool tab from a palette item whose Id starts with
