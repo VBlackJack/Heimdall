@@ -1121,6 +1121,7 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         {
             if (!await CheckUnsavedSettingsAsync()) { TabSettings.IsChecked = true; return; }
             SwitchToTab(ShellTab.About);
+            PopulateAboutSection();
         }
         catch (Exception ex) { Core.Logging.FileLogger.Error("Tab switch failed", ex); }
     }
