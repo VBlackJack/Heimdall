@@ -414,6 +414,7 @@ internal static class PlinkHostKeyDecider
     {
         if (presentation is null)
         {
+            ct.ThrowIfCancellationRequested();
             return Reject(
                 SshFailureCode.HostKeyUnavailable,
                 SshLocalizationKeys.ErrorSshHostKeyUnavailable,

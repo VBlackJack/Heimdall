@@ -1274,6 +1274,96 @@ public sealed class SshHandlerConnectTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ConnectSshViaPlinkAsync_SizeSessionCarriesTheKeepAliveInterval()
+    {
+        string plinkPath = Path.GetTempFileName();
+        try
+        {
+            HostKeyStore hostKeyStore = new HostKeyStore();
+            hostKeyStore.Trust(
+                "server01.contoso.local",
+                DefaultPorts.Ssh,
+                "SHA256:stored-test-fingerprint");
+            RecordingPuttySessionRegistry registry = new();
+            using SshHandler handler = CreateHandler(
+                new FakeTunnelService(),
+                new HostKeyTrustService(hostKeyStore),
+                new FakePlinkHostKeyProbe(null),
+                plinkAttestation: _ => PlinkAttestationLease.NotAttested,
+                puttySessionRegistry: registry);
+            ServerProfileDto server = CreateGatewayServer();
+            server.SshPasswordEncrypted = CredentialProtector.Protect("temporary-password");
+
+            await handler.ConnectSshViaPlinkAsync(
+                server,
+                new AppSettings { PlinkPath = plinkPath, SshKeepAliveIntervalSeconds = 45 },
+                "127.0.0.1",
+                49159,
+                usesTunnel: true,
+                originalFailure: null,
+                CancellationToken.None);
+
+            IReadOnlyList<PuttyRegistryValue> written = Assert.Single(registry.Writes);
+            Assert.Contains(new PuttyRegistryValue("PingInterval", 0, Microsoft.Win32.RegistryValueKind.DWord), written);
+            Assert.Contains(new PuttyRegistryValue("PingIntervalSecs", 45, Microsoft.Win32.RegistryValueKind.DWord), written);
+        }
+        finally
+        {
+            TemporaryFileCleanup.Delete(plinkPath);
+        }
+    }
+
+    [Fact]
+    public async Task DecideAsync_UserCancelDuringTheProbeOfAnUnknownHost_IsACancellation()
+    {
+        using CancellationTokenSource cancellationSource = new CancellationTokenSource();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => PlinkHostKeyDecider.DecideAsync(
+            "server01.contoso.local",
+            DefaultPorts.Ssh,
+            isViaGateway: false,
+            storedFingerprint: null,
+            presentationProvider: _ =>
+            {
+                cancellationSource.Cancel();
+                return Task.FromResult<PlinkHostKeyPresentation?>(null);
+            },
+            AutoAcceptHostKeyVerifier.Instance,
+            new HostKeyTrustService(new HostKeyStore()),
+            cancellationSource.Token));
+    }
+
+    [Fact]
+    public async Task ConnectAsync_ExternalModeCancelledDuringTheProbe_IsNotReportedAsALaunchFailure()
+    {
+        string puttyPath = Path.GetTempFileName();
+        string plinkPath = Path.GetTempFileName();
+        try
+        {
+            using CancellationTokenSource cancellationSource = new CancellationTokenSource();
+            using SshHandler handler = CreateHandler(
+                new FakeTunnelService { UsesTunnel = false },
+                new NoStoredHostKeyTrustService(),
+                new CancelingPlinkHostKeyProbe(cancellationSource));
+            AppSettings settings = new AppSettings
+            {
+                PuttyPath = puttyPath,
+                PlinkPath = plinkPath
+            };
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => handler.ConnectAsync(
+                CreateExternalDirectServer(),
+                settings,
+                cancellationSource.Token));
+        }
+        finally
+        {
+            TemporaryFileCleanup.Delete(puttyPath);
+            TemporaryFileCleanup.Delete(plinkPath);
+        }
+    }
+
     private static SshHandler CreateHandler(
         FakeTunnelService tunnelService,
         IHostKeyTrustService? hostKeyTrustService = null,

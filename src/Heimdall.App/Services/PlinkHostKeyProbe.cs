@@ -162,6 +162,8 @@ internal static class PlinkHostKeyProbe
                     Core.Logging.FileLogger.Warn($"[PlinkHostKeyProbe] probe kill: {ex.GetType().Name} HResult 0x{ex.HResult:X8}");
                 }
 
+                // A cancelled caller is not a probe that found no key: only the timeout is.
+                ct.ThrowIfCancellationRequested();
                 stderr = string.Empty;
                 exitedByItself = false;
             }
@@ -181,6 +183,10 @@ internal static class PlinkHostKeyProbe
             }
 
             return presentation;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {

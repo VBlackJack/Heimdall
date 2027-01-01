@@ -1104,6 +1104,10 @@ internal sealed partial class SshHandler : IProtocolHandler, IDisposable
             string? x11Notice = MissingX11ServerWarning(server, x11Forwarding);
             return new ConnectionResult(true, null, null, ExternalClientExited: exitSignal.Task, Warning: JoinWarnings(externalText, x11Notice, externalCertWarning));
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             LogLaunchFailure("PuTTY launch failed", ex);
