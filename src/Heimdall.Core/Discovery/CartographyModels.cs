@@ -134,7 +134,8 @@ public sealed record HostScanResult(
     string? SshHashFingerprint = null,
     int? FaviconHash = null,
     SmbNegotiateInfo? SmbInfo = null,
-    HttpFingerprint? HttpFingerprint = null)
+    HttpFingerprint? HttpFingerprint = null,
+    bool AnsweredByRefusalOnly = false)
 {
     /// <summary>
     /// Returns true if the host has any useful scan data beyond just an IP address.
@@ -151,7 +152,8 @@ public sealed record HostScanResult(
         || (MdnsServices is { Count: > 0 })
         || SsdpInfo is not null
         || NtlmInfo is not null
-        || OsFingerprint is not null;
+        || OsFingerprint is not null
+        || AnsweredByRefusalOnly;
 }
 
 /// <summary>

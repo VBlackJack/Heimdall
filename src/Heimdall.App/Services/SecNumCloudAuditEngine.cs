@@ -329,6 +329,10 @@ public sealed class SecNumCloudAuditEngine
         // A target that did not answer has no services: the chapters that read services get the reached hosts only.
         var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
 
+        // A subnet address that never answered is known by its name only: it is no host for any
+        // chapter. A listed target stays, so that it is reported as not tested.
+        var listedHosts = snapshot is null ? hosts : reachedHosts;
+
         // Phase 2: Network Security
         if (options.CheckNetwork)
         {
@@ -352,7 +356,7 @@ public sealed class SecNumCloudAuditEngine
         {
             StatusChanged?.Invoke(_l("AuditPhaseAccess"));
             var chapter = BuildAccessChapter();
-            await RunAccessChecksAsync(chapter, reachedHosts, hosts, snapshot, ct).ConfigureAwait(false);
+            await RunAccessChecksAsync(chapter, reachedHosts, listedHosts, snapshot, ct).ConfigureAwait(false);
             report.Chapters.Add(chapter);
         }
 
@@ -586,8 +590,24 @@ public sealed class SecNumCloudAuditEngine
 
         // A target that did not answer has no services: it is reported as not tested, never counted as clean.
         var reachedHosts = hosts.Where(h => h.IsAlive).ToList();
-        var unreachedHosts = hosts.Where(h => !h.IsAlive).ToList();
+        // In a subnet these addresses are left out and counted; in a target list they were asked for.
+        var silentHosts = hosts.Where(h => !h.IsAlive).ToList();
+        List<HostScanResult> unreachedHosts = snapshot is null ? silentHosts : [];
+        var nameOnlyCount = snapshot is null ? 0 : silentHosts.Count;
+        var onlyRefusals = snapshot is not null
+            && reachedHosts.Count > 0
+            && reachedHosts.All(h => h.AnsweredByRefusalOnly);
         string NoHostSummary() => NoReachedHostSummary(snapshot);
+        string WithSubnetNotes(string summary)
+        {
+            if (nameOnlyCount > 0)
+            {
+                summary += " " + _countLocalizer.FormatCount(
+                    nameOnlyCount, "AuditCheckNet01NameOnlyOne", "AuditCheckNet01NameOnly", nameOnlyCount);
+            }
+
+            return onlyRefusals ? summary + " " + _l("AuditCheckNet01OnlyRefusals") : summary;
+        }
 
         // NET-01: Open ports inventory
         var net01 = chapter.Checks[0];
@@ -622,7 +642,7 @@ public sealed class SecNumCloudAuditEngine
             if (reachedHosts.Count == 0)
             {
                 net01.Status = AuditStatus.Skipped;
-                net01.SetSummary(() => NoHostSummary());
+                net01.SetSummary(() => WithSubnetNotes(NoHostSummary()));
             }
             else if (unreachedHosts.Count > 0)
             {
@@ -638,7 +658,8 @@ public sealed class SecNumCloudAuditEngine
             else
             {
                 net01.Status = AuditStatus.Pass;
-                net01.SetSummary(() => string.Format(_l("AuditCheckNet01Summary"), OpenPortsText(), CountHosts(reachedHosts.Count)));
+                net01.SetSummary(() => WithSubnetNotes(
+                    string.Format(_l("AuditCheckNet01Summary"), OpenPortsText(), CountHosts(reachedHosts.Count))));
             }
         }
         catch (OperationCanceledException) { throw; }
