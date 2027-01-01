@@ -333,11 +333,12 @@ internal static class TwinShellBootstrapper
 
         private static UserSettings MapSettings(Heimdall.Core.Configuration.AppSettings s) => new()
         {
-            GitRemoteUrl = s.CmdLibGitSyncUrl,
+            // Trimmed here too, for the values stored before Save trimmed them.
+            GitRemoteUrl = s.CmdLibGitSyncUrl?.Trim(),
             // Vault-aware read: v2 token when unlocked, legacy DPAPI when no vault,
             // null (Git deferred) when a v2 token is encountered while locked.
             GitAccessToken = GitTokenReader.Decrypt(s.CmdLibGitSyncToken),
-            GitBranch = s.CmdLibGitSyncBranch,
+            GitBranch = s.CmdLibGitSyncBranch?.Trim() ?? string.Empty,
             GitUserName = s.CmdLibGitSyncAuthorName,
             GitUserEmail = s.CmdLibGitSyncAuthorEmail,
             GitSyncOnStartup = s.CmdLibGitSyncOnStartup,

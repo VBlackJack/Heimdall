@@ -2690,8 +2690,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
 
         // Command Library Git Sync
         settings.CmdLibGitSyncEnabled = CmdLibGitSyncEnabled;
-        settings.CmdLibGitSyncUrl = string.IsNullOrWhiteSpace(CmdLibGitSyncUrl) ? null : CmdLibGitSyncUrl;
-        settings.CmdLibGitSyncBranch = CmdLibGitSyncBranch;
+        // Saved as the connection test sends them: a pasted space is invisible and fails every sync.
+        settings.CmdLibGitSyncUrl = string.IsNullOrWhiteSpace(CmdLibGitSyncUrl) ? null : CmdLibGitSyncUrl.Trim();
+        settings.CmdLibGitSyncBranch = string.IsNullOrWhiteSpace(CmdLibGitSyncBranch)
+            ? AppSettings.DefaultCmdLibGitSyncBranch
+            : CmdLibGitSyncBranch.Trim();
         settings.CmdLibGitSyncAuthorName = CmdLibGitSyncAuthorName;
         settings.CmdLibGitSyncAuthorEmail = CmdLibGitSyncAuthorEmail;
         settings.CmdLibGitSyncOnStartup = CmdLibGitSyncOnStartup;
