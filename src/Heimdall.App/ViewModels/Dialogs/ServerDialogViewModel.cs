@@ -3984,6 +3984,7 @@ public partial class ServerDialogViewModel : ObservableValidator
         OnPropertyChanged(nameof(IsSshFamilyConnection));
         OnPropertyChanged(nameof(RequiresSshUsername));
         OnPropertyChanged(nameof(SshUsernameLabel));
+        OnPropertyChanged(nameof(SshAuthHint));
         OnPropertyChanged(nameof(SupportsReachabilityTest));
         TestReachabilityCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(SupportsGateway));

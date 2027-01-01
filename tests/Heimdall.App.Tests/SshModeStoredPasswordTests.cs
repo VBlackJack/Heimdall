@@ -54,6 +54,25 @@ public sealed class SshModeStoredPasswordTests
         Assert.Equal(expectedKey, vm.SshAuthHint);
     }
 
+    // The SSH and SFTP credential cards are one: a protocol switch must refresh the hint.
+    [Fact]
+    public void SshAuthHint_IsRaisedAndFollowsTheProtocolWhenItChanges()
+    {
+        ServerDialogViewModel vm = new()
+        {
+            ConnectionType = "SSH",
+            SshPassword = "x",
+            SshMode = "External",
+        };
+        List<string> raised = [];
+        vm.PropertyChanged += (_, e) => raised.Add(e.PropertyName ?? "");
+
+        vm.ConnectionType = "SFTP";
+
+        Assert.Contains(nameof(ServerDialogViewModel.SshAuthHint), raised);
+        Assert.Equal("ServerDialogSshAuthHintPassword", vm.SshAuthHint);
+    }
+
     [Theory]
     [InlineData("OpenSsh")]
     [InlineData("External")]
