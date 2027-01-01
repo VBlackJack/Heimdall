@@ -257,6 +257,12 @@ public sealed class AppSettings
     public int TerminalScrollbackLines { get; set; } = DefaultTerminalScrollbackLines;
     public bool TerminalHighlightsEnabled { get; set; }
     public List<TerminalHighlightRuleDto> TerminalHighlightRules { get; set; } = [];
+
+    /// <summary>
+    /// Set at each save when <see cref="TerminalHighlightRules"/> is empty: the user removed every
+    /// rule. Read only while the list is empty.
+    /// </summary>
+    public bool TerminalHighlightRulesEmptied { get; set; }
     public bool TerminalAllowOsc52Clipboard { get; set; }
 
     /// <summary>

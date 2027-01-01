@@ -409,9 +409,11 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     {
         HighlightRuleValidationError = string.Empty;
         var pattern = NewHighlightRulePattern?.Trim() ?? string.Empty;
-        if (!TerminalHighlightRuleDefaults.TryValidateRule(pattern, out var error))
+        if (!TerminalHighlightRuleDefaults.TryValidateRule(pattern, out TerminalHighlightRuleRefusal refusal, out string? syntaxError))
         {
-            HighlightRuleValidationError = _localizer.Format("SettingsTerminalHighlightInvalidRegex", error ?? string.Empty);
+            HighlightRuleValidationError = _localizer.Format(
+                "SettingsTerminalHighlightInvalidRegex",
+                DescribeHighlightRefusal(refusal, syntaxError));
             return;
         }
 
@@ -438,6 +440,17 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         NewHighlightRulePattern = string.Empty;
         MarkEditTheComparisonCannotSee();
     }
+
+    private string DescribeHighlightRefusal(TerminalHighlightRuleRefusal refusal, string? syntaxError) => refusal switch
+    {
+        TerminalHighlightRuleRefusal.Empty => _localizer["SettingsTerminalHighlightPatternRequired"],
+        TerminalHighlightRuleRefusal.TooLong => _localizer.Format(
+            "SettingsTerminalHighlightPatternTooLong",
+            TerminalHighlightRuleDefaults.MaxPatternLength),
+        TerminalHighlightRuleRefusal.Unsafe => _localizer["SettingsTerminalHighlightPatternUnsafe"],
+        TerminalHighlightRuleRefusal.Timeout => _localizer["SettingsTerminalHighlightPatternTimeout"],
+        _ => syntaxError ?? string.Empty
+    };
 
     [RelayCommand]
     private void RemoveHighlightRule(TerminalHighlightRuleDto? rule)
@@ -2098,9 +2111,9 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
             TerminalAllowOsc52Clipboard = settings.TerminalAllowOsc52Clipboard;
             TerminalCopyOnSelect = settings.TerminalCopyOnSelect;
             TerminalHighlightRules.Clear();
-            var rulesToLoad = settings.TerminalHighlightRules is { Count: > 0 }
-                ? settings.TerminalHighlightRules
-                : TerminalHighlightRuleDefaults.CreateDefaultRules();
+            var rulesToLoad = TerminalHighlightRuleDefaults.ConfiguredOrDefault(
+                settings.TerminalHighlightRules,
+                settings.TerminalHighlightRulesEmptied);
             foreach (var rule in rulesToLoad)
             {
                 if (rule is null) continue;
@@ -2653,6 +2666,7 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
                 Enabled = rule.Enabled
             })
             .ToList();
+        settings.TerminalHighlightRulesEmptied = settings.TerminalHighlightRules.Count == 0;
         settings.TerminalColorScheme = TerminalColorScheme;
         settings.PowerShellExecutionPolicy = PowerShellExecutionPolicy;
 
