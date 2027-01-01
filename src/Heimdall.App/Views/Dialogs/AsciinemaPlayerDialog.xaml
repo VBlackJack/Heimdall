@@ -39,7 +39,7 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <Grid Margin="{StaticResource SpacingMd}">
+    <Grid x:Name="PlayerRoot" Margin="{StaticResource SpacingMd}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>

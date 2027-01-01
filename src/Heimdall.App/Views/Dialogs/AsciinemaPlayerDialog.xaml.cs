@@ -62,6 +62,9 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
     private double _pendingSeekSeconds;
     private bool _hasPendingSeek;
     private bool _disposed;
+    private WorkspaceLockService? _workspaceLock;
+    private bool _isPickerOpen;
+    private bool _closeAfterPicker;
     private IReadOnlyList<AsciinemaCommandChapter> _chapters = [];
     private IReadOnlyList<AsciinemaSearchMatch> _searchMatches = [];
     private int _currentSearchMatchIndex = -1;
@@ -95,8 +98,101 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
         Loaded += OnLoaded;
     }
 
+    /// <summary>What the player does when the workspace lock state changes.</summary>
+    internal enum LockResponse
+    {
+        /// <summary>Nothing: the workspace is not locked.</summary>
+        None,
+
+        /// <summary>The content is collapsed and the window closes at once.</summary>
+        CloseNow,
+
+        /// <summary>The content is collapsed; the window closes when its file picker returns.</summary>
+        CloseAfterPicker
+    }
+
+    internal static LockResponse ResolveLockResponse(bool isWorkspaceLocked, bool isPickerOpen)
+        => !isWorkspaceLocked ? LockResponse.None
+            : isPickerOpen ? LockResponse.CloseAfterPicker
+            : LockResponse.CloseNow;
+
+    // The player is an owned window, above the lock overlay of the main window: the recorded
+    // terminal text would stay readable, searchable and exportable behind the lock.
+    private void OnWorkspaceLockStateChanged()
+    {
+        if (_workspaceLock is not { IsWorkspaceLocked: true })
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(OnWorkspaceLockStateChanged);
+            return;
+        }
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        StopPlayback();
+
+        // Also hides the WebView2 child window.
+        PlayerRoot.Visibility = Visibility.Collapsed;
+        if (ResolveLockResponse(isWorkspaceLocked: true, _isPickerOpen) == LockResponse.CloseNow)
+        {
+            Close();
+        }
+        else
+        {
+            _closeAfterPicker = true;
+        }
+    }
+
+    /// <summary>
+    /// Shows one of the player's native file pickers. Returns false when nothing may be done with
+    /// the answer: cancelled, the player is gone, or the workspace locked while it was open, in
+    /// which case the player closes now.
+    /// </summary>
+    private bool ShowPicker(Microsoft.Win32.CommonDialog picker)
+    {
+        bool? accepted;
+        _isPickerOpen = true;
+        try
+        {
+            accepted = picker.ShowDialog(this);
+        }
+        finally
+        {
+            _isPickerOpen = false;
+        }
+
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (_closeAfterPicker || _workspaceLock is { IsWorkspaceLocked: true })
+        {
+            Close();
+            return false;
+        }
+
+        return accepted == true;
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        _workspaceLock = (Application.Current as App)?.Services?.GetService<WorkspaceLockService>();
+        if (_workspaceLock is not null)
+        {
+            _workspaceLock.LockStateChanged += OnWorkspaceLockStateChanged;
+
+            // A lock that fired before the window was loaded raised no event for it.
+            OnWorkspaceLockStateChanged();
+        }
+
         await InitializeWebViewAsync().ConfigureAwait(true);
 
         if (!_disposed && !string.IsNullOrWhiteSpace(_initialFilePath))
@@ -188,7 +284,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
             Filter = _localizer["CastPlayerFileFilter"],
             CheckFileExists = true
         };
-        if (dlg.ShowDialog(this) == true)
+        if (ShowPicker(dlg))
         {
             await LoadRecordingFileAsync(dlg.FileName).ConfigureAwait(true);
         }
@@ -427,7 +523,7 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
             FileName = $"session-transcript-{DateTime.UtcNow:yyyyMMdd-HHmm}.txt",
             DefaultExt = ".txt"
         };
-        if (dlg.ShowDialog(this) != true)
+        if (!ShowPicker(dlg))
         {
             return;
         }
@@ -826,6 +922,11 @@ public partial class AsciinemaPlayerDialog : Window, IDisposable
 
     protected override void OnClosed(EventArgs e)
     {
+        if (_workspaceLock is not null)
+        {
+            _workspaceLock.LockStateChanged -= OnWorkspaceLockStateChanged;
+        }
+
         Dispose();
         base.OnClosed(e);
     }
