@@ -31,6 +31,8 @@ namespace Heimdall.Core.Models;
 /// <see cref="IsToolAvailable"/> says whether another tool, by id, may be used right now; a view
 /// asks it before it offers an action that opens that tool. Null means every tool is available,
 /// which is what a context built outside the session manager gets.
+/// <see cref="IsSavedToolEntry"/> is true when the tool was opened from its own entry of the session
+/// tree: the entry is then the selection, so selecting a session cannot give it what it lacks.
 /// </summary>
 public sealed record ToolContext(
     string? TargetHost = null,
@@ -56,4 +58,5 @@ public sealed record ToolContext(
     Configuration.RemoteOs RemoteOs = Configuration.RemoteOs.Auto,
     Action<string>? InsertTextAction = null,
     string? InitialCommandText = null,
-    Func<string, bool>? IsToolAvailable = null);
+    Func<string, bool>? IsToolAvailable = null,
+    bool IsSavedToolEntry = false);

@@ -6988,6 +6988,8 @@
   "RecipeSessionTargetHost": "Se ejecuta contra {0} (sesi\u00f3n seleccionada)",
   "RecipeSessionTargetPort": "Se ejecuta contra el puerto {0} (sesi\u00f3n seleccionada)",
   "RecipeRunNoSession": "Esta receta necesita el host o el puerto de una sesi\u00f3n. Seleccione una sesi\u00f3n en el \u00e1rbol y vuelva a abrir esta herramienta.",
+  "RecipeSessionEntryNoHost": "Esta herramienta guardada no tiene host. Edite la entrada (Ctrl+E) para indicar uno y vuelva a abrirla.",
+  "RecipeSessionEntryNeedsPort": "Una herramienta guardada no proporciona ning\u00fan puerto. Seleccione una sesi\u00f3n en el \u00e1rbol y abra esta receta desde la pesta\u00f1a Herramientas.",
   "RecipeRunToolRemoved": "Esta receta ya no est\u00e1 importada, por lo que no se puede ejecutar.",
   "RecipeRunUnexpected": "La ejecuci\u00f3n fall\u00f3 de forma inesperada. No se inici\u00f3 nada.",
   "RecipeRunWorkFolderFailed": "No se pudo crear la carpeta de trabajo de esta ejecuci\u00f3n, por lo que no se inici\u00f3 nada.",

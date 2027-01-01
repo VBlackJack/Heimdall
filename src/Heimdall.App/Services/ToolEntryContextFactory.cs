@@ -41,7 +41,8 @@ internal static class ToolEntryContextFactory
 
         var context = new ToolContext(
             TargetHost: tool.RemoteServer,
-            Argument: tool.RemoteServer);
+            Argument: tool.RemoteServer,
+            IsSavedToolEntry: true);
         return EmbeddedSessionManager.WithSessionProfile(context, tool.SourceProfile)!;
     }
 
@@ -56,7 +57,8 @@ internal static class ToolEntryContextFactory
             DisplayName: profile.DisplayName,
             Username: profile.SshUsername ?? profile.RdpUsername,
             ConnectionType: profile.ConnectionType,
-            ProjectName: projectName);
+            ProjectName: projectName,
+            IsSavedToolEntry: true);
         return EmbeddedSessionManager.WithSessionProfile(context, profile)!;
     }
 }

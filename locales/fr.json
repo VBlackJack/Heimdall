@@ -6988,6 +6988,8 @@
   "RecipeSessionTargetHost": "S'ex\u00e9cute sur {0} (session s\u00e9lectionn\u00e9e)",
   "RecipeSessionTargetPort": "S'ex\u00e9cute sur le port {0} (session s\u00e9lectionn\u00e9e)",
   "RecipeRunNoSession": "Cette recette a besoin de l'h\u00f4te ou du port d'une session. S\u00e9lectionnez une session dans l'arborescence, puis rouvrez cet outil.",
+  "RecipeSessionEntryNoHost": "Cet outil enregistr\u00e9 n'a pas d'h\u00f4te. Modifiez l'entr\u00e9e (Ctrl+E) pour lui en donner un, puis rouvrez-le.",
+  "RecipeSessionEntryNeedsPort": "Un outil enregistr\u00e9 ne fournit aucun port. S\u00e9lectionnez une session dans l'arborescence, puis ouvrez cette recette depuis l'onglet Outils.",
   "RecipeRunToolRemoved": "Cette recette n'est plus import\u00e9e, elle ne peut donc pas s'ex\u00e9cuter.",
   "RecipeRunUnexpected": "L'ex\u00e9cution a \u00e9chou\u00e9 de mani\u00e8re inattendue. Rien n'a \u00e9t\u00e9 lanc\u00e9.",
   "RecipeRunWorkFolderFailed": "Le dossier de travail de cette ex\u00e9cution n'a pas pu \u00eatre cr\u00e9\u00e9, rien n'a donc \u00e9t\u00e9 lanc\u00e9.",

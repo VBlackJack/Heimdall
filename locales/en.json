@@ -6988,6 +6988,8 @@
   "RecipeSessionTargetHost": "Runs against {0} (selected session)",
   "RecipeSessionTargetPort": "Runs against port {0} (selected session)",
   "RecipeRunNoSession": "This recipe needs the host or the port of a session. Select a session in the tree, then open this tool again.",
+  "RecipeSessionEntryNoHost": "This saved tool has no host. Edit the entry (Ctrl+E) to give it one, then open it again.",
+  "RecipeSessionEntryNeedsPort": "A saved tool entry gives no port. Select a session in the tree, then open this recipe from the Tools tab.",
   "RecipeRunToolRemoved": "This recipe is no longer imported, so it cannot run.",
   "RecipeRunUnexpected": "The run failed unexpectedly. Nothing was started.",
   "RecipeRunWorkFolderFailed": "The working folder for this run could not be created, so nothing was started.",
