@@ -48,7 +48,14 @@ let term = null;
 let keyHandler = null;
 const markers = [];
 const decorations = [];
+// The row height of the stand-in screen a decoration is rendered in.
+const cellHeightPixels = 9;
 const scrolls = [];
+// The #terminal element, and the sizes the fit and the screen report once a pane is given.
+const paneElement = stub();
+const cellWidthPixels = 8;
+const leftPaddingPixels = 4;
+let paneCapacity;
 // The page reads Date.now; the first clock step freezes it, later ones move it.
 const realNow = Date.now;
 let frozenAt = null;
@@ -62,6 +69,9 @@ globalThis.addEventListener = () => {};
 globalThis.matchMedia = () => ({ matches: false });
 globalThis.ResizeObserver = class { observe() {} };
 globalThis.document = stub();
+const anyElement = document.getElementById;
+document.getElementById = (id) => (id === 'terminal' ? paneElement : anyElement(id));
+globalThis.getComputedStyle = () => ({ paddingLeft: leftPaddingPixels + 'px', paddingRight: leftPaddingPixels + 'px' });
 // No web fonts here: the stand-in would answer with a promise that never settles.
 document.fonts = undefined;
 globalThis.chrome = {
@@ -97,7 +107,11 @@ globalThis.Terminal = class extends XtermTerminal {
         const record = { line: options.marker.line, style: {}, disposed: false };
         decorations.push(record);
         return {
-            onRender: (render) => render({ style: record.style }),
+            // xterm puts a decoration in a container inside the screen element.
+            onRender: (render) => render({
+                style: record.style,
+                parentElement: { parentElement: { offsetHeight: this.rows * cellHeightPixels } }
+            }),
             dispose: () => { record.disposed = true; }
         };
     }
@@ -106,7 +120,7 @@ globalThis.Terminal = class extends XtermTerminal {
         super.write(data, callback);
     }
 };
-globalThis.FitAddon = { FitAddon: class { fit() {} proposeDimensions() { return undefined; } } };
+globalThis.FitAddon = { FitAddon: class { fit() {} proposeDimensions() { return paneCapacity; } } };
 globalThis.WebglAddon = { WebglAddon: class { constructor() { throw new Error('no WebGL'); } } };
 vm.runInThisContext(scripts[scripts.length - 1]);
 
@@ -116,6 +130,26 @@ function send(message) {
     } catch (error) {
         errors.push(String(error.message));
     }
+}
+
+// Gives the page a pane too small for any held grid, with a screen that can be measured.
+function showPane(pane) {
+    paneCapacity = { cols: 1, rows: 1 };
+    paneElement.scrollLeft = 0;
+    paneElement.scrollTop = 0;
+    paneElement.clientWidth = pane.clientWidth;
+    paneElement.clientHeight = pane.clientHeight;
+    const screen = {
+        offsetLeft: leftPaddingPixels,
+        offsetTop: leftPaddingPixels,
+        get offsetWidth() { return term.cols * cellWidthPixels; },
+        get offsetHeight() { return term.rows * cellHeightPixels; }
+    };
+    const viewport = { offsetWidth: 0, clientWidth: 0 };
+    Object.defineProperty(term, 'element', {
+        configurable: true,
+        value: { style: {}, querySelector: (selector) => (selector === '.xterm-screen' ? screen : viewport) }
+    });
 }
 
 // Waits until xterm has parsed everything, including what the page still held back.
@@ -144,6 +178,8 @@ async function run() {
             if (frozenAt === null) { frozenAt = realNow(); }
             const now = frozenAt + step.clock;
             Date.now = () => now;
+        } else if (step.pane !== undefined) {
+            showPane(step.pane);
         } else if (step.key !== undefined) {
             keyHandler({
                 type: 'keydown', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false,
@@ -174,7 +210,8 @@ async function run() {
         liveMarkers: markers.filter((marker) => !marker.isDisposed).length,
         decorations: decorations.slice(-20),
         decorationCount: decorations.length,
-        scrolls: scrolls
+        scrolls: scrolls,
+        paneScrollLeft: paneCapacity ? paneElement.scrollLeft : null
     }));
     process.exit(0);
 }

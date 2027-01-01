@@ -379,6 +379,8 @@
             var failureMarkColor = '#FF5555';
             var successMarkWidthPixels = 2;
             var failureMarkWidthPixels = 4;
+            // How far left of column 0 a bar starts: the .xterm left padding, which no bar may exceed.
+            var promptMarkGutterPixels = 4;
             // Bytes handed to String.fromCharCode at once when encoding a buffer reply.
             var base64ChunkBytes = 32 * 1024;
             // keyCode of the M key, the key of the host's masked-copy chord (Ctrl+Shift+M).
@@ -701,7 +703,15 @@
                 if (mark.decoration) {
                     mark.decoration.onRender(function (element) {
                         element.style.boxSizing = 'border-box';
+                        // The decoration sits on column 0: the bar goes into the padding beside it.
+                        element.style.marginLeft = -promptMarkGutterPixels + 'px';
                         element.style.borderLeft = width + 'px solid ' + color;
+                        // xterm sizes a decoration when it creates it and only moves it afterwards:
+                        // without this a zoom or a held grid leaves the bar taller or shorter than its row.
+                        var screenElement = element.parentElement && element.parentElement.parentElement;
+                        if (screenElement && screenElement.offsetHeight > 0) {
+                            element.style.height = (screenElement.offsetHeight / term.rows) + 'px';
+                        }
                         element.style.pointerEvents = 'none';
                     });
                 }
@@ -952,7 +962,8 @@
                 }
             }
 
-            // Scrolls the pane so that the cursor cell is visible.
+            // Scrolls the pane so that the cursor cell is visible. A cursor that fits in the view
+            // from the start of its row shows it from there, with the gutter of the prompt bars.
             function keepCursorInView() {
                 var screenElement = term.element.querySelector('.xterm-screen');
                 if (!screenElement || !term.cols || !term.rows) {
@@ -965,7 +976,9 @@
                 var top = screenElement.offsetTop + cursor.cursorY * cellHeight;
                 var right = left + cellWidth;
                 var bottom = top + cellHeight;
-                if (left < terminalElement.scrollLeft) {
+                if (right <= terminalElement.clientWidth) {
+                    terminalElement.scrollLeft = 0;
+                } else if (left < terminalElement.scrollLeft) {
                     terminalElement.scrollLeft = left;
                 } else if (right > terminalElement.scrollLeft + terminalElement.clientWidth) {
                     terminalElement.scrollLeft = right - terminalElement.clientWidth;

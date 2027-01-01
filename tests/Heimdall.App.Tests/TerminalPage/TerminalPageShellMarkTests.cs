@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Heimdall.App.Views;
 
 namespace Heimdall.App.Tests.TerminalPage;
@@ -280,6 +282,72 @@ public sealed class TerminalPageShellMarkTests
         Assert.StartsWith("2px solid #", success, StringComparison.Ordinal);
         Assert.StartsWith("4px solid #", failure, StringComparison.Ordinal);
         Assert.NotEqual(success[3..], failure[3..]);
+    }
+
+    [NodeFact]
+    public void ThePromptBars_SitInTheLeftPadding_AndCoverNoCharacter()
+    {
+        string page = EmbeddedSshView.BuildReadOnlyTerminalHtml(null, null);
+        Match rule = Regex.Match(page, @"^\s*\.xterm \{[^}]*?padding:\s*(\d+)px;", RegexOptions.Multiline);
+        Assert.True(rule.Success, "The page no longer pads the terminal.");
+        int padding = int.Parse(rule.Groups[1].Value, CultureInfo.InvariantCulture);
+
+        TerminalPageResult result = Run(Data(Command("a", "x\r\n", Succeeded) + Command("b", "y\r\n", Failed)));
+
+        Assert.Equal(2, result.DecorationCount);
+        foreach (TerminalPageDecoration decoration in result.Decorations)
+        {
+            // The decoration starts on column 0: only a bar wholly left of it covers nothing.
+            Assert.Equal($"-{padding}px", decoration.Style.GetValueOrDefault("marginLeft"));
+            int width = int.Parse(decoration.Style["borderLeft"].Split("px")[0], CultureInfo.InvariantCulture);
+            Assert.InRange(width, 1, padding);
+        }
+    }
+
+    [NodeFact]
+    public void ThePromptBar_IsAsTallAsARowIsNow()
+    {
+        TerminalPageResult result = Run(Data(Command("a", "x\r\n", Succeeded)));
+
+        // xterm sizes a decoration once; the font shrinks and grows afterwards. 9 px is the harness row.
+        Assert.Equal("9px", Assert.Single(result.Decorations).Style.GetValueOrDefault("height"));
+    }
+
+    [NodeFact]
+    public void AHeldPaneScrolledBackToColumnZero_ShowsTheGutterOfTheBars()
+    {
+        // 80 columns of 8 px in a 200 px pane: the end of a long line scrolls the pane right.
+        object pane = new { pane = new { clientWidth = 200, clientHeight = 1000 } };
+        string longLine = new('x', 60);
+
+        TerminalPageResult scrolled = Run(pane, Host("hold-grid:80,24"), Data(longLine));
+        TerminalPageResult back = Run(pane, Host("hold-grid:80,24"), Data(longLine), new { drain = true }, Data("\r"));
+
+        Assert.Empty(back.Errors);
+        Assert.True(scrolled.PaneScrollLeft > 0, "The long line did not scroll the pane.");
+        // Column 0 starts at the left padding: scrolled there, the bars left of it are hidden.
+        Assert.Equal(0, back.PaneScrollLeft);
+    }
+
+    [NodeFact]
+    public void APromptArrivingWithTheLineBreak_ScrollsTheHeldPaneBackToTheBars()
+    {
+        object pane = new { pane = new { clientWidth = 200, clientHeight = 1000 } };
+
+        // One write leaves the cursor after the prompt, never on column 0. The shorter line
+        // scrolls the pane less than the width of the prompt, the longer one more.
+        foreach (int length in new[] { 26, 60 })
+        {
+            TerminalPageResult result = Run(
+                pane,
+                Host("hold-grid:80,24"),
+                Data(new string('x', length)),
+                new { drain = true },
+                Data("\r\n" + Prompt));
+
+            Assert.Empty(result.Errors);
+            Assert.Equal(0, result.PaneScrollLeft);
+        }
     }
 
     [NodeFact]
