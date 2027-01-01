@@ -705,24 +705,7 @@ public partial class App : System.Windows.Application
                 ShowUnsealedStores(vaultStores.UnsealedStoreNameKeys);
             }
 
-            CommandLibraryState libraryState = _serviceProvider.GetRequiredService<CommandLibraryState>();
-            if (libraryState.IsUnavailable)
-            {
-                // The library could not be opened: say so, and let no sync write into it.
-                if (_mainViewModel is not null)
-                {
-                    _mainViewModel.StatusText = localization[CommandLibraryState.UnavailableMessageKey];
-                }
-            }
-            else
-            {
-                // After the unlock gate, so a Git token held by the vault can be read.
-                _ = RunStartupGitSyncAsync(
-                    settings,
-                    _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.ISettingsService>(),
-                    _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.IGitSyncService>(),
-                    localization);
-            }
+            StartCommandLibrarySync(settings, localization);
         }
         catch (Exception ex)
         {
@@ -740,6 +723,31 @@ public partial class App : System.Windows.Application
             ShowUnhandledException(ex);
             Shutdown(StartupFailureExitCode);
         }
+    }
+
+    /// <summary>
+    /// Starts the startup sync of the command library, or, when the library could not be opened,
+    /// says so on the status line and lets no sync write into it.
+    /// </summary>
+    private void StartCommandLibrarySync(AppSettings settings, LocalizationManager localization)
+    {
+        CommandLibraryState libraryState = _serviceProvider!.GetRequiredService<CommandLibraryState>();
+        if (libraryState.IsUnavailable)
+        {
+            if (_mainViewModel is not null)
+            {
+                _mainViewModel.StatusText = localization[CommandLibraryState.UnavailableMessageKey];
+            }
+
+            return;
+        }
+
+        // After the unlock gate, so a Git token held by the vault can be read.
+        _ = RunStartupGitSyncAsync(
+            settings,
+            _serviceProvider!.GetRequiredService<TwinShell.Core.Interfaces.ISettingsService>(),
+            _serviceProvider!.GetRequiredService<TwinShell.Core.Interfaces.IGitSyncService>(),
+            localization);
     }
 
     /// <summary>

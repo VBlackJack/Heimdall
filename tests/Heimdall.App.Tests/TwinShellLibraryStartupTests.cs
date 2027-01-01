@@ -126,28 +126,40 @@ public sealed class TwinShellLibraryStartupTests : IDisposable
     [Fact]
     public void StartupParsesTheHashedBytes()
     {
-        string source = ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
-            ViewSource.RepoRoot(), "src", "Heimdall.App", "Services", "TwinShellBootstrapper.cs")));
+        string logic = Logic(
+            "public static async Task InitializeAsync(IServiceProvider services)",
+            "src", "Heimdall.App", "Services", "TwinShellBootstrapper.cs");
 
-        Assert.Contains("ReadSeedActionsAsync(jsonFiles, bodies)", source, StringComparison.Ordinal);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(
+            logic, "var validActions = await ReadSeedActionsAsync(jsonFiles, bodies);"));
     }
 
     [Fact]
     public void StartupSkipsTheGitSyncAndSaysWhy_WhenTheLibraryIsUnavailable()
     {
-        string source = ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
-            ViewSource.RepoRoot(), "src", "Heimdall.App", "App.xaml.cs")));
+        string logic = Logic(
+            "private void StartCommandLibrarySync(", "src", "Heimdall.App", "App.xaml.cs");
 
-        int gate = source.IndexOf("if (libraryState.IsUnavailable)", StringComparison.Ordinal);
-        int status = source.IndexOf(
-            "_mainViewModel.StatusText = localization[CommandLibraryState.UnavailableMessageKey]",
-            Math.Max(gate, 0),
-            StringComparison.Ordinal);
-        int otherwise = source.IndexOf("else", Math.Max(status, 0), StringComparison.Ordinal);
-        int sync = source.IndexOf("_ = RunStartupGitSyncAsync(", Math.Max(otherwise, 0), StringComparison.Ordinal);
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(
+            logic,
+            """
+            if (libraryState.IsUnavailable)
+                    {
+                        if (_mainViewModel is not null)
+                        {
+                            _mainViewModel.StatusText = localization[CommandLibraryState.UnavailableMessageKey];
+                        }
 
-        Assert.True(gate >= 0 && status > gate && otherwise > status && sync > otherwise);
+                        return;
+                    }
+            """.ReplaceLineEndings("\n")));
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(logic, "_ = RunStartupGitSyncAsync("));
     }
+
+    private static string Logic(string signature, params string[] path) => ViewSource.HandlerBody(
+        ViewSource.WithoutCommentsAndLiterals(
+            File.ReadAllText(Path.Combine([ViewSource.RepoRoot(), .. path])).ReplaceLineEndings("\n")),
+        signature);
 
     private static ServiceProvider Provider(string database)
     {
