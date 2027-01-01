@@ -160,11 +160,6 @@ if ($Version) {
         exit 1
     }
     $buildNumber = $Version
-    if ($Version -match '\d{4}\.\d{4}(\d{2})$') {
-        $sequence = [int]$Matches[1]
-    } else {
-        $sequence = 1
-    }
 } else {
     # Auto-increment: find highest existing build number for today
     $allDistDirs = @(
@@ -204,8 +199,7 @@ if ($Version) {
     $buildNumber = "{0}{1:D2}" -f $datePrefix, $sequence
 }
 
-$assemblyDate = $buildNumber.Substring(5, 4)
-$assemblyVer = "1.0.${assemblyDate}.$sequence"
+$assemblyVer = ConvertTo-AssemblyVersion -BuildNumber $buildNumber
 # The MSI compares only three fields and caps them, so it gets a form of its own that
 # keeps the year and the sequence. See ConvertTo-MsiProductVersion.
 $msiVersion = ConvertTo-MsiProductVersion -BuildNumber $buildNumber

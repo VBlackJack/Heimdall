@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-    Tests the MSI ProductVersion derivation (ConvertTo-MsiProductVersion in
-    scripts/BuildVersioning.ps1).
+    Tests the two versions derived from the build number: the MSI ProductVersion
+    (ConvertTo-MsiProductVersion) and the assembly/file version
+    (ConvertTo-AssemblyVersion), both in scripts/BuildVersioning.ps1.
 
 .DESCRIPTION
     Windows Installer compares the first three fields of ProductVersion and caps
@@ -22,6 +23,17 @@
                                                                         is wired in,
                                                                         not merely
                                                                         correct.
+      6. The assembly version, over all four fields                    -> strictly
+                                                                        increasing,
+                                                                        within 0..65534,
+                                                                        bad numbers
+                                                                        refused, and
+                                                                        wired into
+                                                                        Build.ps1.
+
+    Windows Installer also compares the file version of Heimdall.exe and Heimdall.dll
+    and does not install a component over a strictly higher one, so that version must
+    never go down from one release to the next, not even across a new year.
 
     Exits non-zero if any expectation fails.
 
@@ -109,10 +121,53 @@ Assert-True (@($wixVersionLines | Where-Object { $_ -match 'AppVersion=\$msiVers
 Assert-True (@($buildLines | Where-Object { $_ -match '\$msiVersion\s*=\s*ConvertTo-MsiProductVersion' }).Count -eq 1) `
     'Build.ps1 derives the MSI version through ConvertTo-MsiProductVersion'
 
+# 6. Assembly/file version. Windows Installer compares the file versions of Heimdall.exe
+# and Heimdall.dll over all four fields, so Compare-MsiVersion (three) is not used here.
+$assemblyOrdered = @('2026.102701', '2026.102702', '2026.102801', '2026.123102', '2026.123199',
+    '2027.010101', '2027.010102', '2027.123199', '2028.010101')
+$assemblyVersions = @($assemblyOrdered | ForEach-Object { ConvertTo-AssemblyVersion -BuildNumber $_ })
+for ($i = 0; $i -lt $assemblyOrdered.Count; $i++) {
+    Write-Host ("      {0} -> {1}" -f $assemblyOrdered[$i], $assemblyVersions[$i]) -ForegroundColor DarkGray
+}
+for ($i = 1; $i -lt $assemblyVersions.Count; $i++) {
+    Assert-True ([version]$assemblyVersions[$i] -gt [version]$assemblyVersions[$i - 1]) `
+        "file version of $($assemblyOrdered[$i]) ($($assemblyVersions[$i])) is above $($assemblyOrdered[$i - 1]) ($($assemblyVersions[$i - 1]))"
+}
+$examples = [ordered]@{
+    '2026.123102' = '1.0.1231.2'
+    '2027.010101' = '1.1.0101.1'
+    '2028.010101' = '1.2.0101.1'
+}
+foreach ($buildNumber in $examples.Keys) {
+    $actual = ConvertTo-AssemblyVersion -BuildNumber $buildNumber
+    Assert-True ($actual -eq $examples[$buildNumber]) "v$buildNumber gives file version $($examples[$buildNumber]) (got $actual)"
+}
+foreach ($buildNumber in ($assemblyOrdered + @('2026.010101', '9999.123199'))) {
+    $fields = @((ConvertTo-AssemblyVersion -BuildNumber $buildNumber).Split('.') | ForEach-Object { [int]$_ })
+    $inRange = $fields.Count -eq 4
+    foreach ($field in $fields) {
+        if ($field -lt 0 -or $field -gt 65534) { $inRange = $false }
+    }
+    Assert-True $inRange "$buildNumber gives four fields within 0..65534 ($($fields -join '.'))"
+}
+# The message must name the build number: a missing function would throw too.
+foreach ($bad in @('2026.1027', '1.0.1027.2', '2025.123101', '2026.132701', '2026.100001', '2026.102700', '2026.1027100')) {
+    $message = ''
+    try { $null = ConvertTo-AssemblyVersion -BuildNumber $bad } catch { $message = $_.Exception.Message }
+    Assert-True ($message.Contains("'$bad'")) "file version: '$bad' is refused ($message)"
+}
+
+Assert-True (@($buildLines | Where-Object { $_ -match '\$assemblyVer\s*=\s*ConvertTo-AssemblyVersion -BuildNumber \$buildNumber' }).Count -eq 1) `
+    'Build.ps1 derives the assembly version through ConvertTo-AssemblyVersion'
+Assert-True (@($buildLines | Where-Object { $_ -match '\$assemblyVer\s*=' }).Count -eq 1) `
+    'Build.ps1 assigns the assembly version once'
+Assert-True (@($buildLines | Where-Object { $_ -match '=\s*"1\.0\.\$' }).Count -eq 0) `
+    'Build.ps1 has no literal "1.0.$..." version assignment left'
+
 if ($failures -gt 0) {
     Write-Host "FAILED: $failures expectation(s)" -ForegroundColor Red
     exit 1
 }
 
-Write-Host 'PASSED: the MSI ProductVersion carries the year and the sequence, in order and within limits.' -ForegroundColor Green
+Write-Host 'PASSED: the MSI ProductVersion and the assembly version carry the year and the sequence, in order and within limits.' -ForegroundColor Green
 exit 0

@@ -5,11 +5,11 @@
 
 .DESCRIPTION
     Dot-source this file to get Get-StampedAppProjectText, Update-AppProjectVersion,
-    Get-VersionOverrideArgs, Test-LeavesProjectFileUntouched and
-    ConvertTo-MsiProductVersion.
+    Get-VersionOverrideArgs, Test-LeavesProjectFileUntouched,
+    ConvertTo-MsiProductVersion and ConvertTo-AssemblyVersion.
 
     Build.ps1 stamps two values into src/Heimdall.App/Heimdall.App.csproj:
-    <Version>, the Win32-compatible 1.0.MMDD.xx assembly version, and
+    <Version>, the assembly version (see ConvertTo-AssemblyVersion), and
     <InformationalVersion>, the YYYY.MMDDxx build number the UI displays.
 
     On the real publish path that write is the point: it is what the release
@@ -42,10 +42,13 @@
     Known and accepted consequence, also measured: an MSBuild global property
     flows into ProjectReference builds, so a dry run stamps the satellite
     assemblies (Heimdall.Core, TwinShell.Core, ...) with the app version, where
-    a real run leaves them at their own default. Nothing reads those values -
-    the installers take the version from Build.ps1 variables and the app reads
-    its own AssemblyInformationalVersion - so the overrides are deliberately
-    passed on the dry-run path only, leaving the real publish output unchanged.
+    a real run leaves them at their own default. The installers take their
+    version from Build.ps1 variables and the app reads its own
+    AssemblyInformationalVersion, but Windows Installer does compare file
+    versions: a dry-run MSI stamps the satellite assemblies with a higher
+    version than a real release does, so a dry-run MSI must be uninstalled
+    before a real one is installed. The overrides are deliberately passed on
+    the dry-run path only, leaving the real publish output unchanged.
 
 .NOTES
     Copyright 2026 Julien Bombled
@@ -181,13 +184,52 @@ function Test-LeavesProjectFileUntouched {
 # Windows Installer limits on ProductVersion: major and minor are bytes, build is a
 # 16-bit word, and only these three fields are compared on upgrade.
 $script:MsiMaxMajor = 255
-$script:MsiMaxMinor = 255
 $script:MsiMaxBuild = 65535
 # The MSI major is the year minus this base, so it fits a byte until 2255.
 $script:MsiYearBase = 2000
+# The release sequence is two digits in the build number.
+$script:BuildMaxSequence = 99
 # The build field is DD * this factor + the release sequence, so the sequence
-# (two digits in the build number) never overflows into the day.
-$script:MsiDayFactor = 100
+# never overflows into the day.
+$script:MsiDayFactor = $script:BuildMaxSequence + 1
+
+# The assembly version is <major>.<year - base>.<MMDD>.<sequence>. The field limit
+# is the one the C# compiler accepts.
+$script:AssemblyMajor = 1
+$script:AssemblyBaseYear = 2026
+$script:AssemblyMaxField = 65534
+
+# Internal helper, not meant for callers: the one place that parses and validates a build number.
+function ConvertFrom-BuildNumber {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuildNumber
+    )
+
+    if ($BuildNumber -notmatch '^(\d{4})\.(\d{2})(\d{2})(\d{2})$') {
+        throw "Build number '$BuildNumber' is not in the YYYY.MMDDxx form."
+    }
+
+    $parts = [pscustomobject]@{
+        Year     = [int]$Matches[1]
+        Month    = [int]$Matches[2]
+        Day      = [int]$Matches[3]
+        Sequence = [int]$Matches[4]
+    }
+
+    if ($parts.Month -lt 1 -or $parts.Month -gt 12) {
+        throw "Build number '$BuildNumber' has month $($parts.Month), outside 1..12."
+    }
+    if ($parts.Day -lt 1 -or $parts.Day -gt 31) {
+        throw "Build number '$BuildNumber' has day $($parts.Day), outside 1..31."
+    }
+    if ($parts.Sequence -lt 1 -or $parts.Sequence -gt $script:BuildMaxSequence) {
+        throw "Build number '$BuildNumber' has release sequence $($parts.Sequence), outside 1..$($script:BuildMaxSequence)."
+    }
+
+    return $parts
+}
 
 function ConvertTo-MsiProductVersion {
     <#
@@ -203,8 +245,8 @@ function ConvertTo-MsiProductVersion {
         The result is <yy>.<M>.<DD*100+xx>: 2026.102702 -> 26.10.2702. Every field
         is within the Windows Installer limits, the order of the triples is the
         order of the build numbers, and any value is above the legacy 1.0.x.y form
-        so an upgrade from an older MSI still applies. The assembly version is
-        unchanged; nothing compares it.
+        so an upgrade from an older MSI still applies. The file versions inside the
+        MSI are compared too: see ConvertTo-AssemblyVersion.
     .OUTPUTS
         The ProductVersion string. Throws on a build number it cannot map.
     #>
@@ -214,33 +256,51 @@ function ConvertTo-MsiProductVersion {
         [string]$BuildNumber
     )
 
-    if ($BuildNumber -notmatch '^(\d{4})\.(\d{2})(\d{2})(\d{2})$') {
-        throw "Build number '$BuildNumber' is not in the YYYY.MMDDxx form."
-    }
+    $parts = ConvertFrom-BuildNumber -BuildNumber $BuildNumber
 
-    $year = [int]$Matches[1]
-    $month = [int]$Matches[2]
-    $day = [int]$Matches[3]
-    $sequence = [int]$Matches[4]
-
-    $major = $year - $script:MsiYearBase
-    $build = $day * $script:MsiDayFactor + $sequence
+    $major = $parts.Year - $script:MsiYearBase
+    $build = $parts.Day * $script:MsiDayFactor + $parts.Sequence
 
     if ($major -lt 1 -or $major -gt $script:MsiMaxMajor) {
         throw "Build number '$BuildNumber' gives an MSI major version $major outside 1..$($script:MsiMaxMajor)."
-    }
-    if ($month -lt 1 -or $month -gt 12 -or $month -gt $script:MsiMaxMinor) {
-        throw "Build number '$BuildNumber' has month $month, outside 1..12."
-    }
-    if ($day -lt 1 -or $day -gt 31) {
-        throw "Build number '$BuildNumber' has day $day, outside 1..31."
-    }
-    if ($sequence -lt 1 -or $sequence -ge $script:MsiDayFactor) {
-        throw "Build number '$BuildNumber' has release sequence $sequence, outside 1..$($script:MsiDayFactor - 1)."
     }
     if ($build -gt $script:MsiMaxBuild) {
         throw "Build number '$BuildNumber' gives an MSI build field $build above $($script:MsiMaxBuild)."
     }
 
-    return "{0}.{1}.{2}" -f $major, $month, $build
+    return "{0}.{1}.{2}" -f $major, $parts.Month, $build
+}
+
+function ConvertTo-AssemblyVersion {
+    <#
+    .SYNOPSIS
+        Derives the assembly and file version from a YYYY.MMDDxx build number.
+    .DESCRIPTION
+        Windows Installer compares the file version of Heimdall.exe and
+        Heimdall.dll: a component whose key file on disk has a strictly higher
+        version is not installed. That is decided before MajorUpgrade removes the
+        old product, so a file version that goes down leaves an upgraded machine
+        without those two files. The former 1.0.<MMDD>.<xx> had no year and went
+        down at every new year (1.0.1231.2 then 1.0.0101.1).
+
+        The result is 1.<year - 2026>.<MMDD>.<xx>: 2026.123102 -> 1.0.1231.2,
+        2027.010101 -> 1.1.0101.1. The order of the four fields is the order of
+        the build numbers.
+    .OUTPUTS
+        The version string. Throws on a build number it cannot map.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$BuildNumber
+    )
+
+    $parts = ConvertFrom-BuildNumber -BuildNumber $BuildNumber
+    $minor = $parts.Year - $script:AssemblyBaseYear
+
+    if ($minor -lt 0 -or $minor -gt $script:AssemblyMaxField) {
+        throw "Build number '$BuildNumber' has year $($parts.Year), but the assembly version counts years from $($script:AssemblyBaseYear) and cannot go below it."
+    }
+
+    return "{0}.{1}.{2:D2}{3:D2}.{4}" -f $script:AssemblyMajor, $minor, $parts.Month, $parts.Day, $parts.Sequence
 }

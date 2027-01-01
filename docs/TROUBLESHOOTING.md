@@ -339,7 +339,7 @@ Additional fixes:
 **Root Cause**: `<Version>2026.031614</Version>` - the segment `031614` exceeds the Win32 version field limit of 65535.
 
 **Solution**: Use separate version properties:
-- `<Version>1.0.MMDD.xx</Version>` for Win32 compatibility (AssemblyVersion)
+- `<Version>1.Y.MMDD.N</Version>` for Win32 compatibility (AssemblyVersion), `Y` being the year minus 2026
 - `<InformationalVersion>YYYY.MMDDxx</InformationalVersion>` for display
 
 **Files**: `Build.ps1`, `Heimdall.App.csproj`

@@ -4,7 +4,12 @@
   Build: wix build -d AppVersion=<MSI product version> -d SourceDir=<publish directory>
   AppVersion is <yy>.<M>.<DD*100+xx> from the YYYY.MMDDxx build number (2026.102702 ->
   26.10.2702, see ConvertTo-MsiProductVersion in scripts/BuildVersioning.ps1): Windows
-  Installer compares only three fields, so the assembly version 1.0.MMDD.xx lost the year.
+  Installer compares only three fields, so the former 1.0.MMDD.xx lost the year.
+  Windows Installer also compares the file version of Heimdall.exe and Heimdall.dll,
+  which therefore must never go down from one release to the next (see
+  ConvertTo-AssemblyVersion in the same script). The satellite assemblies have a constant
+  1.0.0.0: they are replaced only because the default MajorUpgrade schedule removes the
+  old product before InstallFiles.
          -o Heimdall.msi Product.wxs -ext WixToolset.UI.wixext
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"

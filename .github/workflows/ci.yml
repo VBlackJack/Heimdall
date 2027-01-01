@@ -118,10 +118,12 @@ jobs:
           # The script runs in a child scope, so its `exit 1` does not end this block.
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # Pure PowerShell. The MSI ProductVersion used to be 1.0.MMDD.xx: Windows
-      # Installer compares three fields, so the year was lost and the first 2027
-      # build would have been refused by MajorUpgrade as older.
-      - name: Check the MSI version increases with the build number
+      # Pure PowerShell. Covers both versions derived from the build number. The MSI
+      # ProductVersion used to be 1.0.MMDD.xx: Windows Installer compares three
+      # fields, so the year was lost and the first 2027 build would have been
+      # refused by MajorUpgrade as older. It also compares the file version of the
+      # executables, so the assembly version must carry the year too.
+      - name: Check the MSI and assembly versions increase with the build number
         shell: pwsh
         run: |
           ./scripts/Test-MsiProductVersion.ps1

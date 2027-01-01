@@ -111,9 +111,14 @@ MSBuild (`-p:Version`, `-p:InformationalVersion`) et laissent le fichier intact.
 
 `Heimdall.App.csproj` porte :
 
-- `<Version>1.0.MMDD.N</Version>`, `N` étant la séquence du jour sans zéro initial
-  (`1.0.1127.1`) ; le MSI reçoit sa propre ProductVersion dérivée du numéro de
-  build (`ConvertTo-MsiProductVersion` dans `scripts/BuildVersioning.ps1`)
+- `<Version>1.Y.MMDD.N</Version>`, `Y` étant l'année moins 2026 et `N` la séquence du
+  jour sans zéro initial (`1.0.1127.1` en 2026, `1.1.0101.1` en 2027). Cette valeur ne
+  doit jamais reculer : Windows Installer saute un fichier quand celui qui est installé
+  a une version plus haute, puis retire l'ancien produit, et une mise à jour par MSI se
+  terminerait sans `Heimdall.exe` (`ConvertTo-AssemblyVersion` dans
+  `scripts/BuildVersioning.ps1`)
+- le MSI reçoit sa propre ProductVersion dérivée du numéro de build
+  (`ConvertTo-MsiProductVersion` dans le même script)
 - `<InformationalVersion>YYYY.MMDDxx</InformationalVersion>`
 
 `Build.ps1` incrémente automatiquement `xx` en fonction des dossiers de
