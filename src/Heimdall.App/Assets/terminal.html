@@ -336,7 +336,7 @@
             var scrollbackLines = /*{{TERMINAL_SCROLLBACK}}*/;
             var highlightsEnabled = /*{{TERMINAL_HIGHLIGHTS}}*/;
             var highlightUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
-            var highlightAnsiSplit = /(\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
+            var highlightAnsiSplit = /(\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))/g;
             var highlightControlGuard = /\x1b\[\?|\x1b\[[0-9;]*[ABCDEFGHJKSTfsu]|\x1b[P_^X]/;
             var compiledHighlightRules = [];
             function compileHighlightRules(rules) {
@@ -410,6 +410,10 @@
             var sessionEndedMarked = 'marked';
             var sessionEndedText = /*{{TERMINAL_SESSION_ENDED_LITERAL}}*/;
             var sessionEndedColor = '\x1b[33m';
+            // Written where output was dropped under a flood.
+            var outputDroppedText = /*{{TERMINAL_OUTPUT_DROPPED_LITERAL}}*/;
+            // The paced output queue, set once the terminal exists.
+            var outputQueue = null;
             var searchMatches = [];
             var searchMatchIndex = -1;
             var searchCaseSensitive = false;
@@ -1181,6 +1185,7 @@
                 searchCountFormat = labels.countFormat;
                 searchInvalidRegexText = labels.invalidRegex;
                 sessionEndedText = labels.sessionEnded;
+                outputDroppedText = labels.outputDropped;
                 copiedIndicatorText = labels.copied;
                 if (copyIndicator.classList.contains('visible')) {
                     if (copyIndicator.textContent === copyFailedText) {
@@ -1403,13 +1408,15 @@
                     // The host writes its own marker, with the reason, when it has one; the
                     // page adds the generic line only when the host has not.
                     if (message.substring('session-ended:'.length) !== sessionEndedMarked) {
-                        term.write('\r\n' + sessionEndedColor + sessionEndedText + '\x1b[0m\r\n');
+                        outputQueue.write('\r\n' + sessionEndedColor + sessionEndedText + '\x1b[0m\r\n');
                     }
                     term.options.disableStdin = true;
                     // After the output already queued is parsed: the grid it was written to is the
                     // held one, and the release refits.
-                    term.write('', function () {
-                        releaseHeldGrid();
+                    outputQueue.after(function () {
+                        term.write('', function () {
+                            releaseHeldGrid();
+                        });
                     });
                     return;
                 }
@@ -1982,8 +1989,75 @@
                     return changed ? output : null;
                 }
 
+                // ── Text attributes the program has set ───────────────
+                // Kept across messages: a coloured block can arrive in pieces, and a highlight
+                // ends by restoring the default colour and intensity.
+                var programAttributes = new Set();
+                // An escape sequence the previous message ended inside.
+                var cutEscape = '';
+                var cutEscapeMaxChars = 256;
+                var lossyUtf8Decoder = new TextDecoder('utf-8');
+
+                function attributeSetBy(code) {
+                    if ((code >= 30 && code <= 38) || (code >= 90 && code <= 97)) return 'foreground';
+                    if ((code >= 40 && code <= 48) || (code >= 100 && code <= 107)) return 'background';
+                    return { 1: 'intensity', 2: 'intensity', 3: 'italic', 4: 'underline', 5: 'blink',
+                        6: 'blink', 7: 'inverse', 8: 'hidden', 9: 'strike', 21: 'underline' }[code];
+                }
+
+                function attributeClearedBy(code) {
+                    return { 22: 'intensity', 23: 'italic', 24: 'underline', 25: 'blink', 27: 'inverse',
+                        28: 'hidden', 29: 'strike', 39: 'foreground', 49: 'background' }[code];
+                }
+
+                function applySgr(parameters, attributes) {
+                    var parts = parameters.split(';');
+                    for (var i = 0; i < parts.length; i++) {
+                        var code = parts[i] === '' ? 0 : parseInt(parts[i], 10);
+                        if (code === 0) {
+                            attributes.clear();
+                        } else if (code === 4 && parts[i] === '4:0') {
+                            attributes.delete('underline');
+                        } else if (attributeClearedBy(code)) {
+                            attributes.delete(attributeClearedBy(code));
+                        } else if (attributeSetBy(code)) {
+                            attributes.add(attributeSetBy(code));
+                        }
+                        // The numbers after an extended colour are its value, not codes of their own.
+                        if ((code === 38 || code === 48 || code === 58) && parts[i].indexOf(':') < 0) {
+                            var colourForm = parseInt(parts[i + 1], 10);
+                            i += colourForm === 5 ? 2 : (colourForm === 2 ? 4 : 0);
+                        }
+                    }
+                }
+
+                // SGR, and the two resets (RIS, DECSTR).
+                function trackAttributes(text, attributes) {
+                    var sequences = /\x1b(?:\[([0-9;:]*)m|c|\[!p)/g;
+                    var found;
+                    while ((found = sequences.exec(text)) !== null) {
+                        applySgr(found[1] === undefined ? '0' : found[1], attributes);
+                    }
+                }
+
+                function forgetAttributes() {
+                    programAttributes.clear();
+                    cutEscape = '';
+                }
+
                 function applyTerminalHighlights(bytes) {
-                    if (!highlightsEnabled || compiledHighlightRules.length === 0 || !term || !term.buffer || term.buffer.active.type !== 'normal') {
+                    if (!highlightsEnabled) {
+                        forgetAttributes();
+                        return null;
+                    }
+                    var startsInsideEscape = cutEscape !== '';
+                    var scanned = cutEscape + lossyUtf8Decoder.decode(bytes);
+                    var tail = /\x1b(?:\[[0-9;:?]*[ -\/]*|\][^\x07\x1b]*)?$/.exec(scanned);
+                    cutEscape = tail && tail[0].length <= cutEscapeMaxChars ? tail[0] : '';
+                    var attributes = new Set(programAttributes);
+                    trackAttributes(scanned, programAttributes);
+
+                    if (startsInsideEscape || compiledHighlightRules.length === 0 || !term || !term.buffer || term.buffer.active.type !== 'normal') {
                         return null;
                     }
                     var decoded;
@@ -1996,7 +2070,6 @@
                         return null;
                     }
                     var segments = decoded.split(highlightAnsiSplit);
-                    var inColor = false;
                     var changed = false;
                     for (var i = 0; i < segments.length; i++) {
                         var segment = segments[i];
@@ -2004,18 +2077,14 @@
                             continue;
                         }
                         if (segment.charCodeAt(0) === 0x1b) {
-                            if (/^\x1b\[(?:0|39)?m$/.test(segment)) {
-                                inColor = false;
-                            } else if (/^\x1b\[[0-9;]*m$/.test(segment)) {
-                                inColor = true;
-                            }
+                            trackAttributes(segment, attributes);
                             continue;
                         }
                         if (segment.indexOf('\x1b') !== -1) {
                             // Unterminated or unknown escape sequence: never rewrite bytes.
                             return null;
                         }
-                        if (inColor) {
+                        if (attributes.size > 0) {
                             continue;
                         }
                         var replaced = highlightPlainSegment(segment);
@@ -2027,13 +2096,104 @@
                     return changed ? segments.join('') : null;
                 }
 
+                // ── Paced output ─────────────────────────────────────
+                // xterm.js throws output away once 50 MB wait to be parsed, and what it throws
+                // away is the newest: a hidden tab, whose timers are slowed, gets there at an
+                // ordinary rate. Only a few MB are handed to it at a time; the rest waits here,
+                // and past the cap the oldest is dropped. The host's transcript is fed before
+                // the page and loses nothing.
+                var outputPieceBytes = 256 * 1024;
+                var outputInFlightMaxBytes = 4 * 1024 * 1024;
+                var outputQueueMaxBytes = 16 * 1024 * 1024;
+                // Output ({ data }) and what must run once the output before it is handed over
+                // ({ task }), in order.
+                var waiting = [];
+                var waitingBytes = 0;
+                var inFlightBytes = 0;
+                var outputWasDropped = false;
+
+                function dropOldestOutput() {
+                    var index = 0;
+                    while (waitingBytes > outputQueueMaxBytes && index < waiting.length - 1) {
+                        if (waiting[index].task) {
+                            index++;
+                            continue;
+                        }
+                        waitingBytes -= waiting.splice(index, 1)[0].data.length;
+                        outputWasDropped = true;
+                    }
+                }
+
+                // Starts again after a line feed, with default attributes, and says what happened.
+                function resumeAfterDrop() {
+                    outputWasDropped = false;
+                    for (var i = 0; i < waiting.length; i++) {
+                        var data = waiting[i].data;
+                        var lineFeed = data ? data.indexOf(typeof data === 'string' ? '\n' : 10) : -1;
+                        if (lineFeed < 0) {
+                            continue;
+                        }
+                        waiting[i] = { data: data.slice(lineFeed + 1) };
+                        waitingBytes -= lineFeed + 1;
+                        for (var before = i - 1; before >= 0; before--) {
+                            if (!waiting[before].task) {
+                                waitingBytes -= waiting.splice(before, 1)[0].data.length;
+                            }
+                        }
+                        break;
+                    }
+                    forgetAttributes();
+                    // As bytes, and after CAN: ends a character or an escape sequence cut by the drop.
+                    term.write(new TextEncoder().encode(
+                        '\x18\x1b[0m\r\n' + sessionEndedColor + outputDroppedText + '\x1b[0m\r\n'));
+                }
+
+                function handOver(data) {
+                    var length = data.length;
+                    var highlighted = typeof data === 'string' ? null : applyTerminalHighlights(data);
+                    inFlightBytes += length;
+                    term.write(highlighted !== null ? highlighted : data, function () {
+                        inFlightBytes -= length;
+                        pumpOutput();
+                    });
+                }
+
+                function pumpOutput() {
+                    while (waiting.length > 0 && inFlightBytes < outputInFlightMaxBytes) {
+                        if (outputWasDropped) {
+                            resumeAfterDrop();
+                        }
+                        var next = waiting.shift();
+                        if (next.task) {
+                            next.task();
+                            continue;
+                        }
+                        waitingBytes -= next.data.length;
+                        handOver(next.data);
+                    }
+                }
+
+                outputQueue = {
+                    write: function (data) {
+                        for (var offset = 0; offset < data.length; offset += outputPieceBytes) {
+                            var piece = data.slice(offset, offset + outputPieceBytes);
+                            waiting.push({ data: piece });
+                            waitingBytes += piece.length;
+                        }
+                        pumpOutput();
+                        dropOldestOutput();
+                    },
+                    after: function (task) {
+                        waiting.push({ task: task });
+                        pumpOutput();
+                    }
+                };
+
                 window.writeTerminal = function (base64data) {
                     if (!term || !base64data) {
                         return;
                     }
-                    var rawBytes = base64ToBytes(base64data);
-                    var highlighted = applyTerminalHighlights(rawBytes);
-                    term.write(highlighted !== null ? highlighted : rawBytes);
+                    outputQueue.write(base64ToBytes(base64data));
                 };
 
                 ready = true;

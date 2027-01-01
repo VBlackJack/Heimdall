@@ -544,6 +544,85 @@ public sealed class SessionLogServiceTests : IDisposable
         CountOccurrences(ReadAllSharedText(path!), "reopen-line").Should().Be(1);
     }
 
+    // Output that arrives while a failing flush is still retrying must not overtake the batch
+    // that flush holds.
+    [Fact]
+    public async Task Flush_OutputArrivingDuringRetries_StaysBehindTheFailedBatch()
+    {
+        string root = NewTempDirectory();
+        var fault = new FaultInjectingStreamController(ExhaustedFlushAttempts);
+        using SessionLogService service = new(
+            root,
+            new SessionLogOptions(MaxFileBytes: 1024 * 1024, FlushIntervalMs: FastFlushIntervalMs),
+            NullLogger<SessionLogService>.Instance,
+            Localize,
+            fault.Open);
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        fault.OnFirstFailure = () => service.WriteOutput("s1", Encoding.UTF8.GetBytes("later-line\n"));
+        fault.ArmRemainingFailures(ExhaustedFlushAttempts);
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("earlier-line\n"));
+
+        await fault.AttemptsExhausted.WaitAsync(FaultWaitTimeout);
+        service.StopSession("s1");
+
+        string content = ReadAllSharedText(path!);
+        CountOccurrences(content, "earlier-line").Should().Be(1);
+        CountOccurrences(content, "later-line").Should().Be(1);
+        content.IndexOf("earlier-line", StringComparison.Ordinal)
+            .Should().BeLessThan(content.IndexOf("later-line", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Flush_FailureThatIsNotAnIoError_KeepsTheBatch()
+    {
+        string root = NewTempDirectory();
+        var fault = new FaultInjectingStreamController();
+        using SessionLogService service = new(
+            root,
+            new SessionLogOptions(MaxFileBytes: 1024 * 1024, FlushIntervalMs: FastFlushIntervalMs),
+            NullLogger<SessionLogService>.Instance,
+            Localize,
+            fault.Open);
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        TaskCompletionSource failed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        fault.Failure = () => new UnauthorizedAccessException("Simulated refusal");
+        fault.OnFirstFailure = () => failed.TrySetResult();
+        fault.ArmRemainingFailures(SingleInjectedFailure);
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("kept-line\n"));
+
+        await failed.Task.WaitAsync(FaultWaitTimeout);
+        service.StopSession("s1");
+
+        CountOccurrences(ReadAllSharedText(path!), "kept-line").Should().Be(1);
+    }
+
+    [Fact]
+    public void Flush_DroppedOutputMarker_FollowsTheOutputThatWasKept()
+    {
+        const int SmallFileBytes = 64;
+        string root = NewTempDirectory();
+        using SessionLogService service = CreateService(
+            root,
+            new SessionLogOptions(MaxFileBytes: SmallFileBytes * 16, FlushIntervalMs: ManualFlushIntervalMs));
+
+        string? path = service.StartSession(Context("s1", DateTime.UtcNow));
+        path.Should().NotBeNull();
+
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes("kept-line\n"));
+        service.WriteOutput("s1", Encoding.UTF8.GetBytes(new string('z', SmallFileBytes * 100)));
+        service.StopSession("s1");
+
+        string content = string.Concat(Directory.GetFiles(root).Order().Select(ReadAllSharedText));
+        content.IndexOf("kept-line", StringComparison.Ordinal).Should().BeGreaterThan(0)
+            .And.BeLessThan(content.IndexOf("SessionLogOutputDropped", StringComparison.Ordinal));
+    }
+
     private sealed class FaultInjectingStreamController
     {
         private readonly int _exhaustionThreshold;
@@ -561,6 +640,11 @@ public sealed class SessionLogServiceTests : IDisposable
         }
 
         public Task AttemptsExhausted => _attemptsExhausted.Task;
+
+        /// <summary>Run on the writing thread, once, as the first injected failure is raised.</summary>
+        public Action? OnFirstFailure { get; set; }
+
+        public Func<Exception> Failure { get; set; } = () => new IOException("Simulated disk write failure");
 
         public int TotalFailedWrites => Volatile.Read(ref _totalFailedWrites);
 
@@ -710,7 +794,10 @@ public sealed class SessionLogServiceTests : IDisposable
                 if (_failedOnWrite || _controller.ShouldFailWrite())
                 {
                     _failedOnWrite = true;
-                    throw new IOException("Simulated disk write failure");
+                    Action? first = _controller.OnFirstFailure;
+                    _controller.OnFirstFailure = null;
+                    first?.Invoke();
+                    throw _controller.Failure();
                 }
             }
         }

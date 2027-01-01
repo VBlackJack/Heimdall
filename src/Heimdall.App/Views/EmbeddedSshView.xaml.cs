@@ -323,6 +323,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             Core.Logging.FileLogger.Debug(
                 "EmbeddedSSH pending terminal output exceeded the pre-ready buffer limit; oldest buffered output was dropped."));
     private readonly TerminalOutputCoalescer _outputCoalescer;
+    private readonly Services.SshInputQueue _sshInput;
     private bool _holdOutputForReadyFlush;
     private int _outputCountersLogged;
     private long _dataChunksIn;
@@ -579,6 +580,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
     public EmbeddedSshView()
     {
+        _sshInput = new Services.SshInputQueue(OnSshInputLost);
         _outputCoalescer = new TerminalOutputCoalescer(
             action => BeginInvokeIfAvailable(action),
             PostDataMessage);
@@ -911,29 +913,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             _session.SecurityEventOccurred -= OnSessionSecurityEvent;
             _session.SessionForwardsChanged -= OnSessionForwardsChanged;
 
-            try
-            {
-                _session.Disconnect();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already cleaned up.
-            }
-            catch (Exception ex)
-            {
-                Core.Logging.FileLogger.Warn(
-                    $"EmbeddedSSH Disconnect during dispose failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
-            }
-
-            try
-            {
-                _session.Dispose();
-            }
-            catch (ObjectDisposedException)
-            {
-                // Already disposed by Disconnect path.
-            }
-
+            SshShellSession closing = _session;
+            CloseSshSession(() => DisconnectAndDispose(closing));
             _session = null;
         }
 
@@ -969,6 +950,32 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         LogOutputCounters();
 
         Core.Logging.FileLogger.Info("EmbeddedSSH Dispose completed");
+    }
+
+    private static void DisconnectAndDispose(SshShellSession session)
+    {
+        try
+        {
+            session.Disconnect();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already cleaned up.
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"EmbeddedSSH Disconnect during dispose failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+        }
+
+        try
+        {
+            session.Dispose();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed by Disconnect path.
+        }
     }
 
     private void OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -1024,7 +1031,8 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
             if (_session is not null)
             {
-                _session.Disconnect();
+                SshShellSession closing = _session;
+                CloseSshSession(closing.Disconnect);
             }
             else
             {
@@ -2362,7 +2370,23 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
         {
             if (_session is not null)
             {
-                _session.Resize(clampedColumns, clampedRows);
+                SshShellSession session = _session;
+                if (_sshInput.IsBusy)
+                {
+                    // A write that waits on the server holds the stream: resize after it.
+                    _sshInput.TryPost(
+                        () =>
+                        {
+                            TryTransportWrite(() => session.Resize(clampedColumns, clampedRows), "ssh");
+                            return true;
+                        },
+                        0,
+                        keptOnLoss: true);
+                }
+                else
+                {
+                    session.Resize(clampedColumns, clampedRows);
+                }
             }
             else
             {
@@ -2513,7 +2537,7 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 _shellSessionHasInput = true;
             }
 
-            TryTransportWrite(() => session.Write(data), "ssh");
+            PostSshInput(() => TryTransportWrite(() => session.Write(data), "ssh"), data.Length);
         }
         else
         {
@@ -2591,7 +2615,9 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
                 _shellSessionHasInput = true;
             }
 
-            TryTransportWrite(() => session.Write(text), "ssh");
+            PostSshInput(
+                () => TryTransportWrite(() => session.Write(text), "ssh"),
+                Encoding.UTF8.GetByteCount(text));
         }
         else
         {
@@ -2602,6 +2628,58 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
 
             _terminalSession?.Write(text);
         }
+    }
+
+    private void PostSshInput(Func<bool> send, int byteCount)
+    {
+        if (_sshInput.TryPost(send, byteCount))
+        {
+            return;
+        }
+
+        Core.Logging.FileLogger.Warn("EmbeddedSSH input refused: the server is not reading");
+        ShowInputNotSent();
+    }
+
+    // Input the queue had accepted was lost. A session that ended says so with its own marker.
+    private void OnSshInputLost() => BeginInvokeIfAvailable(() =>
+    {
+        if (!_disposed && _session is { IsConnected: true })
+        {
+            ShowInputNotSent();
+        }
+    });
+
+    private void ShowInputNotSent() =>
+        QueueOutput(Encoding.UTF8.GetBytes(
+            $"\r\n{TerminalHostMarkerColor}{L("SshTerminalInputNotSent")}{TerminalColorReset}\r\n"));
+
+    /// <summary>
+    /// Closes the SSH session. Behind a write that waits on the server, closing waits too, so it
+    /// is then done off the calling thread and what was still queued is dropped.
+    /// </summary>
+    private void CloseSshSession(Action close)
+    {
+        bool busy = _sshInput.IsBusy;
+        _sshInput.Clear();
+        if (!busy)
+        {
+            close();
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                close();
+            }
+            catch (Exception ex)
+            {
+                Core.Logging.FileLogger.Warn(
+                    $"EmbeddedSSH close behind a waiting write failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            }
+        });
     }
 
     private void MarkTerminalInput()
@@ -2686,6 +2764,12 @@ public partial class EmbeddedSshView : UserControl, IDisposable, ITerminalComman
             Environment.TickCount64,
             Volatile.Read(ref _lastTerminalInputMilliseconds),
             _keepAliveIntervalSeconds))
+        {
+            return;
+        }
+
+        // Input already waits for the server: a reset queued behind it would submit what it left.
+        if (_sshInput.IsBusy)
         {
             return;
         }

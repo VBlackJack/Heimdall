@@ -472,6 +472,9 @@ public sealed class SessionLogService : ISessionLogService
         private readonly StreamingAnsiStripper _stripper = new StreamingAnsiStripper();
         private readonly ConcurrentQueue<string> _queue = new();
 
+        // Owned by _ioLock: entries a failed flush could not write.
+        private readonly List<string> _uncommitted = [];
+
         private StreamWriter? _stream;
         private string _currentPath;
         private long _currentBytes;
@@ -659,24 +662,29 @@ public sealed class SessionLogService : ISessionLogService
         private void FlushLocked()
         {
             long dropped = Interlocked.Exchange(ref _droppedChars, 0);
-            if (_queue.IsEmpty && dropped == 0)
+            if (_uncommitted.Count == 0 && _queue.IsEmpty && dropped == 0)
             {
                 return;
             }
 
-            List<string> batch = [];
-            if (dropped > 0)
-            {
-                batch.Add(Environment.NewLine + string.Format(
-                    CultureInfo.InvariantCulture,
-                    _localize("SessionLogOutputDropped"),
-                    dropped) + Environment.NewLine);
-            }
-
+            // What an earlier flush could not write goes first, then what arrived since. Every
+            // entry of the batch stays counted in _pendingChars until it is committed.
+            List<string> batch = [.. _uncommitted];
+            _uncommitted.Clear();
             while (_queue.TryDequeue(out string? entry))
             {
                 batch.Add(entry);
-                Interlocked.Add(ref _pendingChars, -entry.Length);
+            }
+
+            // After the text that was kept: the output refused by a full buffer came after it.
+            if (dropped > 0)
+            {
+                string marker = Environment.NewLine + string.Format(
+                    CultureInfo.InvariantCulture,
+                    _localize("SessionLogOutputDropped"),
+                    dropped) + Environment.NewLine;
+                batch.Add(marker);
+                Interlocked.Add(ref _pendingChars, marker.Length);
             }
 
             // Delivery is at-least-once: with a real FileStream a retry can repeat lines that reached
@@ -704,6 +712,7 @@ public sealed class SessionLogService : ISessionLogService
                     }
 
                     _stream?.Flush();
+                    Release(batch, batch.Count);
                     return;
                 }
                 catch (IOException) when (attempt < RetryDelaysMs.Length)
@@ -711,26 +720,28 @@ public sealed class SessionLogService : ISessionLogService
                     DropBrokenStream();
                     Thread.Sleep(RetryDelaysMs[attempt]);
                 }
-                catch (IOException ex)
+                catch (Exception ex)
                 {
-                    // Persistent failure: preserve the uncommitted remainder for the next flush, within
-                    // the buffer cap, and emit a single diagnostic so the hot path is never crashed
-                    // or spammed. The broken handle is dropped so the next flush reopens the file
-                    // once the folder is back, instead of retrying a dead handle for good.
-                    for (int i = committed; i < batch.Count; i++)
-                    {
-                        Enqueue(batch[i]);
-                    }
-
+                    // Persistent failure, or one that is not transient: preserve the uncommitted
+                    // remainder for the next flush and emit a single diagnostic so the hot path is
+                    // never crashed or spammed. The broken handle is dropped so the next flush
+                    // reopens the file once the folder is back, instead of retrying a dead handle
+                    // for good.
+                    Release(batch, committed);
+                    _uncommitted.AddRange(batch.Skip(committed));
                     DropBrokenStream();
                     LogWriteErrorOnce(Core.Logging.ExceptionLogText.Describe(ex));
                     return;
                 }
-                catch
-                {
-                    // Output logging must never propagate; drop the batch rather than crash a session.
-                    return;
-                }
+            }
+        }
+
+        // Assumes _ioLock is held. The first entries of the batch are on disk: stop counting them.
+        private void Release(List<string> batch, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Interlocked.Add(ref _pendingChars, -batch[i].Length);
             }
         }
 
