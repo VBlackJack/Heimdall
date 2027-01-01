@@ -7639,7 +7639,7 @@
   "SshProxyPasswordLabel": "Proxy Password (optional)",
   "SshProxyClearStoredPassword": "Clear stored proxy password",
   "ServerDialogSshStartupCommandLabel": "Startup command (RemoteCommand)",
-  "ServerDialogSshStartupCommandHint": "Optional single-line command sent when the SSH shell opens (for example: tmux new -As ops). Imported profiles require confirmation.",
+  "ServerDialogSshStartupCommandHint": "Optional single-line command sent when the SSH shell opens (for example: tmux new -As ops). In Native OpenSSH mode it replaces the shell: end it with ; exec $SHELL -l to keep the session open. Imported profiles require confirmation.",
   "ServerDialogSshEnvVarsLabel": "Environment variables (SetEnv, one KEY=VALUE per line)",
   "ServerDialogSshEnvVarsInvalid": "Each line must use KEY=VALUE with a valid POSIX variable name.",
   "TooltipPlayAsciinemaCast": "Replay an asciinema (.cast v2) recording",
