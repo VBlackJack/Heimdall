@@ -615,14 +615,14 @@ internal sealed partial class SshHandler
         return string.Join(' ', argParts);
     }
 
-    private static bool IsPlinkPasswordPipePath(string path)
-    {
     // The command line is read by Windows argument rules, not by a shell, so a dollar sign and a
     // backtick stay as they are. Backslashes are doubled, which the file APIs read as one and
     // which keeps a trailing one from escaping the closing quote. A Windows path holds no quote.
     private static string QuotePlinkPath(string path) =>
         $"\"{path.Replace(@"\", @"\\", StringComparison.Ordinal)}\"";
 
+    private static bool IsPlinkPasswordPipePath(string path)
+    {
         const string fullPrefix = PlinkPasswordPipe.PathPrefix + PlinkPasswordPipe.NamePrefix;
         if (path.Length != fullPrefix.Length + PlinkPasswordPipe.NameHexLength
             || !path.StartsWith(fullPrefix, StringComparison.Ordinal))
@@ -831,7 +831,7 @@ internal sealed partial class SshHandler
                     SshFailureCode.Cancelled));
         }
 
-        string unavailableMessage = SshFailureMessageBuilder.HostKeyUnavailable(_localizer);
+        string unavailableMessage = SshFailureMessageBuilder.ServerHostKeyUnavailable(_localizer, targetHost, targetPort);
         _connectionSm.SetError(serverId, unavailableMessage);
         return new ConnectionResult(
             false,
