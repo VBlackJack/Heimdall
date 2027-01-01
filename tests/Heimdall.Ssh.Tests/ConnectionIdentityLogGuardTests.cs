@@ -36,7 +36,7 @@ namespace Heimdall.Ssh.Tests;
 /// is reviewed by hand.</para>
 /// <para>The second rule set covers every file of <c>src</c> by default, named exceptions aside:
 /// no log call interpolates a display name, a server name, a remote server or endpoint, a window
-/// or session title, or a raw server, session, profile or source id that <c>LogIdentity</c> did
+/// or session title, a user name or a domain, or a raw server, session, profile or source id that <c>LogIdentity</c> did
 /// not wrap, also through a local variable assigned from one of them.</para>
 /// </remarks>
 public sealed class ConnectionIdentityLogGuardTests
@@ -107,6 +107,12 @@ public sealed class ConnectionIdentityLogGuardTests
         @"\b(?:serverId|ServerId|OriginalServerId|originalServerId|profileId|ProfileId|sessionId|SessionId"
             + @"|sourceId|SourceId|oldServerId|serverDto\.Id|paneScopedServerDto\.Id|server\.Id|Server\.Id"
             + @"|profile\.Id|task\.Id|source\.Id|snapshot\.Id|macro\.Id|InventoryProfileId|SshGatewayId|gatewayId|GatewayId)\b",
+        RegexOptions.Compiled);
+
+    // A user name or a domain: a value whose last identifier ends in one of the two words. One
+    // that is only read through (AppDomain.CurrentDomain.Id, UserName.Length) writes neither.
+    private static readonly Regex UserIdentityHole = new(
+        @"(?i)\b\w*(?:username|domain)\b(?!\s*[?!]?\.\s*\w)",
         RegexOptions.Compiled);
 
     // A call of the identity helper, or of DescribeRemint (which writes the short form of the id it
@@ -315,6 +321,15 @@ public sealed class ConnectionIdentityLogGuardTests
             "string label = null;\nlabel = tab.Title;\nFileLogger.Info($\"x {label}\");",
             "var a = tab.Title;\nvar b = a;\nFileLogger.Info($\"x {b}\");",
             "var a = tab.Title;\nstring b = a ?? \"none\";\nFileLogger.Warn(b);",
+            // A user name or a domain, one fixture per form (the guard for RDP, VNC and WinRM).
+            """FileLogger.Info($"[RDP] user={server.RdpUsername}");""",
+            """FileLogger.Warn($"[WinRM] user={profile.UserName}");""",
+            """FileLogger.Error($"[FTP] user={username}");""",
+            """FileLogger.Info($"[VNC] user={userName ?? "none"}");""",
+            """FileLogger.Info($"[RDP] domain={server.RdpDomain}");""",
+            """FileLogger.Warn($"[RDP] realm={domain}");""",
+            """FileLogger.Info("user " + server.SshUsername);""",
+            "string who = server.RdpUsername;\nFileLogger.Info($\"[RDP] {who}\");",
             // An alias is in scope in the nested block of its own method.
             "void A()\n{\n    string label = tab.Title;\n    Run(() =>\n    {\n        FileLogger.Info($\"x {label}\");\n    });\n}",
         };
@@ -352,6 +367,10 @@ public sealed class ConnectionIdentityLogGuardTests
             "var a = count;\nvar b = a;\nFileLogger.Info($\"x {b}\");",
             // A chained variable out of the block that holds it is not in scope.
             "void A()\n{\n    {\n        var a = tab.Title;\n        var b = a;\n    }\n    FileLogger.Info($\"x {b}\");\n}",
+            // Not a user name or a domain: a member read through it, a length, a longer name.
+            """FileLogger.Info($"app domain {AppDomain.CurrentDomain.Id}");""",
+            """FileLogger.Info($"user name of {server.RdpUsername.Length} characters");""",
+            """FileLogger.Info($"domains={domainCount} usernameSource={usernameSourceKind}");""",
             // The alias of another method is not in scope.
             "void A()\n{\n    string label = tab.Title;\n    Other.Use(label);\n}\nvoid B()\n{\n    string label = \"fixed\";\n    FileLogger.Info($\"x {label}\");\n}",
         };
@@ -423,6 +442,11 @@ public sealed class ConnectionIdentityLogGuardTests
                 found = RawIdHole.Match(rest);
             }
 
+            if (!found.Success)
+            {
+                found = UserIdentityHole.Match(rest);
+            }
+
             if (!found.Success && call.Aliases is not null)
             {
                 foreach (string alias in call.Aliases)
@@ -485,7 +509,7 @@ public sealed class ConnectionIdentityLogGuardTests
             string head = (fallback < 0 ? expression : expression[..fallback]).Trim();
             bool chained = aliases.Any(alias =>
                 alias.Name == head && alias.Position < match.Index && match.Index < alias.ScopeEnd);
-            if (!chained && !NameHole.IsMatch(head) && !RawIdHole.IsMatch(head))
+            if (!chained && !NameHole.IsMatch(head) && !RawIdHole.IsMatch(head) && !UserIdentityHole.IsMatch(head))
             {
                 continue;
             }
