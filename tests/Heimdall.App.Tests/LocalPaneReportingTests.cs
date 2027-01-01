@@ -466,6 +466,35 @@ public sealed class LocalPaneReportingTests
         }
     }
 
+    // The update flow stops the copies first, and stays open when the installer cannot be started.
+    [Fact]
+    public async Task AnExitThatStopsAPaste_StillSaysHowFarItGot_ForAPaneThatStaysOpen()
+    {
+        LocalCopyRegistry copies = new();
+        using Pane pane = await Pane.OpenAsync(copies);
+        using SftpTestKit.ScratchFolder source = new();
+        string first = Path.Combine(source.Path, "a.txt");
+        string second = Path.Combine(source.Path, "b.iso");
+        File.WriteAllText(first, "x");
+        File.WriteAllBytes(second, new byte[LargeFileLength]);
+
+        Task running;
+        Task stopped;
+        using (HeldFile hold = HeldFile.Hold(second))
+        {
+            running = pane.ViewModel.PasteFilesAsync([first, second]);
+            hold.WaitUntilOpened();
+            stopped = copies.CancelAllAsync();
+        }
+
+        await running.WaitAsync(StepTimeout);
+        await stopped.WaitAsync(StepTimeout);
+
+        Assert.Equal(pane.Localizer.Format("FileBrowserPasteCancelled", 1, 2), pane.ViewModel.StatusText);
+        Assert.Equal("a.txt", Assert.Single(pane.ViewModel.Files).Name);
+        Assert.Empty(pane.Dialogs.Errors);
+    }
+
     [Fact]
     public void AStrandedReplace_KeepsTheStagedCopy()
     {

@@ -610,9 +610,12 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         List<(string SourcePath, IReadOnlyList<LocalPasteOp> Operations)> plannedRoots = plan.Roots;
         List<LocalPasteOp> operations = [.. plannedRoots.SelectMany(root => root.Operations)];
 
-        // Stopped by the exit: no dialog, which could open over a locked workspace.
+        // Stopped by the exit: no dialog, which could open over a locked workspace. The status line
+        // still says it, for the application can stay open when the installer cannot be started.
         if (run.CancelledByExit)
         {
+            run.Dispose();
+            ReportPasteCancelled(0, operations.Count(operation => operation.Kind == LocalPasteOpKind.CopyFile));
             return;
         }
 
@@ -690,9 +693,13 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             FileLogger.Warn($"[LocalFileBrowser] paste kept {report.KeptVersions.Count} previous version(s)");
         }
 
-        // Stopped by the exit: the failures are only logged, and the pane is on its way out.
+        // Stopped by the exit: no dialog. The application can still stay open, so the pane says how
+        // far the copy got and names what was left on the disk.
         if (run.CancelledByExit)
         {
+            await Refresh();
+            ReportPasteCancelled(report.CopiedFiles, report.TotalFiles);
+            ReportLeftOnDisk(report, targetDirectory);
             return;
         }
 
@@ -927,6 +934,26 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                 "FileBrowserPasteKeptPrevious")
             ?? "FileBrowserPasteKeptPrevious";
         return string.Format(L10n(key), keptPaths.Count, names);
+    }
+
+    private void ReportLeftOnDisk(PasteCopyReport report, string targetDirectory)
+    {
+        List<string> sentences = [.. report.Failures
+            .Select(failure => failure.Error)
+            .OfType<LocalReplaceStrandedException>()
+            .Select(stranded => DescribeStranded(L10n, stranded))];
+        if (report.KeptVersions.Count > 0)
+        {
+            sentences.Add(BuildKeptVersionsText(report.KeptVersions, targetDirectory));
+        }
+
+        if (sentences.Count == 0)
+        {
+            return;
+        }
+
+        AppendStatus(string.Join(' ', sentences), keepCurrent: true);
+        IsErrorStatus = true;
     }
 
     private string BuildPasteIncompleteText(PasteCopyReport report)
