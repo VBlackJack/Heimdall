@@ -172,6 +172,40 @@ public sealed class TwinShellLibraryStartupTests : IDisposable
         Assert.True(restarted.GetRequiredService<CommandLibraryState>().IsUnavailable);
     }
 
+    // The first start after an update: the seed differs, so the refresh meets the damage first.
+    [Fact]
+    public async Task DamagedActionPages_MetByASeedRefresh_LeaveTheLibraryUnavailable()
+    {
+        string database = Path.Combine(_root, "twinshell.db");
+        using ServiceProvider provider = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(provider);
+        await ExecuteAsync(database, $"UPDATE {SeedStateConfiguration.TableName} SET Value = 'stale'");
+        await DamageTableAsync(database, "Actions");
+
+        using ServiceProvider restarted = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(restarted);
+
+        Assert.True(restarted.GetRequiredService<CommandLibraryState>().IsUnavailable);
+    }
+
+    // A refusal that is not damage rolls the refresh back and leaves the library on.
+    [Fact]
+    public async Task ASeedRefreshRefusedByTheDatabase_KeepsTheLibraryAvailable()
+    {
+        string database = Path.Combine(_root, "twinshell.db");
+        using ServiceProvider provider = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(provider);
+        await ExecuteAsync(
+            database,
+            $"UPDATE {SeedStateConfiguration.TableName} SET Value = 'stale';"
+            + "CREATE TRIGGER refuse_action BEFORE UPDATE ON Actions BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+
+        using ServiceProvider restarted = Provider(database);
+        await TwinShellBootstrapper.InitializeAsync(restarted);
+
+        Assert.False(restarted.GetRequiredService<CommandLibraryState>().IsUnavailable);
+    }
+
     [Fact]
     public async Task ADatabaseErrorWhileReadingTheSeedState_LeavesTheLibraryUnavailable()
     {

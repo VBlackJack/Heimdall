@@ -610,9 +610,12 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
         List<(string SourcePath, IReadOnlyList<LocalPasteOp> Operations)> plannedRoots = plan.Roots;
         List<LocalPasteOp> operations = [.. plannedRoots.SelectMany(root => root.Operations)];
 
-        // Stopped by the exit: no dialog, which could open over a locked workspace.
+        // Stopped by the exit: no dialog, which could open over a locked workspace. The status line
+        // still says it, for the application can stay open when the installer cannot be started.
         if (run.CancelledByExit)
         {
+            run.Dispose();
+            ReportPasteCancelled(0, operations.Count(operation => operation.Kind == LocalPasteOpKind.CopyFile));
             return;
         }
 
@@ -685,15 +688,29 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             FileLogger.Warn($"[LocalFileBrowser] paste could not copy {report.Failures.Count} item(s)");
         }
 
-        // Stopped by the exit: the failures are only logged, and the pane is on its way out.
+        if (report.KeptVersions.Count > 0)
+        {
+            FileLogger.Warn($"[LocalFileBrowser] paste kept {report.KeptVersions.Count} previous version(s)");
+        }
+
+        // Stopped by the exit: no dialog. The application can still stay open, so the pane says how
+        // far the copy got and names what was left on the disk.
         if (run.CancelledByExit)
         {
+            await Refresh();
+            ReportPasteCancelled(report.CopiedFiles, report.TotalFiles);
+            ReportLeftOnDisk(report, targetDirectory);
             return;
         }
 
         if (report.Failures.Count > 0)
         {
             dialogService.ShowError(title, BuildPasteIncompleteText(report));
+        }
+
+        if (report.KeptVersions.Count > 0)
+        {
+            dialogService.ShowWarning(title, BuildKeptVersionsText(report.KeptVersions, targetDirectory));
         }
 
         await Refresh();
@@ -827,12 +844,17 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
                         Directory.CreateDirectory(resolved.EffectiveTargetPath);
                         break;
                     case LocalPasteOpKind.CopyFile:
-                        LocalFileCopy.Copy(
+                        string? kept = LocalFileCopy.Copy(
                             operation.SourcePath,
                             resolved.EffectiveTargetPath,
                             ShouldOverwriteOnCopy(analysis[index], resolved.Action),
                             cancellationToken);
                         report.CopiedFiles++;
+                        if (kept is not null)
+                        {
+                            report.KeptVersions.Add(kept);
+                        }
+
                         break;
                     default:
                         throw new ArgumentOutOfRangeException(
@@ -847,7 +869,7 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                report.Failures.Add((Path.GetFileName(operation.SourcePath), ex.Message));
+                report.Failures.Add((Path.GetFileName(operation.SourcePath), ex));
                 report.IsStopped = IsPasteStoppingError(ex)
                     || IsDriveGone(ex, operation.SourcePath, resolved.EffectiveTargetPath);
                 if (!isFile)
@@ -879,11 +901,74 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     private static bool IsRootGone(string path) =>
         Path.GetPathRoot(path) is { Length: > 0 } root && !Directory.Exists(root);
 
+    /// <summary>Says which files a replacement that ended with an empty target left behind.</summary>
+    internal static string DescribeStranded(Func<string, string> l10n, LocalReplaceStrandedException stranded)
+    {
+        List<string> sentences = [string.Format(l10n("FileBrowserPasteReplaceStranded"), stranded.FinalPath)];
+        if (stranded.PreviousPath is not null)
+        {
+            sentences.Add(string.Format(l10n("FileBrowserPasteReplaceStrandedPrevious"), stranded.PreviousPath));
+        }
+
+        if (stranded.StagedPath is not null)
+        {
+            sentences.Add(string.Format(l10n("FileBrowserPasteReplaceStrandedNew"), stranded.StagedPath));
+        }
+
+        return string.Join(' ', sentences);
+    }
+
+    private string BuildKeptVersionsText(IReadOnlyList<string> keptPaths, string targetDirectory)
+    {
+        string names = string.Join(
+            ", ",
+            keptPaths.Take(ListedPasteFailures).Select(path => Path.GetRelativePath(targetDirectory, path)));
+        if (keptPaths.Count > ListedPasteFailures)
+        {
+            names = $"{names}, {string.Format(L10n("FileBrowserPasteIncompleteMore"), keptPaths.Count - ListedPasteFailures)}";
+        }
+
+        string key = _localizer?.SelectCountKey(
+                keptPaths.Count,
+                "FileBrowserPasteKeptPreviousOne",
+                "FileBrowserPasteKeptPrevious")
+            ?? "FileBrowserPasteKeptPrevious";
+        return string.Format(L10n(key), keptPaths.Count, names);
+    }
+
+    private void ReportLeftOnDisk(PasteCopyReport report, string targetDirectory)
+    {
+        List<string> sentences = [.. report.Failures
+            .Select(failure => failure.Error)
+            .OfType<LocalReplaceStrandedException>()
+            .Select(stranded => DescribeStranded(L10n, stranded))];
+        if (report.KeptVersions.Count > 0)
+        {
+            sentences.Add(BuildKeptVersionsText(report.KeptVersions, targetDirectory));
+        }
+
+        if (sentences.Count == 0)
+        {
+            return;
+        }
+
+        AppendStatus(string.Join(' ', sentences), keepCurrent: true);
+        IsErrorStatus = true;
+    }
+
     private string BuildPasteIncompleteText(PasteCopyReport report)
     {
+        // A target left empty is listed first and never cut off: the sentence is where its files are named.
+        int stranded = report.Failures.Count(failure => failure.Error is LocalReplaceStrandedException);
+        int listed = Math.Max(ListedPasteFailures, stranded);
         string failures = string.Join(
             Environment.NewLine,
-            report.Failures.Take(ListedPasteFailures).Select(failure => $"{failure.Name}: {failure.Reason}"));
+            report.Failures
+                .OrderByDescending(failure => failure.Error is LocalReplaceStrandedException)
+                .Take(listed)
+                .Select(failure => failure.Error is LocalReplaceStrandedException empty
+                    ? $"{failure.Name}: {DescribeStranded(L10n, empty)}"
+                    : $"{failure.Name}: {failure.Error.Message}"));
         string key = _localizer?.SelectCountKey(
                 report.TotalFiles,
                 "FileBrowserPasteIncompleteOne",
@@ -891,10 +976,10 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             ?? "FileBrowserPasteIncomplete";
         StringBuilder text = new(string.Format(L10n(key), report.CopiedFiles, report.TotalFiles, failures));
 
-        if (report.Failures.Count > ListedPasteFailures)
+        if (report.Failures.Count > listed)
         {
             text.AppendLine();
-            text.AppendFormat(L10n("FileBrowserPasteIncompleteMore"), report.Failures.Count - ListedPasteFailures);
+            text.AppendFormat(L10n("FileBrowserPasteIncompleteMore"), report.Failures.Count - listed);
         }
 
         if (report.IsStopped)
@@ -914,7 +999,9 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
 
         public bool IsStopped { get; set; }
 
-        public List<(string Name, string Reason)> Failures { get; } = [];
+        public List<(string Name, Exception Error)> Failures { get; } = [];
+
+        public List<string> KeptVersions { get; } = [];
     }
 
     private static IReadOnlyList<FileConflictAnalysisItem> AnalyzeTargets(IReadOnlyList<LocalPasteOp> operations) =>

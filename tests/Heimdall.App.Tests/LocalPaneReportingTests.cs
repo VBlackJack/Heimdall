@@ -29,6 +29,7 @@ using Heimdall.App.ViewModels;
 using Heimdall.App.ViewModels.Dialogs;
 using Heimdall.App.Views;
 using Heimdall.Core.Localization;
+using Heimdall.Sftp;
 using Microsoft.Win32.SafeHandles;
 
 namespace Heimdall.App.Tests;
@@ -435,6 +436,108 @@ public sealed class LocalPaneReportingTests
         Assert.False(pane.ViewModel.IsPasteRunning);
     }
 
+    // A loaded library can be renamed but not deleted, so the swap succeeds and the old one stays.
+    [Fact]
+    public async Task ReplacingALoadedLibrary_SaysThePreviousVersionWasKept()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        string incoming = Path.Combine(source.Path, "plugin.dll");
+        File.WriteAllText(incoming, "new");
+        string target = Path.Combine(pane.Folder, "plugin.dll");
+        File.Copy(Path.Combine(Environment.SystemDirectory, "version.dll"), target);
+        ReplaceAll.InstallOn(pane.ViewModel);
+
+        IntPtr library = NativeLibrary.Load(target);
+        try
+        {
+            await pane.ViewModel.PasteFilesAsync([incoming]).WaitAsync(StepTimeout);
+
+            string kept = Assert.Single(Directory.GetFiles(pane.Folder, "*.bak"));
+            Assert.Equal("new", File.ReadAllText(target));
+            Assert.Equal(
+                pane.Localizer.Format("FileBrowserPasteKeptPreviousOne", 1, Path.GetFileName(kept)),
+                Assert.Single(pane.Dialogs.Warnings));
+            Assert.Empty(pane.Dialogs.Errors);
+        }
+        finally
+        {
+            NativeLibrary.Free(library);
+        }
+    }
+
+    // The update flow stops the copies first, and stays open when the installer cannot be started.
+    [Fact]
+    public async Task AnExitThatStopsAPaste_StillSaysHowFarItGot_ForAPaneThatStaysOpen()
+    {
+        LocalCopyRegistry copies = new();
+        using Pane pane = await Pane.OpenAsync(copies);
+        using SftpTestKit.ScratchFolder source = new();
+        string first = Path.Combine(source.Path, "a.txt");
+        string second = Path.Combine(source.Path, "b.iso");
+        File.WriteAllText(first, "x");
+        File.WriteAllBytes(second, new byte[LargeFileLength]);
+
+        Task running;
+        Task stopped;
+        using (HeldFile hold = HeldFile.Hold(second))
+        {
+            running = pane.ViewModel.PasteFilesAsync([first, second]);
+            hold.WaitUntilOpened();
+            stopped = copies.CancelAllAsync();
+        }
+
+        await running.WaitAsync(StepTimeout);
+        await stopped.WaitAsync(StepTimeout);
+
+        Assert.Equal(pane.Localizer.Format("FileBrowserPasteCancelled", 1, 2), pane.ViewModel.StatusText);
+        Assert.Equal("a.txt", Assert.Single(pane.ViewModel.Files).Name);
+        Assert.Empty(pane.Dialogs.Errors);
+    }
+
+    [Fact]
+    public void AStrandedReplace_KeepsTheStagedCopy()
+    {
+        using SftpTestKit.ScratchFolder source = new();
+        using SftpTestKit.ScratchFolder folder = new();
+        string incoming = Path.Combine(source.Path, "a.txt");
+        File.WriteAllText(incoming, "new");
+        string target = Path.Combine(folder.Path, "a.txt");
+        File.WriteAllText(target, "previous");
+        string? staged = null;
+
+        Assert.Throws<LocalReplaceStrandedException>(() => LocalFileCopy.Copy(
+            incoming,
+            target,
+            overwrite: true,
+            CancellationToken.None,
+            (temp, final, _) =>
+            {
+                staged = temp;
+                File.Delete(final);
+                throw new LocalReplaceStrandedException(final, null, temp, new IOException("held"));
+            }));
+
+        Assert.Equal("new", File.ReadAllText(staged!));
+    }
+
+    [Fact]
+    public async Task AStrandedReplace_NamesTheTargetAndBothKeptFiles()
+    {
+        LocalizationManager localizer = await SftpTestKit.LoadLocalizerAsync();
+        LocalReplaceStrandedException stranded = new("target.txt", "previous.bak", "staged.part", new IOException("held"));
+
+        string text = LocalFileBrowserViewModel.DescribeStranded(key => localizer[key], stranded);
+
+        Assert.Equal(
+            string.Join(
+                ' ',
+                localizer.Format("FileBrowserPasteReplaceStranded", "target.txt"),
+                localizer.Format("FileBrowserPasteReplaceStrandedPrevious", "previous.bak"),
+                localizer.Format("FileBrowserPasteReplaceStrandedNew", "staged.part")),
+            text);
+    }
+
     [Fact]
     public async Task AnExitDuringTheListing_ShowsNoDialog()
     {
@@ -624,6 +727,18 @@ public sealed class LocalPaneReportingTests
         public void GiveUp() => _answer.TrySetResult(null);
     }
 
+    /// <summary>Answers every conflict question with Replace.</summary>
+    private sealed class ReplaceAll : IFileConflictDialogPresenter
+    {
+        public static void InstallOn(LocalFileBrowserViewModel viewModel) =>
+            typeof(LocalFileBrowserViewModel)
+                .GetField("_fileConflictDialogPresenter", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(viewModel, new ReplaceAll());
+
+        public Task<FileConflictDialogResult?> ShowAsync(FileConflictDialogViewModel viewModel) =>
+            Task.FromResult<FileConflictDialogResult?>(new([new(0, FileConflictResolutionChoice.Replace)]));
+    }
+
     /// <summary>Keeps the continuations of what it starts until the test runs them.</summary>
     private sealed class HeldContext : SynchronizationContext
     {
@@ -745,6 +860,10 @@ public sealed class LocalPaneReportingTests
             => Record(new LabeledConfirmCall(title, message, severity, confirmLabel, declineLabel, Topmost: false));
 
         public new void ShowError(string title, string message) => Errors.Add(message);
+
+        public List<string> Warnings { get; } = [];
+
+        public new void ShowWarning(string title, string message) => Warnings.Add(message);
     }
 
     private sealed class Pane : IDisposable
