@@ -5078,7 +5078,7 @@
   "ToolHelpLOGVIEW": "Log Viewer\n\nReal-time log file viewer with filtering and tail mode.\n\nUsage:\nOpen a log file to view its contents. Use filters to search for specific entries. Tail mode auto-scrolls to new lines.",
   "ToolHelpHOSTS": "Hosts File Editor\n\nEdits the system hosts file with syntax validation.\n\nUsage:\nView and edit host entries. Changes require administrator privileges to save. Comments and blank lines are kept where they are, and before each save a copy of the current file is kept in the hosts-backups folder of Heimdall's data.",
   "ToolHelpSSHCONFIG": "SSH Config Generator\n\nGenerates SSH client configuration files.\n\nUsage:\nConfigure host entries with hostname, user, port, key file, and proxy settings. Export to ~/.ssh/config format.",
-  "ToolHelpCRONJOB": "Cron Job Manager\n\nManages and monitors scheduled cron tasks on remote servers.\n\nUsage:\nConnect to a server via SSH to list, edit, and monitor cron jobs.",
+  "ToolHelpCRONJOB": "Cron Job Manager\n\nReads a pasted crontab, and lists the scheduled tasks of this Windows PC. Nothing is changed, here or on a server.\n\nUsage:\nPaste Crontab: paste the output of crontab -l to read its schedules and next runs.\nWindows Tasks: list the scheduled tasks of this PC.",
   "ToolHelpSERVICES": "Service Status Dashboard\n\nMonitors Windows service status with start/stop controls.\n\nUsage:\nView running services, their status, and startup type. Start, stop, or restart services directly.",
   "ToolPwdGenPresetSylEasy": "Easy 18",
   "ToolPwdGenPresetSylBalanced": "Balanced 24",

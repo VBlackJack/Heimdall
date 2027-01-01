@@ -78,6 +78,21 @@ public sealed class CronJobViewModelTests
         Assert.Empty(vm.CronEntries);
     }
 
+    [Theory]
+    [InlineData("en")]
+    [InlineData("fr")]
+    [InlineData("es")]
+    public async Task Help_DescribesThePasteAndThisPcModes_NotARemoteManager(string locale)
+    {
+        var localizer = await CreateLocalizerAsync(locale);
+        string help = localizer["ToolHelpCRONJOB"];
+
+        Assert.Contains("crontab -l", help, StringComparison.Ordinal);
+        Assert.Contains("Windows", help, StringComparison.Ordinal);
+        Assert.DoesNotContain("SSH to", help, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("via SSH", help, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task SelectedCronEntry_UpdatesDetailFields()
     {
