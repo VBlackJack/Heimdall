@@ -15,6 +15,7 @@
  */
 
 using System.IO;
+using System.Reflection;
 using System.Runtime.Versioning;
 using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
@@ -246,6 +247,60 @@ public sealed class WorkspaceLockServiceTests : IAsyncLifetime
     /// The sentinels are what make the persistence assertions meaningful: they can only have come from
     /// here, so finding them in the settings proves the enrolment travelled the whole path.
     /// </remarks>
+    // The threshold is far above any real idle time of the machine running the tests, so only the
+    // simulated gap between the two polls can reach it.
+    private const int UnreachableIdleMinutes = 100_000;
+
+    [Fact]
+    public void IdleTick_AfterAGapLongerThanTheLimit_Locks()
+    {
+        ManualTimeProvider time = new();
+        using WorkspaceLockService service = new(_lifecycle, time);
+        service.Configure(vaultEnabled: true, UnreachableIdleMinutes, disconnectOnLock: false);
+
+        Tick(service);
+        Assert.False(service.IsWorkspaceLocked);
+
+        time.Advance(TimeSpan.FromMinutes(UnreachableIdleMinutes + 100_000));
+        Tick(service);
+
+        Assert.True(service.IsWorkspaceLocked);
+    }
+
+    // The poll kept from before a lock, or from before a settings change, must not lock again.
+    [Fact]
+    public void IdleTick_AfterTheTimerWasRestarted_ForgetsThePreviousPoll()
+    {
+        ManualTimeProvider time = new();
+        using WorkspaceLockService service = new(_lifecycle, time);
+        service.Configure(vaultEnabled: true, UnreachableIdleMinutes, disconnectOnLock: false);
+        Tick(service);
+
+        time.Advance(TimeSpan.FromMinutes(UnreachableIdleMinutes + 100_000));
+        service.Configure(vaultEnabled: true, UnreachableIdleMinutes, disconnectOnLock: false);
+        Tick(service);
+
+        Assert.False(service.IsWorkspaceLocked);
+    }
+
+    private static void Tick(WorkspaceLockService service)
+    {
+        MethodInfo tick = typeof(WorkspaceLockService).GetMethod(
+            "OnIdleTick", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        tick.Invoke(service, [null, EventArgs.Empty]);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private long _timestamp;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _timestamp;
+
+        public void Advance(TimeSpan by) => _timestamp += by.Ticks;
+    }
+
     private sealed class RecordingHelloService : IVaultHelloService
     {
         internal const string SentinelWrappedDek = "SENTINEL-WRAPPED-DEK";

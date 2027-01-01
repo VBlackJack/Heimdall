@@ -37,6 +37,27 @@ public sealed class VaultLockPoliciesTests
         Assert.True(VaultIdlePolicy.ShouldAutoLock(idleMs, minutes));
     }
 
+    // The input that wakes a sleeping machine resets the system idle time, so only the gap between
+    // two polls can tell that the hours before it were idle.
+    [Theory]
+    [InlineData(300_000L, 7_200_000L, 1_000L, true)]
+    [InlineData(897_000L, 5_000L, 1_000L, false)]
+    [InlineData(300_000L, 120_000L, 1_000L, false)]
+    [InlineData(897_000L, 15_000L, 1_000L, false)]
+    public void ShouldLockAfterGap_CountsTheTimeNoPollSaw(
+        long previousIdleMs, long gapMs, long currentIdleMs, bool expected)
+    {
+        Assert.Equal(expected, VaultIdlePolicy.ShouldLockAfterGap(
+            previousIdleMs, gapMs, currentIdleMs, pollMilliseconds: 5_000, thresholdMinutes: 15));
+    }
+
+    [Fact]
+    public void ShouldLockAfterGap_ZeroThreshold_NeverLocks()
+    {
+        Assert.False(VaultIdlePolicy.ShouldLockAfterGap(
+            300_000, 7_200_000, 1_000, pollMilliseconds: 5_000, thresholdMinutes: 0));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-5)]
