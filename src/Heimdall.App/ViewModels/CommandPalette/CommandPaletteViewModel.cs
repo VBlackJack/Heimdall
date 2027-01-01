@@ -234,12 +234,39 @@ public sealed partial class CommandPaletteViewModel : ObservableObject
             // without requiring another keystroke.
             if (IsOpen && !IsSnippetDetailOpen && !string.IsNullOrWhiteSpace(SearchText))
             {
+                ServerItemViewModel? selected = SelectedItem;
                 OnSearchTextChanged(SearchText);
+                Reselect(selected);
             }
         }
         catch (Exception ex)
         {
             FileLogger.Warn("Palette snippet cache refresh failed", ex);
+        }
+    }
+
+    /// <summary>
+    /// Selects again the row that was selected before a re-ranking nobody asked for, when it is
+    /// still listed; the first row stays selected otherwise.
+    /// </summary>
+    private void Reselect(ServerItemViewModel? previous)
+    {
+        if (previous is null)
+        {
+            return;
+        }
+
+        // A typed destination is known by what it dials: the user@host row is built anew, with a
+        // new identifier, at each ranking.
+        ServerItemViewModel? same = Results.FirstOrDefault(row =>
+            row.IsTypedDestination == previous.IsTypedDestination
+            && (previous.IsTypedDestination
+                ? string.Equals(row.ConnectionType, previous.ConnectionType, StringComparison.Ordinal)
+                    && string.Equals(row.DisplayName, previous.DisplayName, StringComparison.Ordinal)
+                : string.Equals(row.Id, previous.Id, StringComparison.Ordinal)));
+        if (same is not null)
+        {
+            SelectedItem = same;
         }
     }
 

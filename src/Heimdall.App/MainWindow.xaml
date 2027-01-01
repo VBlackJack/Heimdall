@@ -7400,7 +7400,7 @@
                     <CollectionViewSource x:Key="PaletteResultsView"
                                           Source="{Binding CommandPalette.Results}">
                         <CollectionViewSource.GroupDescriptions>
-                            <PropertyGroupDescription PropertyName="Group"
+                            <PropertyGroupDescription PropertyName="PaletteGroup"
                                                       Converter="{StaticResource PaletteGroupHeaderConverter}"/>
                         </CollectionViewSource.GroupDescriptions>
                     </CollectionViewSource>

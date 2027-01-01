@@ -44,6 +44,13 @@ public sealed partial class CommandPaletteViewModel
     partial void OnSearchTextChanged(string value)
     {
         var query = value?.Trim() ?? string.Empty;
+
+        // Saved sessions are the inventory's own rows: drop what the previous query put on them.
+        foreach (ServerItemViewModel server in _main.ServerList.InventoryInTreeOrder)
+        {
+            server.PaletteSectionOverride = null;
+        }
+
         if (string.IsNullOrEmpty(query))
         {
             var initialResults = new List<ServerItemViewModel>();
@@ -270,6 +277,14 @@ public sealed partial class CommandPaletteViewModel
 
         if (offerAmongMatches)
         {
+            // The list is drawn grouped, and a group gathers its rows wherever they are: loose
+            // matches get their own section, or one sharing a group with a strong match would
+            // be drawn above the connect rows.
+            foreach ((ServerItemViewModel item, _, _) in kept.Where(x => !x.Strong))
+            {
+                item.PaletteSectionOverride = _localizer["PaletteOtherMatchesHeader"];
+            }
+
             matches.InsertRange(kept.Count(x => x.Strong), offers);
         }
         else if (matches.Count == 0)

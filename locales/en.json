@@ -4085,6 +4085,7 @@
   "PaletteSnippetDetailHints": "Enter: send \u00b7 Ctrl+Enter: copy \u00b7 Esc: back",
   "PaletteSnippetOpenInLibrary": "Open in Command Library",
   "PaletteQuickConnectHeader": "Quick Connect",
+  "PaletteOtherMatchesHeader": "Other matches",
   "PaletteServersHeader": "Servers",
   "PaletteToolIpConv": "IP Address Converter",
   "PaletteToolIpConvWith": "IP Converter: {0}",

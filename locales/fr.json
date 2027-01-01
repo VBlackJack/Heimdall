@@ -4069,6 +4069,7 @@
   "SettingsSessionHealthMonitorSetByPolicy": "D\u00e9fini par votre organisation : les sondes en arri\u00e8re-plan sont d\u00e9sactiv\u00e9es et ne peuvent pas \u00eatre activ\u00e9es ici.",
   "PaletteSnippetsHeader": "Snippets",
   "PaletteQuickConnectHeader": "Connexion rapide",
+  "PaletteOtherMatchesHeader": "Autres r\u00E9sultats",
   "PaletteServersHeader": "Serveurs",
   "PaletteSnippetSent": "Envoy\u00e9 : {0}",
   "PaletteVariantWindowsTemplate": "Commande Windows",

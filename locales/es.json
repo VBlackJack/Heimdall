@@ -4085,6 +4085,7 @@
   "PaletteSnippetDetailHints": "Intro: enviar \u00b7 Ctrl+Intro: copiar \u00b7 Esc: volver",
   "PaletteSnippetOpenInLibrary": "Abrir en la biblioteca de comandos",
   "PaletteQuickConnectHeader": "Conexi\u00f3n r\u00e1pida",
+  "PaletteOtherMatchesHeader": "Otras coincidencias",
   "PaletteServersHeader": "Servidores",
   "PaletteToolIpConv": "Convertidor de direcciones IP",
   "PaletteToolIpConvWith": "Convertidor de IP: {0}",
