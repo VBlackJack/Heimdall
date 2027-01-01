@@ -107,6 +107,10 @@ public static class RdpFileGenerator
             r.StrictServerAuthentication);
         sb.AppendLine($"authentication level:i:{auth.AuthenticationLevel}");
         sb.AppendLine($"enablecredsspsupport:i:{BoolToInt(auth.EnableCredSspSupport)}");
+        if (options.PromptForCredentials)
+        {
+            sb.AppendLine("prompt for credentials:i:1");
+        }
 
         // Performance
         sb.AppendLine($"bitmapcachepersistenable:i:{BoolToInt(r.BitmapCaching)}");
@@ -281,6 +285,12 @@ public sealed class RdpFileOptions
 
     /// <summary>Whether to connect in admin/console mode (/admin).</summary>
     public bool AdminMode { get; init; }
+
+    /// <summary>
+    /// Whether to make the client ask for the sign-in instead of using a stored entry. The line is
+    /// only written when true, so the client's own behaviour is otherwise left alone.
+    /// </summary>
+    public bool PromptForCredentials { get; init; }
 
     /// <summary>Device and feature redirection options.</summary>
     public RdpRedirectionOptions Redirections { get; init; } = new();

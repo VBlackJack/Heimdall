@@ -59,6 +59,28 @@ public class RdpFileGeneratorTests
         }
     }
 
+    // ── Sign-in prompt ────────────────────────────────────────────────
+
+    [Fact]
+    public void Generate_ByDefault_SaysNothingAboutThePrompt()
+    {
+        string content = RdpFileGenerator.Generate(new RdpFileOptions { Host = "server.example.com" });
+
+        Assert.DoesNotContain("prompt for credentials", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Generate_PromptForCredentials_WritesTheLineOnceAfterCredSspSupport()
+    {
+        string content = RdpFileGenerator.Generate(
+            new RdpFileOptions { Host = "server.example.com", PromptForCredentials = true });
+
+        string[] lines = content.Split("\r\n");
+        int index = Array.IndexOf(lines, "prompt for credentials:i:1");
+        Assert.Single(lines, line => line.StartsWith("prompt for credentials", StringComparison.Ordinal));
+        Assert.StartsWith("enablecredsspsupport:i:", lines[index - 1], StringComparison.Ordinal);
+    }
+
     // ── Host and port ─────────────────────────────────────────────────
 
     [Fact]

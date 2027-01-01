@@ -1303,7 +1303,9 @@ public sealed class RdpHandlerTests : IDisposable
             new PassThroughTunnelService(),
             stateMachine,
             new LocalizationManager(),
-            launcher);
+            launcher,
+            credentialManager: new TrackingRdpCredentialManager(),
+            sessionSignOnMayApply: () => false);
         AppSettings settings = new AppSettings
         {
             RdpArtifactCleanupDelayMs = 1,
@@ -1341,7 +1343,9 @@ public sealed class RdpHandlerTests : IDisposable
             new PassThroughTunnelService(),
             stateMachine,
             new LocalizationManager(),
-            launcher);
+            launcher,
+            credentialManager: new TrackingRdpCredentialManager(),
+            sessionSignOnMayApply: () => false);
         AppSettings settings = new AppSettings
         {
             RdpArtifactCleanupDelayMs = 1,
@@ -1535,6 +1539,206 @@ public sealed class RdpHandlerTests : IDisposable
         Assert.Equal(profileMode, server.RdpMode);
     }
 
+    /// <summary>The line that makes the client ask for the sign-in.</summary>
+    private const string PromptLine = "prompt for credentials:i:1";
+
+    [Theory]
+    [InlineData(Heimdall.Rdp.RdpClientStoredEntry.StagedByHeimdall, false, true)]
+    [InlineData(Heimdall.Rdp.RdpClientStoredEntry.StagedByHeimdall, true, true)]
+    [InlineData(Heimdall.Rdp.RdpClientStoredEntry.SavedOutsideHeimdall, false, false)]
+    [InlineData(Heimdall.Rdp.RdpClientStoredEntry.SavedOutsideHeimdall, true, false)]
+    [InlineData(Heimdall.Rdp.RdpClientStoredEntry.None, false, true)]
+    [InlineData(Heimdall.Rdp.RdpClientStoredEntry.None, true, false)]
+    public async Task ConnectAsync_ExternalWithoutStoredPassword_AsksForTheSignInAccordingToTheStoredEntry(
+        Heimdall.Rdp.RdpClientStoredEntry entry,
+        bool sessionSignOnMayApply,
+        bool expectPrompt)
+    {
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager { StoredEntry = entry };
+        ServerProfileDto server = CreateServer("External");
+        server.RdpUsername = "user";
+
+        string content = await LaunchAndCaptureFileAsync(credentialManager, server, sessionSignOnMayApply);
+
+        Assert.Equal(1, credentialManager.FindCalls);
+        Assert.Equal(server.RemoteServer, credentialManager.LastFindHost);
+        Assert.Equal(expectPrompt, content.Contains(PromptLine, StringComparison.Ordinal));
+        Assert.DoesNotContain("prompt for credentials:i:0", content, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_ExternalWithoutUserNameAndNothingStored_AsksForTheSignIn()
+    {
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager();
+
+        string content = await LaunchAndCaptureFileAsync(credentialManager, CreateServer("External"));
+
+        Assert.Contains(PromptLine, content, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ConnectAsync_ExternalWithoutServerAuthentication_NeitherLooksUpNorAsks(bool storedPassword)
+    {
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+        {
+            StoredEntry = Heimdall.Rdp.RdpClientStoredEntry.StagedByHeimdall
+        };
+        ServerProfileDto server = storedPassword ? CreateCredentialedServer() : CreateServer("External");
+        server.RdpUseGlobalDefaults = false;
+        server.RdpNla = false;
+
+        string content = await LaunchAndCaptureFileAsync(credentialManager, server);
+
+        Assert.Contains("enablecredsspsupport:i:0", content, StringComparison.Ordinal);
+        Assert.DoesNotContain(PromptLine, content, StringComparison.Ordinal);
+        Assert.Equal(0, credentialManager.FindCalls);
+    }
+
+    [Theory]
+    [InlineData(Heimdall.Rdp.DomainCredentialWriteOutcome.Written)]
+    [InlineData(Heimdall.Rdp.DomainCredentialWriteOutcome.ExistingEntryKept)]
+    public async Task ConnectAsync_ExternalWithStoredPassword_NeitherLooksUpNorAsks(
+        Heimdall.Rdp.DomainCredentialWriteOutcome outcome)
+    {
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+        {
+            Outcome = outcome,
+            StoredEntry = Heimdall.Rdp.RdpClientStoredEntry.StagedByHeimdall
+        };
+
+        string content = await LaunchAndCaptureFileAsync(credentialManager, CreateCredentialedServer());
+
+        Assert.DoesNotContain(PromptLine, content, StringComparison.Ordinal);
+        Assert.Equal(0, credentialManager.FindCalls);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_ExternalWithoutStoredPassword_LooksUpAfterTheSweep()
+    {
+        List<string> steps = [];
+        TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+        {
+            OnFindEntry = () => steps.Add("lookup")
+        };
+
+        await LaunchAndCaptureFileAsync(
+            credentialManager,
+            CreateServer("External"),
+            sweep: () => steps.Add("sweep"));
+
+        Assert.Equal(["sweep", "lookup"], steps);
+    }
+
+    private static async Task<string> LaunchAndCaptureFileAsync(
+        TrackingRdpCredentialManager credentialManager,
+        ServerProfileDto server,
+        bool sessionSignOnMayApply = false,
+        Action? sweep = null)
+    {
+        TrackingRdpExternalClientLauncher launcher = new TrackingRdpExternalClientLauncher
+        {
+            ProcessToReturn = new FakeLaunchedRdpClientProcess(4242)
+        };
+        string? content = null;
+        RdpHandler handler = CreateHandler(
+            launcher,
+            credentialManager,
+            new LocalizationManager(),
+            credentialAutofill: (_, _, _, _, _) => Task.FromResult(true),
+            deleteRdpFile: _ => { },
+            artifactCleanupDelay: _ => Task.CompletedTask,
+            sweepStaleRdpArtifacts: sweep ?? (() => { }),
+            writeProtectedRdpFile: (_, written) => content = written,
+            sessionSignOnMayApply: () => sessionSignOnMayApply);
+        AppSettings settings = new AppSettings
+        {
+            RdpArtifactCleanupDelayMs = 1,
+            RdpCredentialAutofillTimeoutMs = 1
+        };
+
+        ConnectionResult result = await handler.ConnectAsync(
+            server,
+            settings,
+            CancellationToken.None,
+            RdpModeOverride.ForceExternal);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, launcher.LaunchCalls);
+        Assert.NotNull(content);
+        return content;
+    }
+
+    /// <summary>
+    /// The lookup failures read the log file, and the logger has one instance, so these run alone.
+    /// </summary>
+    [Collection(TunnelFailureLogFileCollection.Name)]
+    public sealed class StoredEntryLookupFailureTests : IDisposable
+    {
+        private const string CustomerHost = "payroll-rdp01.contoso.example";
+
+        private readonly string _logDirectory =
+            Path.Combine(Path.GetTempPath(), $"heimdall-rdp-lookup-log-{Guid.NewGuid():N}");
+
+        public StoredEntryLookupFailureTests()
+        {
+            Heimdall.Core.Logging.FileLogger.SetEnabled(true);
+            Heimdall.Core.Logging.FileLogger.Initialize(_logDirectory, flushIntervalMs: 60000);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(_logDirectory, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A leftover temp folder is not worth failing a test over.
+            }
+        }
+
+        [Fact]
+        public async Task ConnectAsync_LookupThrows_LaunchesAsksAndLogsNothingAboutIt()
+        {
+            const string Sentinel = "sentinel: the log is being written";
+            InvalidOperationException failure = new InvalidOperationException("lookup failed for " + CustomerHost);
+            TrackingRdpCredentialManager credentialManager = new TrackingRdpCredentialManager
+            {
+                FindException = failure
+            };
+
+            string content = await LaunchAndCaptureFileAsync(credentialManager, CreateCustomerServer());
+            Heimdall.Core.Logging.FileLogger.Warn(Sentinel);
+
+            Assert.Equal(1, credentialManager.FindCalls);
+            Assert.Contains(PromptLine, content, StringComparison.Ordinal);
+            string log = ReadLog();
+            Assert.Contains(Sentinel, log, StringComparison.Ordinal);
+            Assert.DoesNotContain(nameof(InvalidOperationException), log, StringComparison.Ordinal);
+            Assert.DoesNotContain($"0x{failure.HResult:X8}", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("lookup", log, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("stored sign-in", log, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("contoso", log, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static ServerProfileDto CreateCustomerServer()
+        {
+            ServerProfileDto server = CreateServer("External");
+            server.RemoteServer = CustomerHost;
+            return server;
+        }
+
+        private string ReadLog()
+        {
+            Heimdall.Core.Logging.FileLogger.Flush();
+            return string.Join(
+                Environment.NewLine,
+                Directory.EnumerateFiles(_logDirectory, "heimdall_*.log").Select(File.ReadAllText));
+        }
+    }
+
     private static RdpHandler CreateHandler(IRdpExternalClientLauncher launcher)
     {
         return CreateHandler(new PassThroughTunnelService(), launcher);
@@ -1556,7 +1760,9 @@ public sealed class RdpHandlerTests : IDisposable
             tunnelService,
             new ConnectionStateMachine(),
             localizer,
-            launcher);
+            launcher,
+            credentialManager: new TrackingRdpCredentialManager(),
+            sessionSignOnMayApply: () => false);
     }
 
     private static RdpHandler CreateHandler(
@@ -1566,7 +1772,9 @@ public sealed class RdpHandlerTests : IDisposable
         RdpCredentialAutofillOperation? credentialAutofill = null,
         Action<string>? deleteRdpFile = null,
         Func<TimeSpan, Task>? artifactCleanupDelay = null,
-        Action? sweepStaleRdpArtifacts = null)
+        Action? sweepStaleRdpArtifacts = null,
+        Action<string, string>? writeProtectedRdpFile = null,
+        Func<bool>? sessionSignOnMayApply = null)
     {
         return new RdpHandler(
             new PassThroughTunnelService(),
@@ -1578,7 +1786,9 @@ public sealed class RdpHandlerTests : IDisposable
             credentialAutofill: credentialAutofill,
             deleteRdpFile: deleteRdpFile,
             artifactCleanupDelay: artifactCleanupDelay,
-            sweepStaleRdpArtifacts: sweepStaleRdpArtifacts);
+            sweepStaleRdpArtifacts: sweepStaleRdpArtifacts,
+            writeProtectedRdpFile: writeProtectedRdpFile,
+            sessionSignOnMayApply: sessionSignOnMayApply ?? (() => false));
     }
 
     /// <summary>
@@ -1796,6 +2006,31 @@ public sealed class RdpHandlerTests : IDisposable
         {
             SweepCalls++;
             return 0;
+        }
+
+        /// <summary>What the lookup of a stored entry reports.</summary>
+        public Heimdall.Rdp.RdpClientStoredEntry StoredEntry { get; init; }
+
+        public Exception? FindException { get; init; }
+
+        /// <summary>Runs inside the lookup, so a test can see what had happened before it.</summary>
+        public Action? OnFindEntry { get; init; }
+
+        public int FindCalls { get; private set; }
+
+        public string? LastFindHost { get; private set; }
+
+        public Heimdall.Rdp.RdpClientStoredEntry FindEntryForRdpClient(string host)
+        {
+            FindCalls++;
+            LastFindHost = host;
+            OnFindEntry?.Invoke();
+            if (FindException is not null)
+            {
+                throw FindException;
+            }
+
+            return StoredEntry;
         }
     }
 

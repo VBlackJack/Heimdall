@@ -41,6 +41,7 @@ internal sealed class RdpHandler : IProtocolHandler
     private readonly Func<TimeSpan, Task> _artifactCleanupDelay;
     private readonly Action _sweepStaleRdpArtifacts;
     private readonly Action<string, string> _writeProtectedRdpFile;
+    private readonly Func<bool> _sessionSignOnMayApply;
 
     /// <summary>
     /// The deferred cleanups that have not run yet, keyed by artifact path. Consulted by
@@ -92,7 +93,8 @@ internal sealed class RdpHandler : IProtocolHandler
         Action<string>? deleteRdpFile = null,
         Func<TimeSpan, Task>? artifactCleanupDelay = null,
         Action? sweepStaleRdpArtifacts = null,
-        Action<string, string>? writeProtectedRdpFile = null)
+        Action<string, string>? writeProtectedRdpFile = null,
+        Func<bool>? sessionSignOnMayApply = null)
     {
         _tunnelService = tunnelService;
         _connectionSm = connectionSm;
@@ -108,6 +110,7 @@ internal sealed class RdpHandler : IProtocolHandler
         _artifactCleanupDelay = artifactCleanupDelay ?? (delay => Task.Delay(delay));
         _sweepStaleRdpArtifacts = sweepStaleRdpArtifacts ?? SweepStaleArtifactsBeforeLaunch;
         _writeProtectedRdpFile = writeProtectedRdpFile ?? Core.Security.SecureFileWriter.WriteAndProtect;
+        _sessionSignOnMayApply = sessionSignOnMayApply ?? new Heimdall.Rdp.WindowsSessionSignOnPolicy().MayApply;
     }
 
     /// <summary>Formats a locale key for the neutral failure sentence of <see cref="RdpFailureDetail"/>.</summary>
@@ -421,6 +424,11 @@ internal sealed class RdpHandler : IProtocolHandler
                 redirections.MultiMonitor = false;
             }
 
+            // A launch that brings no password of its own must not sign in with another launch's
+            // entry. With server authentication off the client reads no entry at all.
+            bool promptForCredentials = !hasStoredSecret && clientAuthenticatesServer
+                && MustPromptForCredentials(rdpHost);
+
             var rdpContent = Heimdall.Rdp.RdpFileGenerator.Generate(new Heimdall.Rdp.RdpFileOptions
             {
                 Host = rdpHost,
@@ -438,7 +446,8 @@ internal sealed class RdpHandler : IProtocolHandler
                 SelectedMonitorIndices = resolution.SelectedMonitorIndices,
                 AdminMode = server.RdpAdminMode,
                 GatewayHostname = server.RdpGateway,
-                Redirections = redirections
+                Redirections = redirections,
+                PromptForCredentials = promptForCredentials
             });
 
             if (OperatingSystem.IsWindows())
@@ -706,6 +715,33 @@ internal sealed class RdpHandler : IProtocolHandler
         }
     }
 
+    // Decided from what is stored now and written into the file, never from how long ago another
+    // launch staged its entry: the client reads the entry when it connects, and a window of its
+    // own left open can hold the connection for any time.
+    private bool MustPromptForCredentials(string host)
+    {
+        Heimdall.Rdp.RdpClientStoredEntry entry = Heimdall.Rdp.RdpClientStoredEntry.None;
+        try
+        {
+            entry = _credentialManager.FindEntryForRdpClient(host);
+        }
+        catch (Exception)
+        {
+            // Silent on purpose, like the policy read below: only a launch without a stored
+            // password comes here, so any line about it would tell that the profile has none.
+            // Nothing is lost, the entry stays None and the launch goes the cautious way.
+        }
+
+        return entry switch
+        {
+            Heimdall.Rdp.RdpClientStoredEntry.StagedByHeimdall => true,
+            Heimdall.Rdp.RdpClientStoredEntry.SavedOutsideHeimdall => false,
+            // Nothing stored: the user is asked anyway, unless a policy lets Windows sign in by
+            // itself, and then the question would be new.
+            _ => !_sessionSignOnMayApply()
+        };
+    }
+
     // The lease names the one reference this connect took, so giving it back here and again
     // from the pane close that follows a failed connect releases it only once.
     private void ReleaseTunnelIfNeeded(bool usesTunnel, int tunnelLocalPort, long tunnelLeaseId)
@@ -924,6 +960,12 @@ internal interface IRdpCredentialManager
     /// Deletes the entries an earlier launch wrote and never released. Returns how many.
     /// </summary>
     int SweepStaleCredentials(Action<string>? warn);
+
+    /// <summary>
+    /// Says what the client would find stored for this host. See
+    /// <see cref="Heimdall.Rdp.CredentialManagerHelper.FindEntryForRdpClient(string)"/>.
+    /// </summary>
+    Heimdall.Rdp.RdpClientStoredEntry FindEntryForRdpClient(string host);
 }
 
 internal delegate Task<bool> RdpCredentialAutofillOperation(
@@ -973,5 +1015,10 @@ internal sealed class RdpCredentialManager : IRdpCredentialManager
     public int SweepStaleCredentials(Action<string>? warn)
     {
         return Heimdall.Rdp.CredentialManagerHelper.SweepStaleOwnedCredentials(warn);
+    }
+
+    public Heimdall.Rdp.RdpClientStoredEntry FindEntryForRdpClient(string host)
+    {
+        return Heimdall.Rdp.CredentialManagerHelper.FindEntryForRdpClient(host);
     }
 }

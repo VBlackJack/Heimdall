@@ -196,6 +196,8 @@ Also use UI Automation (`System.Windows.Automation`) for modern XAML-based CredU
 
 When autofill silently fails, enable Debug-level logging for `CredentialAutofill` and inspect the broker enumeration entry added in `1d7c78c`: candidate window titles, process names, and rejection reasons show why a prompt was rejected. These diagnostics include metadata only; credential fields and edit-field contents do not appear in the log.
 
+**External mode on Windows 11**: the prompt of mstsc.exe is drawn by `CredentialUIBroker` and its title is always "Windows Security", without the name of the machine. Heimdall cannot tell which machine the prompt is for (it can also be the RD Gateway), so it leaves it to you: the log says `host-title-mismatch`, or `host-name-not-whole` when the name of the machine is only a part of the title. `owner-unknown` and `owned-by-another-process` mean that the title named the machine but the prompt could not be tied to this mstsc.exe. The stored password still reaches mstsc.exe through the Windows entry, except where Credential Guard forbids its use.
+
 **Files**: `CredentialAutofill.cs` - `GetVisibleWindows()`, `InjectPassword()`
 
 ---
@@ -1475,3 +1477,5 @@ A text editor works only if it adds a Unix line break (LF): OpenSSH also refuses
 3. If you often open both together, use the Embedded mode for one of them, or give each machine its own name (two DNS names for the same address). If the certificate of the machine does not carry that name, mstsc.exe can show a warning, or refuse the connection when strict server authentication is on.
 
 The delay is in `Settings > RDP > Behavior`, in the closed section **Advanced timeouts**: **.rdp file and credential cleanup delay (external mode)**. A shorter delay leaves mstsc.exe less time to read the password.
+
+A session with no stored password is never refused: mstsc.exe asks for the password, unless you saved one in Windows for this address or a policy signs you in.

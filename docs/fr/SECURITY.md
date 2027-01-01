@@ -705,8 +705,38 @@ adresse la partagent, et la seconde aurait reçu le mot de passe de la première
 aucune application relire ce mot de passe : Heimdall garde donc en mémoire une empreinte à clé de
 ce qu'il a déposé, avec une clé créée à chaque démarrage, jusqu'à la disparition de l'entrée.
 Cette empreinte n'est jamais journalisée ni enregistrée. Un second lancement avec le même compte
-et le même mot de passe conserve l'entrée et se poursuit, comme avant. Un lancement qui ne dépose
-aucun mot de passe n'est pas comparé.
+et le même mot de passe conserve l'entrée et se poursuit, comme avant.
+
+Un lancement qui ne dépose aucun mot de passe n'est jamais refusé, mais il ne doit pas non plus
+rencontrer cette entrée : mstsc.exe cherche une entrée par le seul nom d'hôte, au moment où il se
+connecte et non à son démarrage, et ouvre la session sous le compte qu'il trouve, quel que soit le
+compte nommé dans le fichier `.rdp`. Avec NLA activé, Heimdall regarde donc la première entrée que
+le client trouverait (`CredentialManagerHelper.FindEntryForRdpClient`) et écrit
+`prompt for credentials:i:1` dans le fichier quand cette entrée est l'une des siennes, ou quand il
+n'y en a pas encore, car un lancement ultérieur pourrait en déposer une pendant que mstsc.exe attend
+sur sa propre fenêtre d'avertissement. Une entrée enregistrée hors de Heimdall est utilisée sans
+question, comme avant. Trois limites demeurent :
+
+- Quand une stratégie de la machine laisse Windows se connecter avec le compte de la session Windows
+  (`AllowDefaultCredentials`, `AllowDefCredentialsWhenNTLMOnly` ou `RestrictedRemoteAdministration`
+  sous `CredentialsDelegation`), la ligne n'est écrite que pour une entrée déjà présente. Sinon, elle
+  ajouterait une question là où la stratégie n'en pose aucune. Un lancement qui attend encore sur sa
+  fenêtre d'avertissement quand un lancement ultérieur dépose une entrée n'est alors pas protégé.
+- Le même ordre reste ouvert quand l'utilisateur a enregistré une entrée sous le seul nom d'hôte,
+  sans `TERMSRV/` : la ligne n'est pas écrite, pour que cette entrée continue de servir sans
+  question, mais le client regarde d'abord `TERMSRV/<hôte>` et prendrait l'entrée déposée entre-temps.
+- Un lancement qui a déposé son mot de passe perd son entrée après le délai de nettoyage. Si
+  mstsc.exe attend encore sur sa fenêtre d'avertissement à ce moment-là, il peut rencontrer l'entrée
+  d'un lancement ultérieur vers la même adresse. Répondez à cette fenêtre avant d'ouvrir un autre
+  compte sur la même adresse.
+
+Avec NLA désactivé, mstsc.exe n'utilise pas du tout l'entrée.
+
+La surveillance qui remplit l'invite Windows n'accepte une invite dessinée par `CredentialUIBroker`
+que si son titre nomme l'hôte en entier, mots génériques du titre mis à part, et si sa fenêtre
+propriétaire appartient au client surveillé, ou à la surface de la session pour une session intégrée.
+Sous Windows 11, le titre de cette invite ne nomme jamais l'hôte : la surveillance laisse donc
+l'invite d'une session externe à l'utilisateur.
 
 Windows ne conserve qu'**une seule** empreinte de serveur RDP par nom d'hôte.
 Derrière un même nom il y a pourtant souvent plusieurs machines - un pool de
