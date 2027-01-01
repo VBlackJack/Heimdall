@@ -171,6 +171,8 @@
   "ErrorFtpsSessionCertificateInvalid": "The FTPS certificate you trusted for this session for {0}:{1} is no longer valid: it has expired or been revoked. Connection refused. It is not listed in Settings: to be asked about the certificate again, restart Heimdall.",
   "ErrorFtpsCertificateMismatchDetail": "Stored: {0}. Presented: {1}.",
   "ErrorFtpsCertificateRejected": "FTPS certificate was not trusted. Connection refused.",
+  "ErrorFtpsCertificateOutsideValidity": "The FTPS certificate for {0}:{1} is outside its validity period (from {2} until {3}): it has expired or is not valid yet. Renew it on the server, or check this PC's clock. Connection refused.",
+  "ErrorFtpsCertificateUnacceptable": "The FTPS certificate for {0}:{1} cannot be trusted: Windows reports a problem that no confirmation can override, such as a revoked certificate, an invalid signature or a wrong usage. Ask the server administrator to install a valid certificate. Connection refused.",
   "ErrorFtpsPinnedCertificateInvalid": "The stored FTPS certificate for {0}:{1} is no longer valid: it has expired, been revoked, or its revocation status can no longer be checked. Connection refused. To trust a replacement, forget the stored certificate in Settings: Security > FTPS certificates.",
   "FtpsCertificateFirstUseTitle": "Unknown FTPS certificate",
   "FtpsCertificateFirstUseWarning": "The FTPS certificate for {0}:{1} is not trusted by the operating system. Verify the certificate details and fingerprint before accepting.",

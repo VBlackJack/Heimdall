@@ -23,6 +23,9 @@ namespace Heimdall.Sftp.Tests;
 
 public sealed class FtpsCertificateTrustTests
 {
+    private const string ServerAuthenticationOid = "1.3.6.1.5.5.7.3.1";
+    private const string ClientAuthenticationOid = "1.3.6.1.5.5.7.3.2";
+
     [Fact]
     public void ValidateServerCertificate_ValidUnknownCertificate_PinsSilently()
     {
@@ -228,6 +231,68 @@ public sealed class FtpsCertificateTrustTests
         Assert.Equal(0, verifier.CallCount);
     }
 
+    /// <remarks>
+    /// What the next connection refuses on a pinned certificate is refused on first use, so the
+    /// prompt never offers a trust that cannot be honoured.
+    /// </remarks>
+    [Theory]
+    [InlineData(-30, -1)]
+    [InlineData(1, 30)]
+    public void ValidateServerCertificate_UnknownCertificateOutsideItsValidity_IsRefusedWithoutAPrompt(
+        int notBeforeDays,
+        int notAfterDays)
+    {
+        using var certificate = CreateCertificate("CN=outside.example.com", notBeforeDays, notAfterDays);
+        using var chain = BuildChain(certificate);
+        var store = new FtpsCertificateStore();
+        var verifier = new RecordingVerifier(FtpsCertificateDecision.Accept);
+        var browser = new FtpBrowser(store, verifier);
+
+        var ex = Assert.Throws<FtpsCertificateRejectedException>(() =>
+            browser.ValidateServerCertificate(
+                "outside.example.com",
+                21,
+                certificate,
+                chain,
+                SslPolicyErrors.RemoteCertificateChainErrors,
+                "certificate outside its validity period"));
+
+        Assert.Equal(FtpsCertificateRejectionReason.OutsideValidityPeriod, ex.Reason);
+        Assert.Equal(new DateTimeOffset(certificate.NotBefore), ex.NotBefore);
+        Assert.Equal(new DateTimeOffset(certificate.NotAfter), ex.NotAfter);
+        Assert.Equal(0, verifier.CallCount);
+        Assert.Null(store.GetEntry("outside.example.com", 21));
+        Assert.Null(store.GetSessionEntry("outside.example.com", 21));
+    }
+
+    [Fact]
+    public void ValidateServerCertificate_UnknownCertificateWithAWrongUsage_IsRefusedWithoutAPrompt()
+    {
+        using var certificate = CreateClientOnlyCertificate("CN=usage.example.com");
+        using var chain = new X509Chain();
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        chain.ChainPolicy.ApplicationPolicy.Add(new Oid(ServerAuthenticationOid));
+        _ = chain.Build(certificate);
+        var store = new FtpsCertificateStore();
+        var verifier = new RecordingVerifier(FtpsCertificateDecision.Accept);
+        var browser = new FtpBrowser(store, verifier);
+
+        var ex = Assert.Throws<FtpsCertificateRejectedException>(() =>
+            browser.ValidateServerCertificate(
+                "usage.example.com",
+                21,
+                certificate,
+                chain,
+                SslPolicyErrors.RemoteCertificateChainErrors,
+                "wrong usage"));
+
+        Assert.Contains(chain.ChainStatus, status => status.Status == X509ChainStatusFlags.NotValidForUsage);
+
+        Assert.Equal(FtpsCertificateRejectionReason.NonOverridableChainError, ex.Reason);
+        Assert.Equal(0, verifier.CallCount);
+        Assert.Null(store.GetEntry("usage.example.com", 21));
+    }
+
     [Fact]
     public void RefreshLastSeen_EmitsUpdatedEntryForPersistence()
     {
@@ -319,6 +384,39 @@ public sealed class FtpsCertificateTrustTests
             key,
             HashAlgorithmName.SHA256,
             RSASignaturePadding.Pkcs1);
+
+        using var certificate = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(-1),
+            DateTimeOffset.UtcNow.AddDays(30));
+        return X509CertificateLoader.LoadCertificate(certificate.Export(X509ContentType.Cert));
+    }
+
+    private static X509Certificate2 CreateCertificate(string subjectName, int notBeforeDays, int notAfterDays)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest(
+            subjectName,
+            key,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+
+        using var certificate = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddDays(notBeforeDays),
+            DateTimeOffset.UtcNow.AddDays(notAfterDays));
+        return X509CertificateLoader.LoadCertificate(certificate.Export(X509ContentType.Cert));
+    }
+
+    private static X509Certificate2 CreateClientOnlyCertificate(string subjectName)
+    {
+        using var key = RSA.Create(2048);
+        var request = new CertificateRequest(
+            subjectName,
+            key,
+            HashAlgorithmName.SHA256,
+            RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            [new Oid(ClientAuthenticationOid)],
+            critical: false));
 
         using var certificate = request.CreateSelfSigned(
             DateTimeOffset.UtcNow.AddDays(-1),
