@@ -48,6 +48,22 @@ public sealed class SnmpGatewayWalkOutcomeTests
         Assert.Equal("Timeout: No Response from 10.0.0.1", failure.Detail);
     }
 
+    private const string MultiLineEntry =
+        "iso.3.6.1.2.1.1.1.0 = STRING: \"Cisco IOS Software\nTechnical Support: http://www.cisco.com/techsupport\"";
+
+    [Theory]
+    [InlineData(MultiLineEntry + "\nTimeout: No Response from 10.0.0.1", "Timeout: No Response from 10.0.0.1")]
+    [InlineData("Timeout: No Response from 10.0.0.1\n" + MultiLineEntry, "Timeout: No Response from 10.0.0.1")]
+    [InlineData(MultiLineEntry, "")]
+    public void AValueOverSeveralLines_IsNotTakenForTheReason(string output, string reason)
+    {
+        SnmpWalkFailedException failure = Assert.Throws<SnmpWalkFailedException>(
+            () => SnmpWalkerService.ReadWalkOutput(output, 1, null, CancellationToken.None));
+
+        Assert.Single(failure.Entries);
+        Assert.Equal(reason, failure.Detail);
+    }
+
     [Fact]
     public void AWalkThatSucceeded_ReturnsItsEntries()
     {

@@ -57,7 +57,7 @@ public interface ISnmpWalkerService
 
 /// <summary>
 /// The gateway's <c>snmpwalk</c> ended in failure. <see cref="Entries"/> holds what it printed
-/// first, and <see cref="Detail"/> the first line that is not an entry.
+/// first, and <see cref="Detail"/> the line that gives the reason, empty when none does.
 /// </summary>
 public sealed class SnmpWalkFailedException(
     IReadOnlyList<SnmpEntry> entries, int exitStatus, string detail)
@@ -82,6 +82,10 @@ public sealed class SnmpCommunityNotTestedException(Exception? innerException = 
 /// </summary>
 public sealed class SnmpWalkerService : ISnmpWalkerService
 {
+    /// <summary>How the lines net-snmp writes about its own failures begin.</summary>
+    private static readonly string[] NetSnmpErrorPrefixes =
+        ["Timeout:", "Error in packet", "Error:", "snmpwalk:"];
+
     /// <summary>Longest wait for one gateway snmpget, which itself gives up after two seconds.</summary>
     private static readonly TimeSpan GatewayCommunityCommandTimeout = TimeSpan.FromSeconds(10);
 
@@ -273,16 +277,22 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
         CancellationToken ct)
     {
         var entries = new List<SnmpEntry>();
-        var detail = string.Empty;
+        var firstOtherLine = string.Empty;
+        var errorLine = string.Empty;
         foreach (var line in (output ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             ct.ThrowIfCancellationRequested();
             var parsed = SnmpCodec.ParseSnmpWalkLine(line.Trim());
             if (parsed is null)
             {
-                if (detail.Length == 0)
+                var text = line.Trim();
+                if (NetSnmpErrorPrefixes.Any(prefix => text.StartsWith(prefix, StringComparison.Ordinal)))
                 {
-                    detail = line.Trim();
+                    errorLine = text;
+                }
+                else if (firstOtherLine.Length == 0)
+                {
+                    firstOtherLine = text;
                 }
 
                 continue;
@@ -295,6 +305,9 @@ public sealed class SnmpWalkerService : ISnmpWalkerService
                 LatestEntry = parsed,
             });
         }
+
+        // Beside entries, an unknown line is most likely the rest of a value over several lines.
+        var detail = errorLine.Length > 0 || entries.Count > 0 ? errorLine : firstOtherLine;
 
         return exitStatus is { } status && status != 0
             ? throw new SnmpWalkFailedException(entries, status, detail)
