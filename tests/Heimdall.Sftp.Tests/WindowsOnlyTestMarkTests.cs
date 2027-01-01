@@ -28,6 +28,7 @@ public sealed class WindowsOnlyTestMarkTests
 {
     public static TheoryData<Type, string> TestsThatNeedWindows() => new()
     {
+        { typeof(AtomicLocalFileTests), nameof(AtomicLocalFileTests.Replace_DoesNotWaitToRetryOnceCancelled) },
         { typeof(RemoteFileEditorLifecycleTests), nameof(RemoteFileEditorLifecycleTests.CloseEdit_EditorStillRunning_KeepsTheStagedCopy) },
         { typeof(RemoteFileEditorLifecycleTests), nameof(RemoteFileEditorLifecycleTests.CloseEdit_EditorExited_DeletesTheStagedCopy) },
         { typeof(RemoteFileEditorKeeperTests), nameof(RemoteFileEditorKeeperTests.ACleanCloseWhoseEditorMayStillRun_MarksTheCopyWithItsIdentity_AndStoresNothing) },

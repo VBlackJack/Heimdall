@@ -102,7 +102,8 @@ public sealed class AtomicLocalFileTests : IDisposable
         Assert.Equal([finalPath], Directory.GetFiles(_testDirectory));
     }
 
-    [Fact]
+    // Only Windows refuses to replace a file that is held open.
+    [WindowsFact]
     public void Replace_DoesNotWaitToRetryOnceCancelled()
     {
         string finalPath = Path.Combine(_testDirectory, "held.txt");
