@@ -545,6 +545,35 @@ public sealed class EmbeddedSftpViewModelTests
     }
 
     [Fact]
+    public async Task UploadEntriesAsync_UploadsTheBatchThroughOneScope()
+    {
+        EmbeddedSftpViewModel viewModel = new(new FakeUiDispatcher())
+        {
+            CurrentPath = "/srv"
+        };
+        LoggingRemoteBrowserTests.ScopedRemoteBrowser browser = new();
+        SetBrowser(viewModel, browser);
+
+        string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        string first = Path.Combine(root, "a.txt");
+        string second = Path.Combine(root, "b.txt");
+        await File.WriteAllTextAsync(first, "payload");
+        await File.WriteAllTextAsync(second, "payload");
+
+        try
+        {
+            await viewModel.UploadEntriesAsync([first, second], "/srv");
+
+            Assert.Equal(["/srv/a.txt", "/srv/b.txt"], browser.ScopedUploads);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task UploadEntriesAsync_RemoteDirectoryAlreadyExists_MergesAndUploadsFiles()
     {
         FakeUiDispatcher dispatcher = new();

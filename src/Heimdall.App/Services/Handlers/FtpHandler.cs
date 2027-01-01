@@ -206,11 +206,34 @@ internal sealed class FtpHandler : IProtocolHandler
                 ex.Port.ToString(CultureInfo.InvariantCulture));
         }
 
+        // Refused on first use: nothing is stored, and the user was asked nothing.
+        if (ex.Reason == FtpsCertificateRejectionReason.OutsideValidityPeriod)
+        {
+            return _localizer.Format(
+                "ErrorFtpsCertificateOutsideValidity",
+                ex.Host,
+                ex.Port.ToString(CultureInfo.InvariantCulture),
+                FormatCertificateDate(ex.NotBefore),
+                FormatCertificateDate(ex.NotAfter));
+        }
+
+        if (ex.Reason == FtpsCertificateRejectionReason.NonOverridableChainError)
+        {
+            return _localizer.Format(
+                "ErrorFtpsCertificateUnacceptable",
+                ex.Host,
+                ex.Port.ToString(CultureInfo.InvariantCulture));
+        }
+
         var rejected = _localizer["ErrorFtpsCertificateRejected"];
         return string.Equals(rejected, "ErrorFtpsCertificateRejected", StringComparison.Ordinal)
             ? "FTPS certificate was not trusted. Connection refused."
             : rejected;
     }
+
+    /// <summary>A validity date as the first-use prompt writes it.</summary>
+    private static string FormatCertificateDate(DateTimeOffset? date)
+        => date?.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) ?? string.Empty;
 
     private static bool IsValidFtpHost(string host)
     {

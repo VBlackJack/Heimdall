@@ -2299,7 +2299,11 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
             // Download file content for embedded editing
             tempPath = EditorTempPaths.CreateWorkingDirectory();
             _activeEditTempDirs.Add(tempPath);
-            string localPath = Path.Combine(tempPath, Path.GetFileName(file.Name));
+
+            // Only the staged copy's name is cleaned, as in the external editor: the remote path
+            // still drives the download and the upload.
+            string localPath = Path.Combine(
+                tempPath, Core.Utilities.LocalFileNameSafety.Sanitize(Path.GetFileName(file.Name)));
 
             bool useSudo = false;
             int downloadExceededSizeLimit = 0;
@@ -2399,7 +2403,9 @@ public partial class EmbeddedSftpView : UserControl, IDisposable, ICloseGuard, I
 
                 if (openedImplicitly && BinaryFileSniffer.LooksBinary(localPath))
                 {
+                    // Nothing is loading any more, however the download question is answered.
                     CleanupEditTempDir(tempPath);
+                    UpdateBackgroundStatus(L("SftpStatusReady"));
                     await OfferDownloadForBinaryFileAsync(file);
                     return;
                 }

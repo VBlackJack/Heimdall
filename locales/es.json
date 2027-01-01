@@ -172,6 +172,8 @@
   "ErrorFtpsSessionCertificateInvalid": "El certificado FTPS que aprob\u00f3 para esta sesi\u00f3n para {0}:{1} ya no es v\u00e1lido: ha caducado o ha sido revocado. Conexi\u00f3n rechazada. No aparece en Ajustes: para que se le vuelva a preguntar, reinicie Heimdall.",
   "ErrorFtpsCertificateMismatchDetail": "Almacenada: {0}. Presentada: {1}.",
   "ErrorFtpsCertificateRejected": "No se confi\u00f3 en el certificado FTPS. Conexi\u00f3n rechazada.",
+  "ErrorFtpsCertificateOutsideValidity": "El certificado FTPS de {0}:{1} est\u00e1 fuera de su periodo de validez (del {2} al {3}): ha caducado o todav\u00eda no es v\u00e1lido. Renu\u00e9velo en el servidor o compruebe el reloj de este PC. Conexi\u00f3n rechazada.",
+  "ErrorFtpsCertificateUnacceptable": "No se puede confiar en el certificado FTPS de {0}:{1}: Windows indica un problema que ninguna confirmaci\u00f3n puede anular, como un certificado revocado, una firma no v\u00e1lida o un uso no permitido. Pida al administrador del servidor que instale un certificado v\u00e1lido. Conexi\u00f3n rechazada.",
   "ErrorFtpsPinnedCertificateInvalid": "El certificado FTPS almacenado para {0}:{1} ya no es v\u00e1lido: ha caducado, ha sido revocado o su estado de revocaci\u00f3n ya no puede comprobarse. Conexi\u00f3n rechazada. Para confiar en uno nuevo, olvide el certificado almacenado en Ajustes: Seguridad > Certificados FTPS.",
   "FtpsCertificateFirstUseTitle": "Certificado FTPS desconocido",
   "FtpsCertificateFirstUseWarning": "El sistema operativo no conf\u00eda en el certificado FTPS de {0}:{1}. Verifica los detalles del certificado y la huella antes de aceptar.",
