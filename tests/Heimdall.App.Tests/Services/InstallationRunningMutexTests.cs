@@ -17,7 +17,9 @@
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
 using Heimdall.App.Services;
+using Heimdall.App.Tests.Views.EmbeddedRdp;
 
 namespace Heimdall.App.Tests.Services;
 
@@ -93,9 +95,17 @@ public sealed class InstallationRunningMutexTests
     {
         string startup = File.ReadAllText(Path.Combine(FindRepoRoot(), "src", "Heimdall.App", "App.xaml.cs"));
 
-        Assert.Matches(
-            @"InstallationRunningMutex\.TryHold\(\s*UpdateSource\.RunningMutexName,[^;]*\.IsInstalledInPlace\(\)\)",
-            startup);
+        // The block that builds the services, with each call on one line.
+        string logic = Regex.Replace(ViewSource.WithoutCommentsAndLiterals(startup), @"(?<=[(,=])\s+", " ")
+            .Replace("( ", "(", StringComparison.Ordinal);
+        string block = ViewSource.HandlerBody(logic, "var splash = CreateSplashWindow();");
+
+        Assert.True(
+            ViewSource.IsStatementOfTheMethodBody(
+                block,
+                "_installationRunningMutex = InstallationRunningMutex.TryHold(UpdateSource.RunningMutexName, "
+                    + "_serviceProvider.GetRequiredService<IVariantDetector>().IsInstalledInPlace());"),
+            "the startup does not hold the mutex the Setup script names");
     }
 
     private static bool Exists(string name)
