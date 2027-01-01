@@ -634,7 +634,35 @@ behind one address share it, and the second would have received the password of 
 does not let an application read that password back, so Heimdall keeps in memory a keyed hash of
 what it staged, with a key made at each start, until the entry is gone. The hash is never logged or
 stored. A second launch with the same account and the same password keeps the entry and proceeds,
-as before. A launch that stages no password is not compared.
+as before.
+
+A launch that stages no password is never refused, but it must not meet that entry either: mstsc.exe
+looks an entry up by the host alone when it connects, not when it starts, and signs in with the
+account it finds, whatever account the `.rdp` file names. With NLA on, Heimdall therefore looks at
+the first entry the client would find (`CredentialManagerHelper.FindEntryForRdpClient`) and writes
+`prompt for credentials:i:1` in the file when that entry is one of its own, or when there is none
+yet, since a later launch could stage one while mstsc.exe waits on its own warning window. An entry
+saved outside Heimdall is used silently, as before. Three limits remain:
+
+- When a machine policy lets Windows sign in with the account of the Windows session
+  (`AllowDefaultCredentials`, `AllowDefCredentialsWhenNTLMOnly` or `RestrictedRemoteAdministration`
+  under `CredentialsDelegation`), the line is written only for an entry that is already there. It
+  would otherwise add a question where the policy asks for none. A launch that is still waiting on
+  its warning window when a later launch stages an entry is then not protected.
+- The same order stays open when the user saved an entry under the bare host name, without `TERMSRV/`:
+  no line is written, so that this entry keeps working without a question, but the client looks at
+  `TERMSRV/<host>` first and would take the entry staged in the meantime.
+- A launch that did stage its password loses its entry after the cleanup delay. If mstsc.exe is still
+  waiting on its warning window then, it can meet the entry of a later launch to the same address.
+  Answer that window before opening another account on the same address.
+
+With NLA off, mstsc.exe does not use the entry at all.
+
+The watcher that fills the Windows prompt accepts a prompt drawn by `CredentialUIBroker` only when
+its title names the host as a whole name, the generic words of the title set aside, and when its
+owner window belongs to the client it watches, or to the session's own surface for an embedded
+session. On Windows 11 the title of that prompt never names the host, so the watcher leaves the
+prompt of an external session to the user.
 
 Windows keeps exactly **one** RDP server thumbprint per host name. Behind a
 single name there is often more than one machine - a pool of domain

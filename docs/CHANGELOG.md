@@ -12,6 +12,13 @@
 
 All notable changes to Heimdall are documented in this file.
 
+## Unreleased
+
+### Connections, tabs and panes
+
+- External Remote Desktop: a session with no stored password no longer signs in with the account of another session. When another external session to the same address had just been opened with a stored password, mstsc.exe could use that account and that password for this one, without asking, whatever the order of the two launches and even if its own warning window stayed open for a while. mstsc.exe now asks for the password, as it does when nothing is stored. A password you saved yourself in Windows for this address is still used without a question. Some cases are not covered, and the security guide lists them: for example a session opened first and still waiting on the warning window of mstsc.exe when the other one is opened, on a computer where a policy lets Windows sign in with your Windows account, or where you saved a password for the bare name of the machine.
+- External Remote Desktop: the automatic filling of the Windows password prompt no longer accepts the prompt of another session or of another program. It could, when the name of the machine was also found in the title of the prompt, for example `win` in "Windows Security".
+
 ## 2026-12-31: Two external Remote Desktop launches no longer mix their passwords
 
 ### Connections, tabs and panes

@@ -196,6 +196,8 @@ Utiliser également UI Automation (`System.Windows.Automation`) pour les boîtes
 
 Lorsque le remplissage automatique échoue silencieusement, activez la journalisation de niveau Debug pour `CredentialAutofill` et examinez l'entrée d'énumération des brokers ajoutée dans `1d7c78c` : les titres des fenêtres candidates, les noms de processus et les motifs de rejet expliquent pourquoi une invite a été rejetée. Ces diagnostics ne contiennent que des métadonnées ; les champs d'identifiants et le contenu des champs de saisie n'apparaissent pas dans le journal.
 
+**Mode Externe sous Windows 11** : l'invite de mstsc.exe est dessinée par `CredentialUIBroker` et son titre est toujours "Sécurité Windows", sans le nom de la machine. Heimdall ne peut pas savoir pour quelle machine elle est affichée (cela peut aussi être la passerelle RD) et vous la laisse donc : le journal indique `host-title-mismatch`, ou `host-name-not-whole` quand le nom de la machine n'est qu'un morceau du titre. `owner-unknown` et `owned-by-another-process` signifient que le titre nommait la machine, mais que l'invite n'a pas pu être rattachée à ce mstsc.exe. Le mot de passe enregistré parvient toujours à mstsc.exe par l'entrée Windows, sauf quand Credential Guard en interdit l'usage.
+
 **Fichiers** : `CredentialAutofill.cs` - `GetVisibleWindows()`, `InjectPassword()`
 
 ---
@@ -1475,3 +1477,5 @@ Un éditeur de texte ne convient que s'il ajoute un saut de ligne Unix (LF) : Op
 3. Si vous ouvrez souvent les deux ensemble, utilisez le mode Intégré pour l'une d'elles, ou donnez à chaque machine son propre nom (deux noms DNS pour la même adresse). Si le certificat de la machine ne porte pas ce nom, mstsc.exe peut afficher un avertissement, ou refuser la connexion quand l'authentification serveur stricte est activée.
 
 Le délai se trouve dans `Paramètres > RDP > Comportement`, dans la section repliée **Timeouts avancés** : **Délai de nettoyage du fichier .rdp et des identifiants (mode externe)**. Un délai plus court laisse moins de temps à mstsc.exe pour lire le mot de passe.
+
+Une session sans mot de passe enregistré n'est jamais refusée : mstsc.exe demande le mot de passe, sauf si vous en avez enregistré un dans Windows pour cette adresse ou si une stratégie ouvre la session pour vous.
