@@ -4670,26 +4670,45 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     {
         IsVaultHelloBusy = true;
         VaultHelloStatusText = _localizer["SettingsVaultHelloStatusEnrolling"];
+        string? failureKey;
         try
         {
             await _vaultLifecycle.EnrollHelloAsync(cancellationToken);
-        }
-        catch (VaultHelloException)
-        {
-            VaultHelloStatusText = _localizer["SettingsVaultHelloStatusUnavailable"];
+            await RefreshAfterVaultHelloChangeAsync();
             return;
+        }
+        catch (VaultHelloException ex)
+        {
+            failureKey = ex.Reason switch
+            {
+                // The user chose not to: the card keeps saying that Hello is available.
+                VaultHelloFailureReason.UserCanceled or VaultHelloFailureReason.UserPrefersPassword => null,
+                VaultHelloFailureReason.Unavailable => "SettingsVaultHelloStatusUnavailable",
+                _ => "SettingsVaultHelloStatusEnrollFailed"
+            };
         }
         catch (InvalidOperationException)
         {
-            VaultHelloStatusText = _localizer["SettingsVaultHelloStatusUnlockRequired"];
-            return;
-        }
-        finally
-        {
-            IsVaultHelloBusy = false;
+            failureKey = "SettingsVaultHelloStatusUnlockRequired";
         }
 
+        ShowVaultHelloOutcome(failureKey);
+    }
+
+    private async Task RefreshAfterVaultHelloChangeAsync()
+    {
+        IsVaultHelloBusy = false;
         await RefreshVaultStatusAsync();
+    }
+
+    // Ending the busy state rewrites the status from the card's state, so a failure is said after it.
+    private void ShowVaultHelloOutcome(string? failureKey)
+    {
+        IsVaultHelloBusy = false;
+        if (failureKey is not null)
+        {
+            VaultHelloStatusText = _localizer[failureKey];
+        }
     }
 
     private bool CanRunDisableVaultHello() => CanDisableVaultHello;
@@ -4703,12 +4722,20 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         {
             await _vaultLifecycle.RemoveHelloAsync(cancellationToken);
         }
-        finally
+        catch (OperationCanceledException)
         {
             IsVaultHelloBusy = false;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"Windows Hello vault removal failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            ShowVaultHelloOutcome("SettingsVaultHelloStatusRemoveFailed");
+            return;
         }
 
-        await RefreshVaultStatusAsync();
+        await RefreshAfterVaultHelloChangeAsync();
     }
 
     public async Task RefreshVaultStatusAsync()

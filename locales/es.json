@@ -3669,6 +3669,8 @@
   "SettingsVaultHelloStatusEnrolling": "Activando el desbloqueo con Windows Hello",
   "SettingsVaultHelloStatusRemoving": "Desactivando el desbloqueo con Windows Hello",
   "SettingsVaultHelloStatusUnlockRequired": "Desbloquea el almac\u00e9n con tu contrase\u00f1a maestra antes de activar el desbloqueo con Windows Hello.",
+  "SettingsVaultHelloStatusEnrollFailed": "No se pudo activar el desbloqueo con Windows Hello. Int\u00e9ntalo de nuevo o sigue usando tu contrase\u00f1a maestra.",
+  "SettingsVaultHelloStatusRemoveFailed": "No se pudo desactivar el desbloqueo con Windows Hello. Int\u00e9ntalo de nuevo.",
   "VaultFieldNewPassword": "Nueva contrase\u00f1a maestra",
   "VaultFieldConfirmPassword": "Confirmar contrase\u00f1a maestra",
   "VaultFieldCurrentPassword": "Contrase\u00f1a maestra actual",

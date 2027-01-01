@@ -3669,6 +3669,8 @@
   "SettingsVaultHelloStatusEnrolling": "Activation du d\u00e9verrouillage Windows Hello",
   "SettingsVaultHelloStatusRemoving": "D\u00e9sactivation du d\u00e9verrouillage Windows Hello",
   "SettingsVaultHelloStatusUnlockRequired": "D\u00e9verrouillez le coffre avec votre mot de passe ma\u00eetre avant d'activer Windows Hello.",
+  "SettingsVaultHelloStatusEnrollFailed": "Le d\u00e9verrouillage Windows Hello n'a pas pu \u00eatre activ\u00e9. R\u00e9essayez, ou continuez avec votre mot de passe ma\u00eetre.",
+  "SettingsVaultHelloStatusRemoveFailed": "Le d\u00e9verrouillage Windows Hello n'a pas pu \u00eatre d\u00e9sactiv\u00e9. R\u00e9essayez.",
   "VaultFieldNewPassword": "Nouveau mot de passe ma\u00eetre",
   "VaultFieldConfirmPassword": "Confirmer le mot de passe ma\u00eetre",
   "VaultFieldCurrentPassword": "Mot de passe ma\u00eetre actuel",

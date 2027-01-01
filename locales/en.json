@@ -3669,6 +3669,8 @@
   "SettingsVaultHelloStatusEnrolling": "Enabling Windows Hello unlock",
   "SettingsVaultHelloStatusRemoving": "Disabling Windows Hello unlock",
   "SettingsVaultHelloStatusUnlockRequired": "Unlock the vault with your master password before enabling Windows Hello unlock.",
+  "SettingsVaultHelloStatusEnrollFailed": "Windows Hello unlock could not be enabled. Try again, or keep using your master password.",
+  "SettingsVaultHelloStatusRemoveFailed": "Windows Hello unlock could not be disabled. Try again.",
   "VaultFieldNewPassword": "New master password",
   "VaultFieldConfirmPassword": "Confirm master password",
   "VaultFieldCurrentPassword": "Current master password",

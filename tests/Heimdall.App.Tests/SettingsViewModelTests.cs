@@ -5576,7 +5576,8 @@ public sealed partial class SettingsViewModelTests : IDisposable
         SftpSudoFallbackPolicy? sftpSudoFallbackPolicy = null,
         Heimdall.App.Services.IToolAvailability? toolAvailability = null,
         Heimdall.App.Services.ToolRegistry? toolRegistry = null,
-        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null)
+        SessionHealthMonitorPolicy? sessionHealthMonitorPolicy = null,
+        VaultLifecycleService? vaultLifecycle = null)
     {
         localizer ??= new LocalizationManager();
         sftpSudoFallbackPolicy ??= new SftpSudoFallbackPolicy(() => null);
@@ -5609,7 +5610,7 @@ public sealed partial class SettingsViewModelTests : IDisposable
             trustedHostKeys,
             trustedRdpCertificates,
             new PinManager(),
-            new VaultLifecycleService(config),
+            vaultLifecycle ?? new VaultLifecycleService(config),
             updateService,
             appVersionProvider,
             installFlow,
