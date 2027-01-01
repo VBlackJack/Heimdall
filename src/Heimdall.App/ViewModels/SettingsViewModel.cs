@@ -4670,12 +4670,12 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
     {
         IsVaultHelloBusy = true;
         VaultHelloStatusText = _localizer["SettingsVaultHelloStatusEnrolling"];
-        string? failureKey;
+        string? failureKey = null;
+        bool enrolled = false;
         try
         {
             await _vaultLifecycle.EnrollHelloAsync(cancellationToken);
-            await RefreshAfterVaultHelloChangeAsync();
-            return;
+            enrolled = true;
         }
         catch (VaultHelloException ex)
         {
@@ -4690,6 +4690,23 @@ public partial class SettingsViewModel : ObservableValidator, IDisposable
         catch (InvalidOperationException)
         {
             failureKey = "SettingsVaultHelloStatusUnlockRequired";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"Windows Hello vault enrollment failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            failureKey = "SettingsVaultHelloStatusEnrollFailed";
+        }
+        finally
+        {
+            // Whatever was thrown: nothing else clears the flag, and the card is unusable while set.
+            IsVaultHelloBusy = false;
+        }
+
+        if (enrolled)
+        {
+            await RefreshVaultStatusAsync();
+            return;
         }
 
         ShowVaultHelloOutcome(failureKey);

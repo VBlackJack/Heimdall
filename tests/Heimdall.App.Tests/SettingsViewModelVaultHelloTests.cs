@@ -45,6 +45,34 @@ public sealed partial class SettingsViewModelTests
         });
     }
 
+    // Enrolment also reads and writes the settings file and calls WinRT, so it can fail with more
+    // than a Hello error. The busy state has to end then too, or the card stays unusable.
+    [Fact]
+    public async Task EnableVaultHello_UnexpectedFailure_EndsTheBusyStateAndSaysItFailed()
+    {
+        await WithUnlockedVaultAsync(new FailingHelloService(enrollError: new IOException()), async viewModel =>
+        {
+            await viewModel.EnableVaultHelloCommand.ExecuteAsync(null);
+
+            Assert.False(viewModel.IsVaultHelloBusy);
+            Assert.Equal("SettingsVaultHelloStatusEnrollFailed", viewModel.VaultHelloStatusText);
+        });
+    }
+
+    [Fact]
+    public async Task EnableVaultHello_Canceled_EndsTheBusyState()
+    {
+        await WithUnlockedVaultAsync(
+            new FailingHelloService(enrollError: new OperationCanceledException()),
+            async viewModel =>
+            {
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                    () => viewModel.EnableVaultHelloCommand.ExecuteAsync(null));
+
+                Assert.False(viewModel.IsVaultHelloBusy);
+            });
+    }
+
     [Fact]
     public async Task DisableVaultHello_RemovalFails_SaysSoInsteadOfThrowing()
     {
@@ -85,15 +113,23 @@ public sealed partial class SettingsViewModelTests
     }
 
     /// <summary>Enrols or refuses on demand, and always fails to remove.</summary>
-    private sealed class FailingHelloService(VaultHelloFailureReason? enrollFailure = null) : IVaultHelloService
+    private sealed class FailingHelloService(
+        VaultHelloFailureReason? enrollFailure = null, Exception? enrollError = null) : IVaultHelloService
     {
         public Task<bool> IsEnrollmentAvailableAsync(CancellationToken ct = default) => Task.FromResult(true);
 
         public Task<VaultHelloEnrollment> EnrollAsync(
             ReadOnlyMemory<byte> dek, string vaultId, CancellationToken ct)
-            => enrollFailure is { } reason
+        {
+            if (enrollError is not null)
+            {
+                throw enrollError;
+            }
+
+            return enrollFailure is { } reason
                 ? throw new VaultHelloException(reason)
                 : Task.FromResult(new VaultHelloEnrollment(vaultId, "wrapped", "challenge", "salt", "name", "hash"));
+        }
 
         public Task<VaultDekHolder> UnlockAsync(VaultHelloEnrollment stored, CancellationToken ct)
             => throw new NotSupportedException();
