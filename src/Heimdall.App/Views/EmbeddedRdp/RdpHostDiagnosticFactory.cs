@@ -72,7 +72,7 @@ internal static class RdpHostDiagnosticFactory
 
     /// <summary>
     /// Builds a diagnostic for a tunneled session dropped because the SSH
-    /// gateway could not reach the forward's target. The target endpoint is
+    /// gateway could not reach the forward's target, or because the tunnel was lost. The target endpoint is
     /// carried in <see cref="SessionDiagnostic.Detail"/> and formatted into the
     /// localized message.
     /// </summary>
@@ -84,7 +84,9 @@ internal static class RdpHostDiagnosticFactory
 
         return new SessionDiagnostic(
             SessionFailureStage.RdpTunnel,
-            "RdpDisconnectGatewayTargetUnreachable",
+            failure.TunnelLost
+                ? "RdpDisconnectGatewayTunnelLost"
+                : "RdpDisconnectGatewayTargetUnreachable",
             disconnectReason,
             $"{failure.RemoteHost}:{failure.RemotePort}");
     }

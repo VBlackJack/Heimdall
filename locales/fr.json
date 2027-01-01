@@ -3011,6 +3011,7 @@
   "RdpDisconnectConnectTimeout": "Le d\u00e9lai de connexion a expir\u00e9 pendant le d\u00e9marrage de la session. L'ordinateur distant n'a pas r\u00e9pondu. V\u00e9rifiez l'h\u00f4te et le r\u00e9seau, puis r\u00e9essayez.",
   "RdpDisconnectSocketClosed": "La connexion r\u00e9seau a \u00e9t\u00e9 perdue. V\u00e9rifiez votre connexion r\u00e9seau ou VPN et r\u00e9essayez.",
   "RdpDisconnectGatewayTargetUnreachable": "La passerelle SSH n'a pas pu joindre {0}. L'h\u00f4te cible ou son port RDP est injoignable depuis la passerelle.",
+  "RdpDisconnectGatewayTunnelLost": "Le tunnel SSH vers {0} a \u00e9t\u00e9 perdu. Reconnectez-vous pour le rouvrir.",
   "RdpDisconnectCertificateWarning": "La connexion a \u00e9t\u00e9 termin\u00e9e car l'ordinateur distant a pr\u00e9sent\u00e9 un certificat d'authentification inattendu. V\u00e9rifiez que vous vous connectez bien \u00e0 l'ordinateur voulu avant de r\u00e9essayer.",
   "RdpDisconnectUserNotFound": "Le compte utilisateur n'a pas \u00e9t\u00e9 trouv\u00e9 sur l'ordinateur distant. V\u00e9rifiez le nom d'utilisateur dans le profil du serveur, ou demandez \u00e0 votre administrateur.",
   "RdpDisconnectEncryptionError": "Une erreur de chiffrement de donn\u00e9es a mis fin \u00e0 la session. R\u00e9essayez; si le probl\u00e8me persiste, les param\u00e8tres de chiffrement de l'h\u00f4te distant doivent \u00eatre ajust\u00e9s par votre administrateur.",

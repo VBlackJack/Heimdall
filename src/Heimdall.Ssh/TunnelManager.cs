@@ -1412,6 +1412,9 @@ public sealed partial class TunnelManager : IDisposable
                 : localPort;
             Core.Logging.FileLogger.Warn(
                 "[TunnelManager] A tunnel lost its connection and was closed.");
+
+            // Before the port is closed, so the sessions on it find the reason when they drop.
+            RecordLostForward(localPort, detached);
             DisposeAndNotifyClosed(localPort, detached);
             RaiseTunnelLost(reportedPort);
             RaiseTunnelLossNoticed(new TunnelLossNotice(localPort, reportedPort));
@@ -1419,6 +1422,32 @@ public sealed partial class TunnelManager : IDisposable
         }
 
         return closed;
+    }
+
+    // Only SSH.NET reports a failed forwarded port by itself, so a lost local forward is
+    // reported here for every backend.
+    private void RecordLostForward(int localPort, IDisposable detached)
+    {
+        TunnelInfo? info = detached switch
+        {
+            TunnelSession session => session.Info,
+            ExternalTunnelSession external => external.Info,
+            _ => null,
+        };
+
+        if (info is null || string.IsNullOrWhiteSpace(info.RemoteHost) || info.RemotePort <= 0)
+        {
+            return;
+        }
+
+        RaiseForwardedPortFailed(new TunnelForwardedPortFailure(
+            localPort,
+            info.RemoteHost,
+            info.RemotePort,
+            DateTimeOffset.UtcNow)
+        {
+            TunnelLost = true,
+        });
     }
 
     // Every client a chained tunnel runs through has to be up: a dead hop leaves the final

@@ -3013,6 +3013,7 @@
   "RdpDisconnectConnectTimeout": "Se agot\u00f3 el tiempo de espera de la conexi\u00f3n al iniciar la sesi\u00f3n. El equipo remoto no respondi\u00f3. Comprueba el host y la red, luego vuelve a conectar.",
   "RdpDisconnectSocketClosed": "Se perdi\u00f3 la conexi\u00f3n de red. Comprueba tu conexi\u00f3n de red o VPN e intenta reconectar.",
   "RdpDisconnectGatewayTargetUnreachable": "La pasarela no pudo alcanzar {0}. El host de destino o su puerto RDP no son accesibles desde la pasarela SSH.",
+  "RdpDisconnectGatewayTunnelLost": "Se ha perdido el t\u00fanel SSH hacia {0}. Vuelva a conectar para abrirlo de nuevo.",
   "RdpDisconnectCertificateWarning": "Se termin\u00f3 la conexi\u00f3n porque el equipo remoto present\u00f3 un certificado de autenticaci\u00f3n inesperado. Confirma que te est\u00e1s conectando al equipo esperado antes de volver a intentarlo.",
   "RdpDisconnectUserNotFound": "No se encontr\u00f3 la cuenta de usuario en el equipo remoto. Compruebe el nombre de usuario en el perfil del servidor o consulte a su administrador.",
   "RdpDisconnectEncryptionError": "Un error de cifrado de datos termin\u00f3 la sesi\u00f3n. Vuelve a intentarlo; si persiste, es posible que tu administrador deba ajustar los ajustes de cifrado del host remoto.",
