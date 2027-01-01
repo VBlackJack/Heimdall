@@ -2674,26 +2674,35 @@ public partial class MainWindow : Window, IContextMenuCallbacks, ISessionTabCont
         try
         {
             var session = vm.Connection.ActiveSession;
-            if (session?.HostControl is not UIElement element)
+            if (session is null)
             {
                 return;
             }
 
-            var bounds = new System.Windows.Size(element.RenderSize.Width, element.RenderSize.Height);
-            if (bounds.Width <= 0 || bounds.Height <= 0)
+            // A native surface is only on the screen. Without one the WPF tree is rendered, so
+            // that a window lying over the session is not captured.
+            BitmapSource? bitmap;
+            if (SessionScreenshot.HasNativeSurface(SessionContentHost))
             {
+                bitmap = SessionScreenshot.CopyFromScreen(SessionContentHost);
+            }
+            else if (session.IsSplit)
+            {
+                bitmap = SessionScreenshot.Render(SessionContentHost);
+            }
+            else
+            {
+                bitmap = session.HostControl is FrameworkElement element
+                    ? SessionScreenshot.Render(element)
+                    : null;
+            }
+
+            if (bitmap is null)
+            {
+                vm.StatusText = vm.Localize("ScreenshotFailed");
                 return;
             }
 
-            var dpi = VisualTreeHelper.GetDpi(element);
-            var bitmap = new RenderTargetBitmap(
-                (int)(bounds.Width * dpi.DpiScaleX),
-                (int)(bounds.Height * dpi.DpiScaleY),
-                dpi.PixelsPerInchX,
-                dpi.PixelsPerInchY,
-                PixelFormats.Pbgra32);
-
-            bitmap.Render(element);
             Clipboard.SetImage(bitmap);
             vm.StatusText = vm.Localize("ScreenshotCaptured");
         }
