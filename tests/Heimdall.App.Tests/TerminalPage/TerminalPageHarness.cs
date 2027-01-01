@@ -44,7 +44,8 @@ internal sealed record TerminalPageResult(
     int LiveMarkers,
     TerminalPageDecoration[] Decorations,
     int DecorationCount,
-    int[] Scrolls);
+    int[] Scrolls,
+    double? PaneScrollLeft);
 
 /// <summary>Where the shipped xterm.js exposes the OSC handler registration.</summary>
 internal sealed record TerminalPageApi(string Terminal, string Parser);

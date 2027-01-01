@@ -314,6 +314,43 @@ public sealed class TerminalPageShellMarkTests
     }
 
     [NodeFact]
+    public void AHeldPaneScrolledBackToColumnZero_ShowsTheGutterOfTheBars()
+    {
+        // 80 columns of 8 px in a 200 px pane: the end of a long line scrolls the pane right.
+        object pane = new { pane = new { clientWidth = 200, clientHeight = 1000 } };
+        string longLine = new('x', 60);
+
+        TerminalPageResult scrolled = Run(pane, Host("hold-grid:80,24"), Data(longLine));
+        TerminalPageResult back = Run(pane, Host("hold-grid:80,24"), Data(longLine), new { drain = true }, Data("\r"));
+
+        Assert.Empty(back.Errors);
+        Assert.True(scrolled.PaneScrollLeft > 0, "The long line did not scroll the pane.");
+        // Column 0 starts at the left padding: scrolled there, the bars left of it are hidden.
+        Assert.Equal(0, back.PaneScrollLeft);
+    }
+
+    [NodeFact]
+    public void APromptArrivingWithTheLineBreak_ScrollsTheHeldPaneBackToTheBars()
+    {
+        object pane = new { pane = new { clientWidth = 200, clientHeight = 1000 } };
+
+        // One write leaves the cursor after the prompt, never on column 0. The shorter line
+        // scrolls the pane less than the width of the prompt, the longer one more.
+        foreach (int length in new[] { 26, 60 })
+        {
+            TerminalPageResult result = Run(
+                pane,
+                Host("hold-grid:80,24"),
+                Data(new string('x', length)),
+                new { drain = true },
+                Data("\r\n" + Prompt));
+
+            Assert.Empty(result.Errors);
+            Assert.Equal(0, result.PaneScrollLeft);
+        }
+    }
+
+    [NodeFact]
     public void OutputDroppedUnderAFlood_LeavesNoCommandToCopy()
     {
         TerminalPageResult result = Run(
