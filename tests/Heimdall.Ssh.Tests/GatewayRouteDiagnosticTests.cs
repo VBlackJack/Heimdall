@@ -174,6 +174,27 @@ public sealed class GatewayRouteDiagnosticTests
     private static Task<IReadOnlyList<GatewayDiagnosticStep>> Run(FakeSession session, string? target = null) =>
         GatewayRouteDiagnostic.RunAsync(Chain, _ => "pin", TestTimeout, target, 443, null, default, () => session);
 
+    // Signing in can wait on a person: a hop has its own, longer deadline.
+    [Fact]
+    public async Task AHopSlowerThanTheStepButWithinTheHopDeadline_Succeeds()
+    {
+        FakeSession session = new() { HopDelay = TimeSpan.FromMilliseconds(500) };
+
+        IReadOnlyList<GatewayDiagnosticStep> result = await GatewayRouteDiagnostic.RunAsync(
+            Chain,
+            _ => "pin",
+            TimeSpan.FromMilliseconds(100),
+            null,
+            0,
+            null,
+            default,
+            () => session,
+            hopTimeout: TestTimeout);
+
+        Assert.Equal(Chain.Length, result.Count);
+        Assert.All(result, step => Assert.True(step.Success));
+    }
+
     [Fact]
     public async Task RevokedPin_StopsBeforeConnectingAffectedHopWithHostKeyRevoked()
     {
@@ -238,11 +259,13 @@ public sealed class GatewayRouteDiagnosticTests
         public int FailAt { get; init; }
         public Exception? Failure { get; init; }
         public bool Block { get; init; }
+        public TimeSpan HopDelay { get; init; }
         public bool FailTarget { get; init; }
         public async Task ConnectHopAsync(SshConnectionParams hop, string fingerprint, CancellationToken ct)
         {
             Visited.Add(hop.Host);
             if (Block) await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            if (HopDelay > TimeSpan.Zero) await Task.Delay(HopDelay, ct);
             if (Visited.Count == FailAt) throw Failure!;
         }
         public Task ProbeTargetAsync(string host, int port, CancellationToken ct)

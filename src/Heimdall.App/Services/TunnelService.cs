@@ -51,7 +51,7 @@ public sealed class TunnelService : ITunnelService
     private readonly IDialogService? _dialogService;
     private readonly IPuttySessionRegistry _puttySessionRegistry;
 
-    private static readonly TimeSpan InteractiveGatewayAuthTimeout = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan InteractiveGatewayAuthTimeout = TimeSpan.FromMinutes(2);
 
     private AppSettings? _currentSettings;
     private readonly RecentForwardedPortFailureTracker _forwardedPortFailures = new();
