@@ -80,6 +80,8 @@ internal sealed class FakeNotesStorage : INotesStorageService
     {
     }
 
+    public bool NoteExists(string filePath) => _notes.ContainsKey(filePath);
+
     public Task<IReadOnlyList<NoteListItem>> ListNotesAsync(
         string? searchText,
         NoteSortOrder sortOrder = NoteSortOrder.DateDescending,

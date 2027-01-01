@@ -65,6 +65,9 @@ public interface INotesStorageService
 
     Task<string> LoadNoteAsync(string filePath, CancellationToken cancellationToken = default);
 
+    /// <summary>Whether a note file is still there: loading a missing one gives an empty text.</summary>
+    bool NoteExists(string filePath);
+
     /// <summary>
     /// Writes a note, unless the file was changed, moved or removed since the writer last saw it:
     /// the content then goes to a second note beside it and the file is left as it is.

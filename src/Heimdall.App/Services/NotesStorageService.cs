@@ -461,6 +461,13 @@ public sealed class NotesStorageService : INotesStorageService
         return await File.ReadAllTextAsync(filePath, Utf8NoBom, cancellationToken).ConfigureAwait(false);
     }
 
+    public bool NoteExists(string filePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        ValidatePathWithinRoot(filePath);
+        return File.Exists(filePath);
+    }
+
     public Task SaveNoteAsync(string filePath, string content, CancellationToken cancellationToken = default)
         => SaveNoteCoreAsync(filePath, content, guard: null, cancellationToken);
 
