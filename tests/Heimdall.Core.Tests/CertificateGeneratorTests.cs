@@ -24,6 +24,32 @@ public sealed class CertificateGeneratorTests
 {
     private static readonly DateTime FixedNow = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
 
+    [Theory]
+    [InlineData(3650)]
+    [InlineData(5000)]
+    public void GenerateCaLeafPair_ALeafAsLongAsOrLongerThanTheCaDefault_EndsNoLaterThanItsCa(int validityDays)
+    {
+        DateTime now = FixedNow.AddTicks(TimeSpan.TicksPerSecond / 3);
+        CertificateOptions options = CreateOptions([]) with { ValidityDays = validityDays };
+
+        var result = CertificateGenerator.GenerateCaLeafPair(options, CertificateGenerator.CaValidityDays, now);
+
+        using var ca = X509Certificate2.CreateFromPem(result.CaCertPem);
+        using var leaf = X509Certificate2.CreateFromPem(result.LeafCertPem);
+        Assert.True(leaf.NotAfter <= ca.NotAfter);
+        Assert.Equal(validityDays, (int)Math.Round((leaf.NotAfter.ToUniversalTime() - now).TotalDays));
+    }
+
+    [Theory]
+    [InlineData(3_000_000)]
+    [InlineData(int.MaxValue)]
+    public void Validate_AValidityPastTheLargestDate_IsInvalid(int validityDays)
+    {
+        CertificateOptions options = CreateOptions([]) with { ValidityDays = validityDays };
+
+        Assert.Equal(CertificateValidationCode.InvalidValidity, options.Validate().Code);
+    }
+
     [Fact]
     public void GenerateSelfSigned_Rsa2048_ReturnsValidPem()
     {
