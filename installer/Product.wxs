@@ -33,10 +33,24 @@
       <ComponentGroupRef Id="ProductComponents" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="InstallFolderMemory" />
     </Feature>
+
+    <!-- The folder chosen at an earlier install, so that an upgrade deployed without
+         INSTALLFOLDER does not move Heimdall back under Program Files. Read into a property of
+         its own, because AppSearch writing INSTALLFOLDER would overwrite a command-line value,
+         and copied only when none was given: the command line and the wizard win. -->
+    <Property Id="STOREDINSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="StoredInstallFolder" Root="HKLM" Key="Software\Heimdall" Name="InstallFolder" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[STOREDINSTALLFOLDER]" After="AppSearch" Sequence="both"
+                 Condition="NOT INSTALLFOLDER AND STOREDINSTALLFOLDER" />
 
     <StandardDirectory Id="ProgramFiles6432Folder">
       <Directory Id="INSTALLFOLDER" Name="Heimdall">
+        <Component Id="InstallFolderMemory" Guid="2933C622-4FEA-4569-89F0-AAEE31A66AC5" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\Heimdall" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        </Component>
         <!-- The shortcuts are per machine (All Users), so their key paths are under HKLM: a
              per-user key path is only present for the account that installed, and the
              component then looks missing to every other account (repair, advertise). The

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Xml.Linq;
 using Heimdall.Core.Updates;
 
 namespace Heimdall.Core.Tests;
@@ -53,6 +54,56 @@ public sealed class InstallerScriptGuardTests
             .Split('\n');
 
         Assert.Contains("AppMutex=" + UpdateSource.RunningMutexName, lines);
+    }
+
+    /// <summary>
+    /// An MSI upgrade keeps a folder chosen at an earlier install, and a folder named on the
+    /// command line or in the wizard still wins.
+    /// </summary>
+    /// <remarks>
+    /// Reads the source only: the behaviour itself needs one install and one upgrade on a
+    /// machine. The search fills a property of its own, because AppSearch writing
+    /// INSTALLFOLDER would overwrite the command line, and both sides name the 64-bit view of
+    /// HKLM, which the x64 package writes.
+    /// </remarks>
+    [Fact]
+    public void Msi_RemembersTheInstallationFolderAcrossUpgrades()
+    {
+        XDocument product = XDocument.Load(Path.Combine(RepositoryRoot(), "installer", "Product.wxs"));
+        XNamespace wix = "http://wixtoolset.org/schemas/v4/wxs";
+
+        XElement stored = Assert.Single(
+            product.Descendants(wix + "RegistryValue"),
+            value => value.Attribute("Value")?.Value == "[INSTALLFOLDER]");
+        XElement component = stored.Parent!;
+        Assert.Equal("HKLM", stored.Attribute("Root")?.Value);
+        Assert.Equal("yes", stored.Attribute("KeyPath")?.Value);
+        Assert.Equal("always64", component.Attribute("Bitness")?.Value);
+        Assert.Equal("INSTALLFOLDER", component.Parent?.Attribute("Id")?.Value);
+
+        // A component of its own, installed by the feature: not tied to a shortcut.
+        Assert.Empty(component.Elements(wix + "Shortcut"));
+        Assert.Contains(
+            product.Descendants(wix + "ComponentRef"),
+            reference => reference.Attribute("Id")?.Value == component.Attribute("Id")?.Value);
+
+        XElement search = Assert.Single(product.Descendants(wix + "RegistrySearch"));
+        Assert.Equal(stored.Attribute("Root")?.Value, search.Attribute("Root")?.Value);
+        Assert.Equal(stored.Attribute("Key")?.Value, search.Attribute("Key")?.Value);
+        Assert.Equal(stored.Attribute("Name")?.Value, search.Attribute("Name")?.Value);
+        Assert.Equal("always64", search.Attribute("Bitness")?.Value);
+
+        string property = search.Parent!.Attribute("Id")!.Value;
+        Assert.NotEqual("INSTALLFOLDER", property);
+        Assert.Equal("yes", search.Parent!.Attribute("Secure")?.Value);
+
+        XElement copy = Assert.Single(
+            product.Descendants(wix + "SetProperty"),
+            set => set.Attribute("Id")?.Value == "INSTALLFOLDER");
+        Assert.Equal($"[{property}]", copy.Attribute("Value")?.Value);
+        Assert.Equal("AppSearch", copy.Attribute("After")?.Value);
+        Assert.Equal("both", copy.Attribute("Sequence")?.Value);
+        Assert.Equal($"NOT INSTALLFOLDER AND {property}", copy.Attribute("Condition")?.Value);
     }
 
     /// <summary>
