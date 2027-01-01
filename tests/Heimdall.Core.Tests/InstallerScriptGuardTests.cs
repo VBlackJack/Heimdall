@@ -145,6 +145,22 @@ public sealed class InstallerScriptGuardTests
     }
 
     /// <summary>
+    /// Dependabot opens its pull requests against the default branch.
+    /// </summary>
+    /// <remarks>
+    /// No dev branch is kept between releases: a target-branch naming it leaves every
+    /// ecosystem unchecked while the branch does not exist, and security updates ignore the key.
+    /// </remarks>
+    [Fact]
+    public void Dependabot_TargetsTheDefaultBranch()
+    {
+        string config = File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "dependabot.yml"));
+
+        Assert.Contains("package-ecosystem:", config, StringComparison.Ordinal);
+        Assert.DoesNotContain("target-branch:", config, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// An upgrade does not keep a seed file the new version no longer ships.
     /// </summary>
     /// <remarks>
