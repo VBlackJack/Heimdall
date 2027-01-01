@@ -317,8 +317,7 @@ public sealed class CartographyEngine
                     var cached = KnowledgeBaseManager.Lookup(knowledgeBase, ip, networkKey);
                     if (cached is not null && IsReusable(cached, ttlConfig))
                     {
-                        var cachedResult = KnowledgeBaseManager.ToScanResult(cached)
-                            with { FromKnowledgeBase = true };
+                        var cachedResult = KnowledgeBaseManager.ToScanResult(cached) with { FromKnowledgeBase = true };
                         hosts.Add(cachedResult);
                         CacheHitProgress?.Invoke(ip, "all");
                         HostCompleted?.Invoke(cachedResult);

@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-using System.IO;
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.NetworkInformation;
 using Heimdall.Core.Configuration;
