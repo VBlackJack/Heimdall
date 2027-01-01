@@ -34,6 +34,17 @@ namespace Heimdall.App.Tests;
 /// </summary>
 public sealed partial class SessionCoordinatorPreMountTests
 {
+    // ── Split panes ──────────────────────────────────────────────────
+
+    // Without the wiring a pane silently goes back to connecting with no vault or shared password.
+    [Fact]
+    public void Panes_AreWiredToThePaneCredentials()
+    {
+        using TestHarness harness = TestHarness.Create();
+
+        Assert.NotNull(harness.Main.Split.PreparePaneCredentials);
+    }
+
     // ── Broadcast ────────────────────────────────────────────────────
 
     [Fact]
