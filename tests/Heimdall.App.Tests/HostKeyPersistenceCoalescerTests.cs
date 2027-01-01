@@ -18,6 +18,7 @@ using System.IO;
 using Heimdall.App.Services;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Ssh;
+using Heimdall.Ssh;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Heimdall.App.Tests;
@@ -269,6 +270,80 @@ public sealed class HostKeyPersistenceCoalescerTests
 
         await coalescer.LastFlush;
         Assert.Equal(1 + HostKeyPersistenceCoalescer.MaxTimedRetries, attempts);
+    }
+
+    // A certificate authority vouches for many hosts: one that stays on disk after its removal
+    // is trusted again at the next start, whether or not any key is revoked.
+    [Fact]
+    public async Task ARemovedCertAuthorityThatCouldNotBeSaved_IsSaid()
+    {
+        Assert.Equal(1, await WarningsAfterAFailedPolicyWriteAsync([Ca("one")], [], [], []));
+    }
+
+    [Fact]
+    public async Task AnAddedRevocationThatCouldNotBeSaved_IsSaid()
+    {
+        Assert.Equal(1, await WarningsAfterAFailedPolicyWriteAsync([], [Revoked("one")], [], [Revoked("one"), Revoked("two")]));
+    }
+
+    [Fact]
+    public async Task AnAddedCertAuthorityThatCouldNotBeSaved_IsNotSaidAsARemoval()
+    {
+        Assert.Equal(0, await WarningsAfterAFailedPolicyWriteAsync([], [Revoked("one")], [Ca("one")], [Revoked("one")]));
+    }
+
+    [Fact]
+    public async Task ALiftedRevocationThatCouldNotBeSaved_IsNotSaidAsARemoval()
+    {
+        Assert.Equal(0, await WarningsAfterAFailedPolicyWriteAsync([], [Revoked("one"), Revoked("two")], [], [Revoked("two")]));
+    }
+
+    // The rules loaded at startup raise no change event: the first removal of the run is
+    // compared with them.
+    [Fact]
+    public async Task ARemovedCertAuthorityLoadedAtStartup_ThatCouldNotBeSaved_IsSaid()
+    {
+        CountingConfigManager config = new();
+        config.BeforeMerge = () => throw new IOException("held");
+        FakeTimeProvider clock = new();
+        using HostKeyPersistenceCoalescer coalescer = new(config, clock, QuietWindow);
+        int told = 0;
+        coalescer.RemovalNotSaved += () => told++;
+        HostKeyStore store = new();
+        (string patterns, string fingerprint) = Ca("one");
+        store.LoadPoliciesFromConfig([new KnownHostsPolicyRuleDto(patterns, fingerprint)], []);
+        coalescer.WatchPolicies(store);
+
+        Assert.True(store.RemoveCertAuthority(patterns, fingerprint));
+        await coalescer.FlushAsync();
+
+        Assert.Equal(1, told);
+    }
+
+    private static (string, string) Ca(string name) => ($"*.{name}.example", $"SHA256:ca-{name}");
+
+    private static (string, string) Revoked(string name) => ($"{name}.example", $"SHA256:revoked-{name}");
+
+    /// <summary>Saves one policy snapshot, fails to save the next one, and counts the warnings.</summary>
+    private static async Task<int> WarningsAfterAFailedPolicyWriteAsync(
+        (string, string)[] savedCertAuthorities,
+        (string, string)[] savedRevoked,
+        (string, string)[] certAuthorities,
+        (string, string)[] revoked)
+    {
+        CountingConfigManager config = new();
+        FakeTimeProvider clock = new();
+        using HostKeyPersistenceCoalescer coalescer = new(config, clock, QuietWindow);
+        int told = 0;
+        coalescer.RemovalNotSaved += () => told++;
+
+        coalescer.UpdatePolicies(savedCertAuthorities, savedRevoked);
+        await coalescer.FlushAsync();
+        config.BeforeMerge = () => throw new IOException("held");
+        coalescer.UpdatePolicies(certAuthorities, revoked);
+        await coalescer.FlushAsync();
+
+        return told;
     }
 
     private sealed class CountingConfigManager : IConfigManager

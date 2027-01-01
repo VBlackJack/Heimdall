@@ -17,6 +17,7 @@
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Logging;
 using Heimdall.Core.Ssh;
+using Heimdall.Ssh;
 
 namespace Heimdall.App.Services;
 
@@ -50,6 +51,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
     private readonly Dictionary<string, PendingAdditionalChange> _pendingAdditional = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pendingGatewayClears = new(StringComparer.OrdinalIgnoreCase);
     private PendingPolicySnapshot? _pendingPolicies;
+    private PendingPolicySnapshot _savedPolicies = new([], []);
     private ChangeSet? _unsaved;
     private int _failedWrites;
     private bool _removalFailureReported;
@@ -149,27 +151,48 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Persists every later policy change of <paramref name="store"/>. The rules it holds now,
+    /// loaded at startup without a change event, are what a failed write is judged against.
+    /// </summary>
+    public void WatchPolicies(HostKeyStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+
+        PendingPolicySnapshot current = ToSnapshot(store.GetCertAuthorities(), store.GetRevokedKeys());
+        lock (_gate)
+        {
+            _savedPolicies = current;
+        }
+
+        store.PolicyChanged += () => UpdatePolicies(store.GetCertAuthorities(), store.GetRevokedKeys());
+    }
+
     /// <summary>Records an updated snapshot of <c>@cert-authority</c> and <c>@revoked</c> rules to persist.</summary>
     public void UpdatePolicies(
+        IReadOnlyList<(string HostPatterns, string Fingerprint)> certAuthorities,
+        IReadOnlyList<(string HostPatterns, string Fingerprint)> revokedKeys)
+    {
+        PendingPolicySnapshot snapshot = ToSnapshot(certAuthorities, revokedKeys);
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _pendingPolicies = snapshot;
+            ArmTimerLocked();
+        }
+    }
+
+    private static PendingPolicySnapshot ToSnapshot(
         IReadOnlyList<(string HostPatterns, string Fingerprint)> certAuthorities,
         IReadOnlyList<(string HostPatterns, string Fingerprint)> revokedKeys)
     {
         ArgumentNullException.ThrowIfNull(certAuthorities);
         ArgumentNullException.ThrowIfNull(revokedKeys);
 
-        var caList = certAuthorities
-            .Select(static r => new KnownHostsPolicyRuleDto(r.HostPatterns, r.Fingerprint))
-            .ToList();
-        var revokedList = revokedKeys
-            .Select(static r => new KnownHostsPolicyRuleDto(r.HostPatterns, r.Fingerprint))
-            .ToList();
-
-        lock (_gate)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            _pendingPolicies = new PendingPolicySnapshot(caList, revokedList);
-            ArmTimerLocked();
-        }
+        return new PendingPolicySnapshot(
+            certAuthorities.Select(static r => new KnownHostsPolicyRuleDto(r.HostPatterns, r.Fingerprint)).ToList(),
+            revokedKeys.Select(static r => new KnownHostsPolicyRuleDto(r.HostPatterns, r.Fingerprint)).ToList());
     }
 
     /// <summary>Writes whatever is pending now instead of waiting for the quiet window.</summary>
@@ -369,6 +392,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
             {
                 _failedWrites = 0;
                 _removalFailureReported = false;
+                _savedPolicies = policies ?? _savedPolicies;
             }
 
             // A connect to a known host refreshes only the last-seen time of its entry: that write
@@ -409,7 +433,7 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
                 ArmTimerLocked(FirstRetryDelay * (1 << (_failedWrites - 1)));
             }
 
-            if (_removalFailureReported || !changes.WithdrawsTrust)
+            if (_removalFailureReported || !changes.WithdrawsTrust(_savedPolicies))
             {
                 return false;
             }
@@ -509,7 +533,13 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
 
     private sealed record PendingPolicySnapshot(
         List<KnownHostsPolicyRuleDto> CertAuthorities,
-        List<KnownHostsPolicyRuleDto> RevokedKeys);
+        List<KnownHostsPolicyRuleDto> RevokedKeys)
+    {
+        /// <summary>True when going from <paramref name="saved"/> to these rules takes trust away.</summary>
+        public bool WithdrawsTrustFrom(PendingPolicySnapshot saved)
+            => saved.CertAuthorities.Except(CertAuthorities).Any()
+                || RevokedKeys.Except(saved.RevokedKeys).Any();
+    }
 
     /// <summary>The changes of one write.</summary>
     private sealed record ChangeSet(
@@ -520,10 +550,11 @@ public sealed class HostKeyPersistenceCoalescer : IDisposable, IAsyncDisposable
     {
         public bool IsEmpty => Keys.Count == 0 && Additional.Count == 0 && Policies is null && GatewayClears.Count == 0;
 
-        public bool WithdrawsTrust => Keys.Values.Any(static change => change.Remove)
-            || Additional.Values.Any(static change => change.Remove)
-            || Policies is { RevokedKeys.Count: > 0 }
-            || GatewayClears.Count > 0;
+        public bool WithdrawsTrust(PendingPolicySnapshot savedPolicies)
+            => Keys.Values.Any(static change => change.Remove)
+                || Additional.Values.Any(static change => change.Remove)
+                || (Policies?.WithdrawsTrustFrom(savedPolicies) ?? false)
+                || GatewayClears.Count > 0;
 
         /// <summary>These changes with <paramref name="newer"/> laid over them, last change per key winning.</summary>
         public ChangeSet Under(ChangeSet newer)

@@ -428,18 +428,13 @@ public partial class App : System.Windows.Application
             // full settings load, serialize, atomic write and settings-changed broadcast.
             var hostKeyTrustService = _serviceProvider.GetRequiredService<IHostKeyTrustService>();
             var hostKeyPersistence = _serviceProvider.GetRequiredService<HostKeyPersistenceCoalescer>();
-            hostKeyPersistence.RemovalNotSaved += () => Dispatcher.BeginInvoke(() =>
-                _serviceProvider?.GetService<IDialogService>()?.ShowWarning(
-                    localization["TrustedHostKeysNotSavedTitle"],
-                    localization["TrustedHostKeysNotSavedMessage"]));
+            hostKeyPersistence.RemovalNotSaved += () => Dispatcher.BeginInvoke(new Action(WarnHostKeyRemovalNotSaved));
             hostKeyTrustService.EntryTrusted += (key, entry) => hostKeyPersistence.Upsert(key, entry);
             hostKeyTrustService.EntryReplaced += (key, oldEntry, entry) => hostKeyPersistence.Upsert(key, entry);
             hostKeyTrustService.EntryRemoved += key => hostKeyPersistence.Remove(key);
             hostKeyStore.AdditionalKeyTrusted += (key, entry) => hostKeyPersistence.UpsertAdditional(key, entry);
             hostKeyStore.AdditionalKeyRemoved += key => hostKeyPersistence.RemoveAdditional(key);
-            hostKeyStore.PolicyChanged += () => hostKeyPersistence.UpdatePolicies(
-                hostKeyStore.GetCertAuthorities(),
-                hostKeyStore.GetRevokedKeys());
+            hostKeyPersistence.WatchPolicies(hostKeyStore);
 
             // Removal of a hashed entry by a detached trust service (connection factory) reaches
             // persistence only through the store. A second Remove of the same key is a no-op: the
@@ -731,6 +726,18 @@ public partial class App : System.Windows.Application
 
             ShowUnhandledException(ex);
             Shutdown(StartupFailureExitCode);
+        }
+    }
+
+    /// <summary>Tells the user that a removed or revoked host key could not be saved.</summary>
+    private void WarnHostKeyRemovalNotSaved()
+    {
+        if (ShutdownDecisions.ShouldShowHostKeyNotSavedWarning(IsShuttingDown)
+            && _serviceProvider?.GetService<LocalizationManager>() is { } localization)
+        {
+            _serviceProvider.GetService<IDialogService>()?.ShowWarning(
+                localization["TrustedHostKeysNotSavedTitle"],
+                localization["TrustedHostKeysNotSavedMessage"]);
         }
     }
 

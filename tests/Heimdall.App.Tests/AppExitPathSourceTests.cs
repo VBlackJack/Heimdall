@@ -60,6 +60,8 @@ public sealed class AppExitPathSourceTests
     private const string SubscribeSessionEndingStatement = "SessionEnding += OnSessionEnding;";
     private const string DialogDecisionStatement = "if (ShutdownDecisions.ShouldShowUnhandledExceptionDialog(IsShuttingDown))";
     private const string HandledStatement = "args.Handled = true;";
+    private const string HostKeyWarningMember = "private void WarnHostKeyRemovalNotSaved()";
+    private const string HostKeyWarningDecision = "if (ShutdownDecisions.ShouldShowHostKeyNotSavedWarning(IsShuttingDown)";
     private const string MarkShutdownStatement = "IsShuttingDown = true;";
     private const string FrameWaitCall = "BoundedDispatcherWait.Wait(";
     private const string PushFrameCall = "Dispatcher.PushFrame(";
@@ -227,6 +229,16 @@ public sealed class AppExitPathSourceTests
         // pumped there, and nothing is started and left either.
         Assert.DoesNotContain(FrameWaitCall, ending, StringComparison.Ordinal);
         Assert.DoesNotContain("PersistStateForShutdownAsync", ending, StringComparison.Ordinal);
+    }
+
+    // The exit flush can be the first write that fails, and the warning it raises is queued on the
+    // dispatcher the exit is pumping: a modal box there stops the process from ending.
+    [Fact]
+    public void HostKeyWarning_IsNotShownDuringShutdown()
+    {
+        string warning = Logic("App.xaml.cs", HostKeyWarningMember);
+
+        Assert.True(ViewSource.IsStatementOfTheMethodBody(warning, HostKeyWarningDecision), "the warning is shown without consulting the shutdown decision");
     }
 
     [Fact]
