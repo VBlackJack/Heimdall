@@ -46,17 +46,23 @@ internal static class LocalFileCopy
     /// </summary>
     public static void Copy(string sourcePath, string targetPath, bool overwrite, CancellationToken cancellationToken)
     {
+        // Refused before the source is copied: the swap would only refuse it afterwards.
+        if (overwrite && File.Exists(targetPath) && File.GetAttributes(targetPath).HasFlag(FileAttributes.ReadOnly))
+        {
+            throw ToException(ErrorAccessDenied);
+        }
+
         string tempPath = AtomicLocalFile.CreateTempPath(targetPath);
         try
         {
             CopyInterruptibly(sourcePath, tempPath, cancellationToken);
             if (overwrite && File.Exists(targetPath))
             {
-                AtomicLocalFile.Replace(tempPath, targetPath);
+                AtomicLocalFile.Replace(tempPath, targetPath, cancellationToken);
             }
             else
             {
-                AtomicLocalFile.Commit(tempPath, targetPath, overwrite: false);
+                AtomicLocalFile.Commit(tempPath, targetPath, overwrite: false, cancellationToken);
             }
         }
         catch

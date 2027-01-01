@@ -71,6 +71,56 @@ public sealed class AtomicLocalFileTests : IDisposable
         Assert.False(File.Exists(tempPath));
     }
 
+    /// <remarks>
+    /// The state Windows leaves when a replacement cannot be renamed after the replaced file has
+    /// been removed: no target, and the complete new content still under its temporary name.
+    /// </remarks>
+    [Fact]
+    public void Replace_WhoseTargetIsGone_PublishesTheCompleteCopy()
+    {
+        string finalPath = Path.Combine(_testDirectory, "download.txt");
+        string tempPath = AtomicLocalFile.CreateTempPath(finalPath);
+        File.WriteAllText(tempPath, "replacement");
+
+        AtomicLocalFile.Replace(tempPath, finalPath);
+
+        Assert.Equal("replacement", File.ReadAllText(finalPath));
+        Assert.Equal([finalPath], Directory.GetFiles(_testDirectory));
+    }
+
+    [Fact]
+    public void Replace_LeavesNoSetAsideCopyBehind()
+    {
+        string finalPath = Path.Combine(_testDirectory, "download.txt");
+        string tempPath = AtomicLocalFile.CreateTempPath(finalPath);
+        File.WriteAllText(finalPath, "original");
+        File.WriteAllText(tempPath, "replacement");
+
+        AtomicLocalFile.Replace(tempPath, finalPath);
+
+        Assert.Equal("replacement", File.ReadAllText(finalPath));
+        Assert.Equal([finalPath], Directory.GetFiles(_testDirectory));
+    }
+
+    [Fact]
+    public void Replace_DoesNotWaitToRetryOnceCancelled()
+    {
+        string finalPath = Path.Combine(_testDirectory, "held.txt");
+        string tempPath = AtomicLocalFile.CreateTempPath(finalPath);
+        File.WriteAllText(finalPath, "original");
+        File.WriteAllText(tempPath, "replacement");
+        using CancellationTokenSource cancelled = new();
+        cancelled.Cancel();
+
+        using (FileStream hold = new(finalPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<OperationCanceledException>(
+                () => AtomicLocalFile.Replace(tempPath, finalPath, cancelled.Token));
+        }
+
+        Assert.Equal("original", File.ReadAllText(finalPath));
+    }
+
     [Fact]
     public void Rollback_PreservesExistingFinalFileAndRemovesTempFile()
     {
