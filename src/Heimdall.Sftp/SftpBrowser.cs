@@ -32,7 +32,7 @@ namespace Heimdall.Sftp;
 /// </remarks>
 public sealed class SftpBrowser
     : IRemoteBrowser, IRemoteNoClobberPublisher, IRemoteNoClobberCapability, IRemoteListingWithRefusals,
-        IRemoteDeleteScopeCapability, IRemoteCopiedTreeDeleter, IRemoteCopiedTreeDeleteCapability
+        IRemoteDeleteScopeCapability, IRemoteUploadScopeCapability, IRemoteCopiedTreeDeleter, IRemoteCopiedTreeDeleteCapability
 {
     /// <inheritdoc/>
     /// <remarks>
@@ -400,6 +400,9 @@ public sealed class SftpBrowser
     private SftpClient? _client;
     private int _disposeState;
     private readonly SemaphoreSlim _clientLock = new(1, 1);
+
+    /// <summary>The listings of the upload batch the current call belongs to, if any.</summary>
+    private readonly AsyncLocal<RememberedListings<ISftpFile>?> _batchListings = new();
     private readonly TimeSpan _disconnectLockTimeout;
     private readonly ISftpExecCommandRunner? _injectedExecCommandRunner;
 
@@ -893,11 +896,7 @@ public sealed class SftpBrowser
         bool overwrite,
         CancellationToken ct = default)
     {
-        return UploadFileAsync(
-            localPath,
-            remotePath,
-            overwrite ? UploadCommitMode.ReplaceExisting : UploadCommitMode.PublishByExclusiveRename,
-            ct);
+        return UploadFileAsync(localPath, remotePath, CommitModeFor(overwrite), ct);
     }
 
     private async Task UploadFileAsync(
@@ -943,7 +942,11 @@ public sealed class SftpBrowser
         // cost every new file two exec channels it had no use for.
         if (commitMode == UploadCommitMode.ReplaceExisting)
         {
-            RemoteEntryKind? destinationKind = await TryGetEntryKindWithoutFollowingAsync(remotePath, ct).ConfigureAwait(false);
+            // Only this early check may answer from the listing of a batch: the check made before
+            // publication reads the folder again.
+            RemoteEntryKind? destinationKind =
+                await TryGetEntryKindWithoutFollowingAsync(remotePath, ct, _batchListings.Value)
+                    .ConfigureAwait(false);
             SftpAtomicUpload.EnsureUploadTargetSupported(remotePath, destinationKind);
             if (destinationKind is not null)
             {
@@ -1280,6 +1283,9 @@ public sealed class SftpBrowser
 
     /// <inheritdoc />
     public IRemoteDeleteScope OpenDeleteScope() => new DeleteScope(this);
+
+    /// <inheritdoc />
+    public IRemoteUploadScope OpenUploadScope() => new UploadScope(this);
 
     private async Task DeleteAsync(string path, RememberedListings<ISftpFile>? remembered, CancellationToken ct)
     {
@@ -2052,7 +2058,10 @@ public sealed class SftpBrowser
     }
 
     /// <summary>The entry's own kind, never its target's; null when the path is absent.</summary>
-    private async Task<RemoteEntryKind?> TryGetEntryKindWithoutFollowingAsync(string path, CancellationToken ct)
+    private async Task<RemoteEntryKind?> TryGetEntryKindWithoutFollowingAsync(
+        string path,
+        CancellationToken ct,
+        RememberedListings<ISftpFile>? remembered = null)
     {
         await _clientLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -2061,7 +2070,7 @@ public sealed class SftpBrowser
             return await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
-                ISftpFile? entry = TryGetEntryWithoutFollowingTarget(client, path);
+                ISftpFile? entry = TryGetEntryWithoutFollowingTarget(client, path, remembered);
                 return entry is null ? (RemoteEntryKind?)null : GetRemoteEntryKind(entry);
             }, ct).ConfigureAwait(false);
         }
@@ -2071,15 +2080,39 @@ public sealed class SftpBrowser
         }
     }
 
-    private static ISftpFile? TryGetEntryWithoutFollowingTarget(SftpClient client, string path)
+    private static ISftpFile? TryGetEntryWithoutFollowingTarget(
+        SftpClient client,
+        string path,
+        RememberedListings<ISftpFile>? remembered = null)
     {
         try
         {
-            return GetEntryWithoutFollowingTarget(client, path).Entry;
+            return GetEntryWithoutFollowingTarget(client, path, remembered).Entry;
         }
         catch (Renci.SshNet.Common.SftpPathNotFoundException)
         {
             return null;
+        }
+    }
+
+    private static UploadCommitMode CommitModeFor(bool overwrite)
+        => overwrite ? UploadCommitMode.ReplaceExisting : UploadCommitMode.PublishByExclusiveRename;
+
+    private sealed class UploadScope(SftpBrowser browser) : IRemoteUploadScope
+    {
+        // Read and written under the client lock of the browser.
+        private readonly RememberedListings<ISftpFile> _remembered = new();
+
+        public async Task UploadFileAsync(
+            string localPath,
+            string remotePath,
+            bool overwrite,
+            CancellationToken ct = default)
+        {
+            // Seen by this call and what it awaits only: the value set in an async method is
+            // dropped when it returns, so an upload made outside the batch reads the folder itself.
+            browser._batchListings.Value = _remembered;
+            await browser.UploadFileAsync(localPath, remotePath, overwrite, ct).ConfigureAwait(false);
         }
     }
 

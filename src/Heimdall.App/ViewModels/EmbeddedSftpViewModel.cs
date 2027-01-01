@@ -1832,6 +1832,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
             uploadSteps.Sum(step => LocalFileLengthOrZero(plannedOps[step.Index].LocalPath)),
             totalFiles);
 
+        // Replacing many files of one folder reads it once for the early checks of the batch.
+        IRemoteUploadScope? uploadScope = (_browser as IRemoteUploadScopeCapability)?.OpenUploadScope();
         foreach (FileConflictResolvedItem resolved in resolvedOps)
         {
             ct.ThrowIfCancellationRequested();
@@ -1880,7 +1882,8 @@ public sealed partial class EmbeddedSftpViewModel : ObservableObject
 
             try
             {
-                await _browser.UploadFileAsync(op.LocalPath, resolved.EffectiveTargetPath, resolved.Overwrite, ct);
+                await (uploadScope?.UploadFileAsync(op.LocalPath, resolved.EffectiveTargetPath, resolved.Overwrite, ct)
+                    ?? _browser.UploadFileAsync(op.LocalPath, resolved.EffectiveTargetPath, resolved.Overwrite, ct));
             }
             catch (Exception ex) when (_sshParams is not null
                 && (IsPermissionDenied(ex) || IsReplacementOnlyRootCanMake(ex)))

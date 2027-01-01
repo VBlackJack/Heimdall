@@ -118,9 +118,47 @@ public sealed class LoggingRemoteBrowserTests : IDisposable
     public void OpenDeleteScope_IsNullWhenTheInnerBrowserHasNone()
         => Create(new FakeRemoteBrowser(), new CapturingOperationLog()).OpenDeleteScope().Should().BeNull();
 
-    internal sealed class ScopedRemoteBrowser : IRemoteBrowser, IRemoteDeleteScopeCapability, IRemoteDeleteScope
+    [Fact]
+    public async Task OpenUploadScope_RecordsEachScopedUpload()
+    {
+        string localPath = NewTempFileOfSize(64);
+        CapturingOperationLog sink = new();
+        ScopedRemoteBrowser inner = new();
+        LoggingRemoteBrowser decorator = Create(inner, sink);
+
+        IRemoteUploadScope scope = decorator.OpenUploadScope()!;
+        await scope.UploadFileAsync(localPath, "/srv/data/a", overwrite: true);
+
+        inner.ScopedUploads.Should().Equal("/srv/data/a");
+        SessionOperationRecord record = sink.Records.Should().ContainSingle().Subject;
+        record.Op.Should().Be(SessionOperationKind.Upload);
+        record.LocalPath.Should().Be(localPath);
+        record.RemotePath.Should().Be("/srv/data/a");
+        record.Bytes.Should().Be(64);
+    }
+
+    [Fact]
+    public void OpenUploadScope_IsNullWhenTheInnerBrowserHasNone()
+        => Create(new FakeRemoteBrowser(), new CapturingOperationLog()).OpenUploadScope().Should().BeNull();
+
+    internal sealed class ScopedRemoteBrowser : IRemoteBrowser, IRemoteDeleteScopeCapability, IRemoteDeleteScope,
+        IRemoteUploadScopeCapability, IRemoteUploadScope
     {
         public List<string> Scoped { get; } = [];
+
+        public List<string> ScopedUploads { get; } = [];
+
+        public IRemoteUploadScope OpenUploadScope() => this;
+
+        Task IRemoteUploadScope.UploadFileAsync(
+            string localPath,
+            string remotePath,
+            bool overwrite,
+            CancellationToken ct)
+        {
+            ScopedUploads.Add(remotePath);
+            return Task.CompletedTask;
+        }
 
         public IRemoteDeleteScope OpenDeleteScope() => this;
 

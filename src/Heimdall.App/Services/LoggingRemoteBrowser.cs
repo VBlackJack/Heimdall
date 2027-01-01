@@ -48,7 +48,7 @@ namespace Heimdall.App.Services;
 public sealed class LoggingRemoteBrowser
     : IRemoteBrowser, IRemoteNoClobberCapability, IRemoteClipboardEndpointIdentity, IRemoteListingWithRefusals,
         IRemoteCopiedTreeDeleteCapability, IRemoteCopyUpload,
-        IRemoteDeleteScopeCapability
+        IRemoteDeleteScopeCapability, IRemoteUploadScopeCapability
 {
     private readonly IRemoteBrowser _inner;
     private readonly ISessionOperationLog _sink;
@@ -211,8 +211,14 @@ public sealed class LoggingRemoteBrowser
 
     /// <inheritdoc />
     public Task UploadFileAsync(string localPath, string remotePath, bool overwrite, CancellationToken ct = default)
+        => RunLoggedUploadAsync(
+            localPath,
+            remotePath,
+            () => _inner.UploadFileAsync(localPath, remotePath, overwrite, ct));
+
+    private Task RunLoggedUploadAsync(string localPath, string remotePath, Func<Task> upload)
         => RunLoggedAsync(
-            () => _inner.UploadFileAsync(localPath, remotePath, overwrite, ct),
+            upload,
             ms => SessionOperationRecord.Upload.Success(_protocol, _host, remotePath, localPath, FileLength(localPath), ms),
             ms => SessionOperationRecord.Upload.Cancelled(_protocol, _host, remotePath, localPath, ms),
             (ms, category) => SessionOperationRecord.Upload.Error(_protocol, _host, remotePath, localPath, ms, category));
@@ -242,6 +248,13 @@ public sealed class LoggingRemoteBrowser
     public IRemoteDeleteScope? OpenDeleteScope()
         => (_inner as IRemoteDeleteScopeCapability)?.OpenDeleteScope() is { } scope
             ? new LoggingDeleteScope(this, scope)
+            : null;
+
+    /// <inheritdoc />
+    /// <remarks>Null unless the inner browser has a scope. Each scoped upload is recorded like any other.</remarks>
+    public IRemoteUploadScope? OpenUploadScope()
+        => (_inner as IRemoteUploadScopeCapability)?.OpenUploadScope() is { } scope
+            ? new LoggingUploadScope(this, scope)
             : null;
 
     private Task RunLoggedDeleteAsync(string path, Func<Task> delete)
@@ -352,6 +365,16 @@ public sealed class LoggingRemoteBrowser
     {
         public Task DeleteAsync(string path, CancellationToken ct = default)
             => owner.RunLoggedDeleteAsync(path, () => inner.DeleteAsync(path, ct));
+    }
+
+    private sealed class LoggingUploadScope(LoggingRemoteBrowser owner, IRemoteUploadScope inner)
+        : IRemoteUploadScope
+    {
+        public Task UploadFileAsync(string localPath, string remotePath, bool overwrite, CancellationToken ct = default)
+            => owner.RunLoggedUploadAsync(
+                localPath,
+                remotePath,
+                () => inner.UploadFileAsync(localPath, remotePath, overwrite, ct));
     }
 
     /// <summary>

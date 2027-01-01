@@ -173,6 +173,20 @@ public interface IRemoteCopyUpload
     Task UploadCopyAsync(string copyPath, string originalPath, string remotePath, CancellationToken ct = default);
 }
 
+/// <summary>The uploads of one batch.</summary>
+public interface IRemoteUploadScope
+{
+    /// <summary>Uploads one file, as the overwrite-aware upload of <see cref="IRemoteBrowser"/> does.</summary>
+    Task UploadFileAsync(string localPath, string remotePath, bool overwrite, CancellationToken ct = default);
+}
+
+/// <summary>A browser that can replace several files without reading their folder twice per file.</summary>
+public interface IRemoteUploadScopeCapability
+{
+    /// <summary>A scope for one batch, or null when the browser underneath has none.</summary>
+    IRemoteUploadScope? OpenUploadScope();
+}
+
 /// <summary>The deletions of one batch.</summary>
 public interface IRemoteDeleteScope
 {

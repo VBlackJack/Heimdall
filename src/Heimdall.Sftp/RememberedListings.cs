@@ -17,8 +17,8 @@
 namespace Heimdall.Sftp;
 
 /// <summary>
-/// The folder listings read during one batch of deletions, so that deleting several entries of a
-/// folder reads it once. An entry is handed out once: asked again, or not found, the folder is
+/// The folder listings read during one batch of deletions or uploads, so that looking up several
+/// entries of a folder reads it once. An entry is handed out once: asked again, or not found, the folder is
 /// read again.
 /// </summary>
 internal sealed class RememberedListings<TEntry>
