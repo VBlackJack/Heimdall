@@ -537,13 +537,21 @@ public static class SshConfigExporter
     private static string FormatDirectiveValue(string value)
     {
         // An apostrophe opens a quoted span in OpenSSH, so it needs the quotes a space needs.
-        if (!value.Any(ch => char.IsWhiteSpace(ch) || ch == '\''))
+        var quoted = value.Any(ch => char.IsWhiteSpace(ch) || ch == '\'');
+
+        // ssh reads a backslash before a backslash or a quote as an escape, quoted or not, so
+        // those are doubled; so is a last one before the closing quote, which would take it.
+        var escaped = new StringBuilder(value.Length);
+        for (var index = 0; index < value.Length; index++)
         {
-            return value;
+            escaped.Append(value[index]);
+            if (value[index] == '\\'
+                && (index + 1 < value.Length ? value[index + 1] is '\\' or '"' or '\'' : quoted))
+            {
+                escaped.Append('\\');
+            }
         }
 
-        // Before the closing quote, each final backslash must be doubled or it takes the quote.
-        var trailing = value.Length - value.TrimEnd('\\').Length;
-        return $"\"{value}{new string('\\', trailing)}\"";
+        return quoted ? $"\"{escaped}\"" : escaped.ToString();
     }
 }

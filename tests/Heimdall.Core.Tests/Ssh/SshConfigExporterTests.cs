@@ -53,6 +53,27 @@ public sealed class SshConfigExporterTests
         Assert.Contains("    ServerAliveInterval 60", block, StringComparison.Ordinal);
     }
 
+    // ssh reads a backslash pair as one backslash, quoted or not, so the pair that starts a share
+    // path has to be written so that it still reads as two.
+    [Theory]
+    [InlineData(@"\\nas\keys\id_ed25519")]
+    [InlineData(@"\\nas\my keys\id_ed25519")]
+    [InlineData(@"C:\odd\\keys\\")]
+    [InlineData(@"C:\odd dir\\keys\")]
+    [InlineData(@"C:\o'brien\\'id")]
+    public void ExportSingleHost_AKeyPathIsReadBackByOpenSshAsItWas(string path)
+    {
+        string block = SshConfigExporter.ExportSingleHost(new SshConfigHostEntry(
+            Alias: "nas",
+            HostName: "10.0.0.10",
+            IdentityFile: path));
+
+        string line = block.Split('\n').Select(l => l.Trim())
+            .Single(l => l.StartsWith("IdentityFile ", StringComparison.Ordinal));
+        Assert.True(OpenSshWords.TrySplit(line, out List<string> words));
+        Assert.Equal(path, words[1]);
+    }
+
     [Fact]
     public void ExportSingleHost_NeutralizesNewlineInjectionInFields()
     {
