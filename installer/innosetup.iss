@@ -34,6 +34,9 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 UninstallDisplayIcon={app}\Heimdall.exe
+; Held by every running installed copy, in every session (UpdateSource.RunningMutexName):
+; Setup and the uninstaller ask to close them before they touch a file, silent mode included.
+AppMutex=Global\Heimdall-Running
 SetupIconFile=..\src\Heimdall.App\app.ico
 MinVersion=10.0
 

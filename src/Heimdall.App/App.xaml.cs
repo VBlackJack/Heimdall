@@ -65,6 +65,7 @@ public partial class App : System.Windows.Application
 
     /// <summary>Held for the process lifetime while this instance owns the data root.</summary>
     private SingleInstanceGuard? _singleInstanceGuard;
+    private InstallationRunningMutex? _installationRunningMutex;
     private MainViewModel? _mainViewModel;
     private string? _dataRoot;
     private string? _notesStoragePath;
@@ -268,6 +269,10 @@ public partial class App : System.Windows.Application
             var services = new ServiceCollection();
             ConfigureServices(services, _dataRoot);
             _serviceProvider = services.BuildServiceProvider();
+
+            _installationRunningMutex = InstallationRunningMutex.TryHold(
+                UpdateSource.RunningMutexName,
+                _serviceProvider.GetRequiredService<IVariantDetector>().IsInstalledInPlace());
 
             // Initialize core services
             var configManager = _serviceProvider.GetRequiredService<IConfigManager>();
@@ -2016,6 +2021,8 @@ public partial class App : System.Windows.Application
 
         _singleInstanceGuard?.Dispose();
         _singleInstanceGuard = null;
+        _installationRunningMutex?.Dispose();
+        _installationRunningMutex = null;
 
         // Started before the tail, waited for at its end: a trust change made in the last
         // quiet window would otherwise be lost with the process.

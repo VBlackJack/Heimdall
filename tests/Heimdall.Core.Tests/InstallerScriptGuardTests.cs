@@ -42,6 +42,20 @@ public sealed class InstallerScriptGuardTests
     }
 
     /// <summary>
+    /// Setup waits for every running installed copy, not only for the one that asked for the
+    /// update: the directive must name the mutex the application holds.
+    /// </summary>
+    [Fact]
+    public void InnoSetupScript_AsksToCloseEveryRunningInstalledCopy()
+    {
+        string[] lines = File.ReadAllText(Path.Combine(RepositoryRoot(), "installer", "innosetup.iss"))
+            .ReplaceLineEndings("\n")
+            .Split('\n');
+
+        Assert.Contains("AppMutex=" + UpdateSource.RunningMutexName, lines);
+    }
+
+    /// <summary>
     /// The script carries accented French text, so it is saved as UTF-8 with a byte order mark.
     /// </summary>
     /// <remarks>
