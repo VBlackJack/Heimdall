@@ -463,6 +463,22 @@ public sealed class WorkflowTriggerGuardTests
                 "on:\n  push:\n    branches: [master]\n\njobs:\n  build:\n    pull_request: no\n"));
     }
 
+    /// <summary>
+    /// A test project that runs no test fails the blocking step. vstest ends with exit code 0
+    /// by default when a project discovers nothing, which leaves the run green.
+    /// </summary>
+    [Fact]
+    public void BlockingTestStep_FailsWhenAProjectRunsNoTest()
+    {
+        string yaml = File.ReadAllText(Path.Combine(FindRepoRoot(), ".github", "workflows", "ci.yml"))
+            .ReplaceLineEndings("\n");
+        int start = yaml.IndexOf("- name: Test with coverage", StringComparison.Ordinal);
+        Assert.True(start >= 0, "ci.yml no longer has its blocking test step");
+        int end = yaml.IndexOf("- name:", start + 1, StringComparison.Ordinal);
+
+        Assert.Contains("-- RunConfiguration.TreatNoTestsAsError=true", yaml[start..end], StringComparison.Ordinal);
+    }
+
     // The longest the test job's own steps can add up to, with the restore and the
     // builds on top: a job bound below this would cut a healthy run short.
     private const int MinimumTestJobTimeoutMinutes = 90;
