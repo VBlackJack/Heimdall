@@ -49,6 +49,34 @@ public sealed class TunnelStateMarkupTests
         });
     }
 
+    /// <summary>
+    /// The state is an enum with English names, so the State column says it through the locale
+    /// keys of the mark in the same row, chosen on the state alone.
+    /// </summary>
+    [Fact]
+    public void TheStateColumnSaysEachStateInTheUsersLanguage()
+    {
+        XElement column = ViewSource.NamedElement(MainWindow(), "Mw_TunnelsColState");
+
+        Assert.Equal("DataGridTemplateColumn", column.Name.LocalName);
+        Assert.Equal("State", (string?)column.Attribute("SortMemberPath"));
+        Assert.Equal("{Binding State}", (string?)column.Attribute("ClipboardContentBinding"));
+
+        XElement style = Assert.Single(column.Descendants(), e => e.Name.LocalName == "Style");
+        Assert.Equal(
+            new (string?, string?, string?)[]
+            {
+                ("{Binding State}", "{x:Static ssh:TunnelLifecycleState.Active}", "{loc:Translate TunnelStatusActive}"),
+                ("{Binding State}", ReconnectingValue, "{loc:Translate TunnelStatusReconnecting}"),
+                ("{Binding State}", "{x:Static ssh:TunnelLifecycleState.Degraded}", "{loc:Translate TunnelStatusInterrupted}"),
+            },
+            Triggers(style).Select(trigger => (
+                (string?)trigger.Attribute("Binding"),
+                (string?)trigger.Attribute("Value"),
+                (string?)Assert.Single(trigger.Elements(), setter => (string?)setter.Attribute("Property") == "Text")
+                    .Attribute("Value"))));
+    }
+
     private static IEnumerable<XElement> Triggers(XElement style) =>
         style.Elements()
             .Where(e => e.Name.LocalName == "Style.Triggers")
