@@ -20,6 +20,7 @@ using Heimdall.App.Services.PostConnect;
 using Heimdall.App.ViewModels;
 using Heimdall.App.ViewModels.CommandPalette;
 using Heimdall.App.ViewModels.Dialogs;
+using Heimdall.Core.Configuration;
 using Heimdall.Core.Models;
 using Microsoft.Extensions.DependencyInjection;
 using TwinShell.Core.Interfaces;
@@ -106,6 +107,21 @@ public sealed class CommandLibraryUnavailableTests
         : IProgress<PostConnectRunProgress>
     {
         public void Report(PostConnectRunProgress value) => report(value);
+    }
+
+    // An unread library says nothing about a linked entry: the step is not marked broken.
+    [Fact]
+    public async Task TheSessionDialog_LeavesLinkedStepsAlone()
+    {
+        ServerDialogViewModel vm = ServerDialogViewModel.FromDto(new ServerProfileDto
+        {
+            PostConnectSteps = [new PostConnectStep { CommandLibraryId = "anything", Enabled = true }]
+        });
+        vm.ServiceScopeFactory = UnavailableProvider().GetRequiredService<IServiceScopeFactory>();
+
+        await vm.InitializePostConnectLinksAsync();
+
+        Assert.False(vm.PostConnectSteps.Single().IsBroken);
     }
 
     [Fact]
