@@ -120,7 +120,8 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
 
         _fileCts?.Cancel();
         _fileCts?.Dispose();
-        _fileCts = new CancellationTokenSource();
+        CancellationTokenSource runCts = new();
+        _fileCts = runCts;
 
         _lastSource = HashInputSource.File;
         _lastFileName = Path.GetFileName(path);
@@ -142,8 +143,18 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
 
         try
         {
-            var progress = new Progress<double>(value => HashProgress = value);
-            var result = await _service.ComputeFileHashesAsync(path, progress, _fileCts.Token);
+            var progress = new Progress<double>(value =>
+            {
+                if (IsCurrentFileRun(runCts))
+                {
+                    HashProgress = value;
+                }
+            });
+            var result = await _service.ComputeFileHashesAsync(path, progress, runCts.Token);
+            if (!IsCurrentFileRun(runCts))
+            {
+                return;
+            }
 
             ApplyHashes(result.Hashes);
             _lastFileSizeBytes = result.FileSizeBytes;
@@ -153,6 +164,10 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
             IsResultsVisible = true;
             IsEmptyStateVisible = false;
             UpdateVerifyResult();
+        }
+        catch (Exception) when (!IsCurrentFileRun(runCts))
+        {
+            // The user cleared the tool or started another file: this outcome is nobody's.
         }
         catch (HashFileTooLargeException ex)
         {
@@ -189,7 +204,7 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
             IsEmptyStateVisible = true;
             UpdateVerifyResult();
         }
-        catch (OperationCanceledException) when (_fileCts?.IsCancellationRequested == true)
+        catch (OperationCanceledException) when (runCts.IsCancellationRequested)
         {
             if (!HasAnyHashes())
             {
@@ -213,12 +228,18 @@ public sealed partial class HashGeneratorViewModel : ObservableObject, IDisposab
         }
         finally
         {
-            IsFileHashing = false;
-            HashProgress = 0;
-            _fileCts?.Dispose();
-            _fileCts = null;
+            if (IsCurrentFileRun(runCts))
+            {
+                IsFileHashing = false;
+                HashProgress = 0;
+                _fileCts = null;
+            }
+
+            runCts.Dispose();
         }
     }
+
+    private bool IsCurrentFileRun(CancellationTokenSource runCts) => ReferenceEquals(_fileCts, runCts);
 
     [RelayCommand(CanExecute = nameof(CanClearFile))]
     private void ClearFile()
