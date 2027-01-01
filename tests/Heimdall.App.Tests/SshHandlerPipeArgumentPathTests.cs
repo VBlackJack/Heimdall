@@ -28,12 +28,24 @@ public sealed class SshHandlerPipeArgumentPathTests
     [Theory]
     [InlineData(@"C:\Keys\svc$x\id.ppk")]
     [InlineData(@"C:\Keys\a`b\id.ppk")]
-    [InlineData(@"\\nas\keys$\id.ppk")]
     public void BuildPipeModeArguments_KeyPathReachesPlinkWithoutShellEscapes(string keyPath)
     {
         string[] argv = Split(Build(keyPath: keyPath));
 
         Assert.Equal(keyPath, Collapse(ValueAfter(argv, "-i")));
+    }
+
+    // Windows does not collapse a doubled leading pair: it opens no share through four backslashes.
+    [Fact]
+    public void BuildPipeModeArguments_ShareKeyPathKeepsItsTwoLeadingBackslashes()
+    {
+        const string path = @"\\nas\keys$\id.ppk";
+
+        string value = ValueAfter(Split(Build(keyPath: path)), "-i");
+
+        Assert.StartsWith(@"\\", value, StringComparison.Ordinal);
+        Assert.NotEqual('\\', value[2]);
+        Assert.Equal(path[2..], Collapse(value[2..]));
     }
 
     [Fact]
@@ -72,8 +84,9 @@ public sealed class SshHandlerPipeArgumentPathTests
 
     private static string ValueAfter(string[] argv, string option) => argv[Array.IndexOf(argv, option) + 1];
 
-    // The builder keeps doubling backslashes, which Windows file APIs read as one separator. Only
-    // that doubling is undone here, so any other added character still fails the comparison.
+    // The builder keeps doubling the backslashes inside a path, which Windows file APIs read as
+    // one separator. Only that doubling is undone here, so any other added character still
+    // fails the comparison.
     private static string Collapse(string value) => value.Replace(@"\\", @"\", StringComparison.Ordinal);
 
     private static string[] Split(string arguments)

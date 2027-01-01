@@ -616,10 +616,16 @@ internal sealed partial class SshHandler
     }
 
     // The command line is read by Windows argument rules, not by a shell, so a dollar sign and a
-    // backtick stay as they are. Backslashes are doubled, which the file APIs read as one and
-    // which keeps a trailing one from escaping the closing quote. A Windows path holds no quote.
-    private static string QuotePlinkPath(string path) =>
-        $"\"{path.Replace(@"\", @"\\", StringComparison.Ordinal)}\"";
+    // backtick stay as they are. Backslashes are doubled, which the file APIs read as one inside a
+    // path and which keeps a trailing one from escaping the closing quote. The two that open a
+    // share path stay two: doubled, they reach the file APIs as three and open nothing. A Windows
+    // path holds no quote.
+    private static string QuotePlinkPath(string path)
+    {
+        const string sharePrefix = @"\\";
+        string prefix = path.StartsWith(sharePrefix, StringComparison.Ordinal) ? sharePrefix : string.Empty;
+        return $"\"{prefix}{path[prefix.Length..].Replace(@"\", @"\\", StringComparison.Ordinal)}\"";
+    }
 
     private static bool IsPlinkPasswordPipePath(string path)
     {
