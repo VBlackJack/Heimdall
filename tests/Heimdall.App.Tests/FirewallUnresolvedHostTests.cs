@@ -15,10 +15,12 @@
  */
 
 using System.Net.Sockets;
+using System.Reflection;
 using Heimdall.App.Services;
 using Heimdall.App.ViewModels.Tools;
 using Heimdall.Core.Configuration;
 using Heimdall.Core.Network;
+using Renci.SshNet;
 
 namespace Heimdall.App.Tests;
 
@@ -67,6 +69,17 @@ public sealed class FirewallUnresolvedHostTests
     {
         Assert.Equal(resolves, TunnelProbeCommands.ReadResolveResult(exitStatus));
         Assert.Equal("getent hosts 'host' >/dev/null 2>&1", TunnelProbeCommands.BuildResolveCommand("host"));
+    }
+
+    // A command on a client that is not connected throws, as one that times out does.
+    [Fact]
+    public void Gateway_ALookupThatCannotRun_DoesNotStopTheMatrix()
+    {
+        MethodInfo lookup = typeof(FirewallTesterService).GetMethod(
+            "ResolvesOnGateway", BindingFlags.NonPublic | BindingFlags.Static)!;
+        using var client = new SshClient("127.0.0.1", "user", "unused");
+
+        Assert.Equal(true, lookup.Invoke(null, [client, "switch.example.com"]));
     }
 
     private sealed class UnresolvedService : IFirewallTesterService

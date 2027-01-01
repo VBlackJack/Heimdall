@@ -100,7 +100,7 @@ public sealed class FirewallTesterService : IFirewallTesterService
 
         try
         {
-            await EnsureHostsResolveAsync(hosts, tunnelClient, ct).ConfigureAwait(false);
+            await EnsureHostsResolveAsync(hosts, tunnelClient, semaphore, ct).ConfigureAwait(false);
 
             var tasks = new List<Task>(total);
 
@@ -179,12 +179,12 @@ public sealed class FirewallTesterService : IFirewallTesterService
 
     // Before the matrix: a name that does not resolve has no port to be open or blocked.
     private static async Task EnsureHostsResolveAsync(
-        IReadOnlyList<string> hosts, SshClient? tunnelClient, CancellationToken ct)
+        IReadOnlyList<string> hosts, SshClient? tunnelClient, SemaphoreSlim tunnelSlots, CancellationToken ct)
     {
         var resolved = await Task.WhenAll(hosts.Select(async host =>
             tunnelClient is null
                 ? await ResolvesLocallyAsync(host, ct).ConfigureAwait(false)
-                : await Task.Run(() => ResolvesOnGateway(tunnelClient, host), ct).ConfigureAwait(false)))
+                : await ResolvesOnGatewayAsync(tunnelClient, host, tunnelSlots, ct).ConfigureAwait(false)))
             .ConfigureAwait(false);
 
         List<string> unresolved = [.. hosts.Where((_, index) => !resolved[index])];
@@ -207,6 +207,23 @@ public sealed class FirewallTesterService : IFirewallTesterService
         }
     }
 
+    // A lookup is a command like a probe: it takes one of the same slots on the gateway.
+    private static async Task<bool> ResolvesOnGatewayAsync(
+        SshClient sshClient, string host, SemaphoreSlim tunnelSlots, CancellationToken ct)
+    {
+        await tunnelSlots.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() => ResolvesOnGateway(sshClient, host), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            tunnelSlots.Release();
+        }
+    }
+
+    // A lookup that timed out or could not run says nothing about the name: it is not checked,
+    // as on a gateway without getent, and the probes answer for themselves.
     private static bool ResolvesOnGateway(SshClient sshClient, string host)
     {
         if (IPAddress.TryParse(host, out _) || !InputValidator.Validate(host, "Address"))
@@ -214,10 +231,19 @@ public sealed class FirewallTesterService : IFirewallTesterService
             return true;
         }
 
-        using var command = sshClient.CreateCommand(TunnelProbeCommands.BuildResolveCommand(host));
-        command.CommandTimeout = TimeSpan.FromSeconds(TunnelCommandTimeoutSeconds);
-        command.Execute();
-        return TunnelProbeCommands.ReadResolveResult(command.ExitStatus);
+        try
+        {
+            using var command = sshClient.CreateCommand(TunnelProbeCommands.BuildResolveCommand(host));
+            command.CommandTimeout = TimeSpan.FromSeconds(TunnelCommandTimeoutSeconds);
+            command.Execute();
+            return TunnelProbeCommands.ReadResolveResult(command.ExitStatus);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Core.Logging.FileLogger.Warn(
+                $"Gateway name lookup not run: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            return true;
+        }
     }
 
     private static async Task<FwProbeResult> ProbeDirectAsync(string host, int port, CancellationToken ct)
