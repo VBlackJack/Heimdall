@@ -22,6 +22,9 @@ Every licence recorded here was read from the component itself, not inferred:
 NuGet licences come from the `<license>` element of each package's `.nuspec`, and
 the vendored components from their upstream licence text. See
 [How this file is verified](#how-this-file-is-verified).
+One text is an exception: [licenses/gsudo.txt](licenses/gsudo.txt) was reconstructed
+from the copyright line of `gsudo.exe` and the standard MIT terms, and is not a copy
+of the upstream file.
 
 ## Vendored components
 

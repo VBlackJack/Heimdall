@@ -1,6 +1,9 @@
 gsudo
 https://github.com/gerardog/gsudo
 
+This is not a copy of the licence file of the gsudo project. It was reconstructed
+from the copyright line of gsudo.exe and the standard MIT terms.
+
 The MIT License (MIT)
 
 Copyright (c) 2021 Gerardo Grignoli
