@@ -379,6 +379,8 @@
             var failureMarkColor = '#FF5555';
             var successMarkWidthPixels = 2;
             var failureMarkWidthPixels = 4;
+            // How far left of column 0 a bar starts: the .xterm left padding, which no bar may exceed.
+            var promptMarkGutterPixels = 4;
             // Bytes handed to String.fromCharCode at once when encoding a buffer reply.
             var base64ChunkBytes = 32 * 1024;
             // keyCode of the M key, the key of the host's masked-copy chord (Ctrl+Shift+M).
@@ -701,6 +703,8 @@
                 if (mark.decoration) {
                     mark.decoration.onRender(function (element) {
                         element.style.boxSizing = 'border-box';
+                        // The decoration sits on column 0: the bar goes into the padding beside it.
+                        element.style.marginLeft = -promptMarkGutterPixels + 'px';
                         element.style.borderLeft = width + 'px solid ' + color;
                         element.style.pointerEvents = 'none';
                     });

@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Heimdall.App.Views;
 
 namespace Heimdall.App.Tests.TerminalPage;
@@ -280,6 +282,26 @@ public sealed class TerminalPageShellMarkTests
         Assert.StartsWith("2px solid #", success, StringComparison.Ordinal);
         Assert.StartsWith("4px solid #", failure, StringComparison.Ordinal);
         Assert.NotEqual(success[3..], failure[3..]);
+    }
+
+    [NodeFact]
+    public void ThePromptBars_SitInTheLeftPadding_AndCoverNoCharacter()
+    {
+        string page = EmbeddedSshView.BuildReadOnlyTerminalHtml(null, null);
+        Match rule = Regex.Match(page, @"^\s*\.xterm \{[^}]*?padding:\s*(\d+)px;", RegexOptions.Multiline);
+        Assert.True(rule.Success, "The page no longer pads the terminal.");
+        int padding = int.Parse(rule.Groups[1].Value, CultureInfo.InvariantCulture);
+
+        TerminalPageResult result = Run(Data(Command("a", "x\r\n", Succeeded) + Command("b", "y\r\n", Failed)));
+
+        Assert.Equal(2, result.DecorationCount);
+        foreach (TerminalPageDecoration decoration in result.Decorations)
+        {
+            // The decoration starts on column 0: only a bar wholly left of it covers nothing.
+            Assert.Equal($"-{padding}px", decoration.Style.GetValueOrDefault("marginLeft"));
+            int width = int.Parse(decoration.Style["borderLeft"].Split("px")[0], CultureInfo.InvariantCulture);
+            Assert.InRange(width, 1, padding);
+        }
     }
 
     [NodeFact]
