@@ -43,22 +43,6 @@ public abstract partial class ImportSessionsPreviewDialogViewModel(LocalizationM
 
     public string ImportAllText => _localizer["ChkImportAll"];
 
-    public string ImportColumnHeader => _localizer["HeaderImport"];
-
-    public string AliasColumnHeader => _localizer["HeaderAlias"];
-
-    public string HostNameColumnHeader => _localizer["HeaderHostName"];
-
-    public string PortColumnHeader => _localizer["HeaderPort"];
-
-    public string UserColumnHeader => _localizer["HeaderUser"];
-
-    public string IdentityFileColumnHeader => _localizer["HeaderIdentityFile"];
-
-    public string GatewayChainColumnHeader => _localizer["ColGatewayChain"];
-
-    public string StatusColumnHeader => _localizer["HeaderStatus"];
-
     public string SummaryText
     {
         get

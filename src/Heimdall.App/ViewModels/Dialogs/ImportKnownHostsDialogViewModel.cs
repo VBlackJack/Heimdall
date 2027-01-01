@@ -50,12 +50,6 @@ public partial class ImportKnownHostsDialogViewModel(
 
     public string RulesIntro => _localizer["LabelImportKnownHostsRulesIntro"];
 
-    public string RuleKindColumnHeader => _localizer["HeaderRuleKind"];
-
-    public string RulePatternsColumnHeader => _localizer["HeaderRulePatterns"];
-
-    public string RuleKeyTypeColumnHeader => _localizer["HeaderRuleKeyType"];
-
     public string CopyFingerprintLabel => _localizer["BtnTrustedHostKeyCopyFingerprint"];
 
     public ObservableCollection<KnownHostDiagnosticViewModel> Diagnostics { get; } = [];
@@ -65,18 +59,6 @@ public partial class ImportKnownHostsDialogViewModel(
     public string DialogConfirmLabel => _localizer["BtnConfirmImport"];
 
     public string DialogCancelLabel => _localizer["BtnCancel"];
-
-    public string ImportColumnHeader => _localizer["HeaderImport"];
-
-    public string HostColumnHeader => _localizer["HeaderHost"];
-
-    public string PortColumnHeader => _localizer["HeaderPort"];
-
-    public string FingerprintColumnHeader => _localizer["HeaderFingerprint"];
-
-    public string StatusColumnHeader => _localizer["HeaderStatus"];
-
-    public string NotesColumnHeader => _localizer["HeaderNotes"];
 
     public bool HasDiagnostics => Diagnostics.Count > 0;
 

@@ -81,7 +81,7 @@
                     </Style>
                 </DataGrid.RowStyle>
                 <DataGrid.Columns>
-                    <DataGridTemplateColumn Header="{Binding ImportColumnHeader, Mode=OneWay}"
+                    <DataGridTemplateColumn Header="{loc:Translate HeaderImport}"
                                             Width="80">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
@@ -90,31 +90,31 @@
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="{Binding AliasColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderAlias}"
                                         Binding="{Binding Alias, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="*"/>
-                    <DataGridTextColumn Header="{Binding HostNameColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderHostName}"
                                         Binding="{Binding HostName, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="*"/>
-                    <DataGridTextColumn Header="{Binding PortColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderPort}"
                                         Binding="{Binding Port, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="90"/>
-                    <DataGridTextColumn Header="{Binding UserColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderUser}"
                                         Binding="{Binding User, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="120"/>
-                    <DataGridTextColumn Header="{Binding IdentityFileColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderIdentityFile}"
                                         Binding="{Binding IdentityFile, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="2*"/>
-                    <DataGridTextColumn Header="{Binding GatewayChainColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate ColGatewayChain}"
                                         Binding="{Binding GatewayChain, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="2*"/>
-                    <DataGridTextColumn Header="{Binding StatusColumnHeader, Mode=OneWay}"
+                    <DataGridTextColumn Header="{loc:Translate HeaderStatus}"
                                         Binding="{Binding StatusDisplay, Mode=OneWay}"
                                         IsReadOnly="True"
                                         Width="160"/>
