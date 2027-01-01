@@ -224,7 +224,11 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
             HelpContentText = LocalizeKey("ToolHelpCMDLIB").Replace("\\n", "\n");
         }
 
-        if (IsReady)
+        if (IsLibraryUnavailable)
+        {
+            EmptyStateMessage = LocalizeKey(CommandLibraryState.UnavailableMessageKey);
+        }
+        else if (IsReady)
         {
             EmptyStateMessage = _allEntries.Count == 0
                 ? LocalizeKey("ToolCmdLibEmptyLibrary")
@@ -874,6 +878,17 @@ public sealed partial class CommandLibraryViewModel : ObservableObject, IDisposa
         HelpContentText = LocalizeKey("ToolHelpCMDLIB").Replace("\\n", "\n");
 
         PopulateStaticFilterItems();
+
+        if (IsLibraryUnavailable)
+        {
+            EmptyStateMessage = LocalizeKey(CommandLibraryState.UnavailableMessageKey);
+            if (capturedCommand is not null)
+            {
+                await PrefillNewActionAsync(capturedCommand);
+            }
+
+            return;
+        }
 
         try
         {

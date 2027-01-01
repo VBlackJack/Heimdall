@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using Heimdall.App.Services;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows.Data;
@@ -205,6 +206,12 @@ public partial class CommandLibraryPickerDialogViewModel : ObservableObject
         try
         {
             using var scope = _scopeFactory.CreateScope();
+            if (scope.ServiceProvider.GetService<CommandLibraryState>() is { IsUnavailable: true })
+            {
+                ErrorMessage = _localizer[CommandLibraryState.UnavailableMessageKey];
+                return;
+            }
+
             var actionService = scope.ServiceProvider.GetRequiredService<IActionService>();
 
             // No ConfigureAwait(false) here: everything below this await mutates the

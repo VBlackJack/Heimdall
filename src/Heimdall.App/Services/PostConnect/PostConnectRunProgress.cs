@@ -33,4 +33,10 @@ public sealed class PostConnectRunProgress
     public required int TotalSteps { get; init; }
     public required string CurrentStepDisplayText { get; init; }
     public required PostConnectStepStatus Status { get; init; }
+
+    /// <summary>
+    /// A sentence to show instead of the status word, for a step whose failure the user can act
+    /// on; null otherwise.
+    /// </summary>
+    public string? ReasonKey { get; init; }
 }

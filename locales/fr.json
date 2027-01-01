@@ -6023,6 +6023,7 @@
   "ToolCmdLibDuplicate": "Dupliquer dans ma biblioth\u00e8que",
   "ToolCmdLibDuplicateTitleFormat": "{0} (copie)",
   "ToolCmdLibEmptyLibrary": "La biblioth\u00e8que de commandes est vide. Cliquez + pour ajouter des commandes ou importez un fichier JSON.",
+  "ToolCmdLibUnavailable": "La biblioth\u00e8que de commandes est indisponible : sa base de donn\u00e9es n'a pas pu \u00eatre ouverte ou mise \u00e0 niveau, et le fichier est rest\u00e9 intact. Red\u00e9marrez Heimdall une fois le fichier lib\u00e9r\u00e9 ou r\u00e9par\u00e9.",
   "ToolHelpCMDLIB": "Biblioth\u00e8que de commandes PowerShell et Bash.\\nFiltrez par plateforme, cat\u00e9gorie ou niveau de risque.\\nCliquez sur une commande pour voir son mod\u00e8le, remplir les param\u00e8tres et consulter les notes et exemples.\\nUtilisez 'Copier' ou 'Envoyer au terminal' pour utiliser la commande g\u00e9n\u00e9r\u00e9e.\\nCliquez + pour ajouter des commandes. S\u00e9lectionnez une commande puis utilisez les ic\u00f4nes crayon/corbeille pour \u00e9diter ou supprimer.",
   "PaletteToolPrivLaunch": "Lanceur de privil\u00e8ges",
   "ToolDescPRIVLAUNCH": "Lancer des processus en tant que SYSTEM ou TrustedInstaller via \u00e9l\u00e9vation de token",

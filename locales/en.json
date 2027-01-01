@@ -6023,6 +6023,7 @@
   "ToolCmdLibDuplicate": "Duplicate into my library",
   "ToolCmdLibDuplicateTitleFormat": "{0} (copy)",
   "ToolCmdLibEmptyLibrary": "The command library is empty. Click + to add commands or import a JSON file.",
+  "ToolCmdLibUnavailable": "The command library is unavailable: its database could not be opened or upgraded, and the file was left untouched. Restart Heimdall once the file is free or repaired.",
   "ToolHelpCMDLIB": "Searchable library of PowerShell and Bash commands.\\nFilter by platform, category, or risk level.\\nClick a command to see its template, fill in parameters, and view notes and examples.\\nUse 'Copy' or 'Send to Terminal' to use the generated command.\\nClick + to add commands. Select a command then use the pencil/trash icons to edit or delete.",
   "PaletteToolPrivLaunch": "Privilege Launcher",
   "ToolDescPRIVLAUNCH": "Launch processes as SYSTEM or TrustedInstaller with token elevation",

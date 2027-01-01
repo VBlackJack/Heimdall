@@ -705,12 +705,24 @@ public partial class App : System.Windows.Application
                 ShowUnsealedStores(vaultStores.UnsealedStoreNameKeys);
             }
 
-            // After the unlock gate, so a Git token held by the vault can be read.
-            _ = RunStartupGitSyncAsync(
-                settings,
-                _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.ISettingsService>(),
-                _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.IGitSyncService>(),
-                localization);
+            CommandLibraryState libraryState = _serviceProvider.GetRequiredService<CommandLibraryState>();
+            if (libraryState.IsUnavailable)
+            {
+                // The library could not be opened: say so, and let no sync write into it.
+                if (_mainViewModel is not null)
+                {
+                    _mainViewModel.StatusText = localization[CommandLibraryState.UnavailableMessageKey];
+                }
+            }
+            else
+            {
+                // After the unlock gate, so a Git token held by the vault can be read.
+                _ = RunStartupGitSyncAsync(
+                    settings,
+                    _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.ISettingsService>(),
+                    _serviceProvider.GetRequiredService<TwinShell.Core.Interfaces.IGitSyncService>(),
+                    localization);
+            }
         }
         catch (Exception ex)
         {

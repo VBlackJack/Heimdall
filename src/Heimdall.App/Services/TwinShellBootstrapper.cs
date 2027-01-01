@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
@@ -86,6 +87,8 @@ internal static class TwinShellBootstrapper
             builder.AddProvider(new FileLoggerProvider(LogLevel.Warning));
         });
 
+        services.AddSingleton<CommandLibraryState>();
+
         // Memory cache (required by ActionRepository)
         services.AddMemoryCache();
 
@@ -138,14 +141,22 @@ internal static class TwinShellBootstrapper
     /// Ensures the database exists and seeds initial command data.
     /// Call once during application startup.
     /// </summary>
+    /// <remarks>
+    /// The library is optional and never stops the application: a database that cannot be
+    /// opened is recorded in <see cref="CommandLibraryState"/>, and a seed that cannot be read
+    /// leaves the stored catalogue for the next start to refresh.
+    /// </remarks>
     public static async Task InitializeAsync(IServiceProvider services)
     {
         using var scope = services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<TwinShellDbContext>();
 
-        await StartupStageTimer.RunAsync(EnsureCreatedStage, () => context.Database.EnsureCreatedAsync());
-        await StartupStageTimer.RunAsync(
-            SchemaUpgradeStage, () => SchemaUpgrader.UpgradeAsync(context, TwinShellSchema.Steps));
+        if (!await TryOpenDatabaseAsync(context))
+        {
+            scope.ServiceProvider.GetRequiredService<CommandLibraryState>().MarkUnavailable();
+            return;
+        }
+
         await PruneCommandHistoryAsync(scope.ServiceProvider);
 
         var repo = scope.ServiceProvider.GetRequiredService<IActionRepository>();
@@ -176,8 +187,24 @@ internal static class TwinShellBootstrapper
         // their metadata moved since the hash was taken, and then off the UI thread: reading all
         // of them on every launch cost seconds after an update or a reboot.
         var refresher = new SystemSeedRefresher(context);
-        var seedResolution = await StartupStageTimer.RunAsync(
-            SeedHashStage, () => new SeedHashResolver(refresher).ResolveAsync(jsonFiles));
+        var bodies = new ConcurrentDictionary<string, byte[]>();
+        var resolver = new SeedHashResolver(
+            refresher, path => bodies[path] = File.ReadAllBytes(path), SeedFileStamp.FromFileSystem);
+        SeedHashResolution seedResolution;
+        try
+        {
+            seedResolution = await StartupStageTimer.RunAsync(
+                SeedHashStage, () => resolver.ResolveAsync(jsonFiles));
+        }
+        catch (Exception ex)
+        {
+            // Type and code only: the message of a read failure carries the full path.
+            Heimdall.Core.Logging.FileLogger.Warn(
+                $"[TwinShell] Seed could not be read ({ex.GetType().Name} 0x{ex.HResult:X8}) - "
+                + "command library keeps what it holds");
+            return;
+        }
+
         var seedHash = seedResolution.Hash;
         Heimdall.Core.Logging.FileLogger.Info(
             seedResolution.ContentRead
@@ -191,7 +218,7 @@ internal static class TwinShellBootstrapper
             return;
         }
 
-        var validActions = await ReadSeedActionsAsync(jsonFiles);
+        var validActions = await ReadSeedActionsAsync(jsonFiles, bodies);
 
         // An empty parse is a broken install, not an empty catalogue: applying it would delete
         // every shipped action.
@@ -222,6 +249,27 @@ internal static class TwinShellBootstrapper
     }
 
     /// <summary>
+    /// Creates or upgrades the database. False when that fails; the file is left where it is.
+    /// </summary>
+    private static async Task<bool> TryOpenDatabaseAsync(TwinShellDbContext context)
+    {
+        try
+        {
+            await StartupStageTimer.RunAsync(EnsureCreatedStage, () => context.Database.EnsureCreatedAsync());
+            await StartupStageTimer.RunAsync(
+                SchemaUpgradeStage, () => SchemaUpgrader.UpgradeAsync(context, TwinShellSchema.Steps));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Heimdall.Core.Logging.FileLogger.Error(
+                "[TwinShell] The command library database could not be opened or upgraded; "
+                + "starting without the library", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Parses the seed files into system actions, skipping any file that is malformed,
     /// oversized, untitled, uncategorized, or in the workstation debloat category.
     /// </summary>
@@ -238,7 +286,19 @@ internal static class TwinShellBootstrapper
     /// a file left by an older build still carries the old string.
     /// </para>
     /// </remarks>
-    internal static async Task<List<ActionModel>> ReadSeedActionsAsync(IReadOnlyCollection<string> files)
+    internal static Task<List<ActionModel>> ReadSeedActionsAsync(IReadOnlyCollection<string> files)
+        => ReadSeedActionsAsync(files, new Dictionary<string, byte[]>());
+
+    /// <summary>
+    /// Same as <see cref="ReadSeedActionsAsync(IReadOnlyCollection{string})"/>, parsing the
+    /// bytes in <paramref name="bodies"/> for the files it holds.
+    /// </summary>
+    /// <remarks>
+    /// Startup passes the bytes it hashed: a second read that failed would skip the file, retire
+    /// its action and still record the hash of the complete folder.
+    /// </remarks>
+    internal static async Task<List<ActionModel>> ReadSeedActionsAsync(
+        IReadOnlyCollection<string> files, IReadOnlyDictionary<string, byte[]> bodies)
     {
         var options = JsonOptionsHelper.CaseInsensitive;
         var validActions = new List<ActionModel>(files.Count);
@@ -247,7 +307,18 @@ internal static class TwinShellBootstrapper
         {
             try
             {
-                var json = await File.ReadAllTextAsync(file);
+                string json;
+                if (bodies.TryGetValue(file, out byte[]? body))
+                {
+                    // A reader, not Encoding.GetString: it consumes the byte order mark.
+                    using var reader = new StreamReader(new MemoryStream(body, writable: false));
+                    json = await reader.ReadToEndAsync();
+                }
+                else
+                {
+                    json = await File.ReadAllTextAsync(file);
+                }
+
                 if (json.Length > Heimdall.Core.Configuration.AppConstants.MaxSeedFileSizeBytes) continue;
 
                 var action = JsonSerializer.Deserialize<ActionModel>(json, options);
