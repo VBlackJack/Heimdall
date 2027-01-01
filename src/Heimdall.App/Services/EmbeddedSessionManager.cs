@@ -330,12 +330,20 @@ public sealed class EmbeddedSessionManager : IEmbeddedSessionManager, IDisposabl
 
     /// <summary>
     /// The header actions of a Citrix view: Split goes to the split the tab menu uses, Close to
-    /// the shared pane lifecycle.
+    /// the shared pane lifecycle, and an ended session reaches the status and the state machine.
     /// </summary>
     private void WireCitrixView(EmbeddedCitrixView view, SessionTabViewModel sessionTab)
     {
         view.RequestSplit += (_) => SplitRequestedCallback?.Invoke(sessionTab);
         view.CloseRequested += () => RequestHostClose(sessionTab, view.OwningPane);
+        view.RunningChanged += (running) =>
+        {
+            _connectionSm.TryTransition(
+                view.OwningPane?.ServerId ?? sessionTab.ServerId,
+                running ? ConnectionState.Connected : ConnectionState.Disconnected);
+            string status = running ? SessionStatusTokens.Connected : SessionStatusTokens.Disconnected;
+            WriteHostStatus(sessionTab, view.OwningPane, status);
+        };
     }
 
     public object CreateHostControl(

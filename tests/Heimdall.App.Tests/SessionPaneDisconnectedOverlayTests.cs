@@ -45,6 +45,9 @@ public sealed class SessionPaneDisconnectedOverlayTests
 
         // Its overlay carries the password entry of a shared session, which the pane's cannot.
         typeof(EmbeddedVncView),
+
+        // Its info panel already has Close, and a Citrix session has no Reconnect.
+        typeof(EmbeddedCitrixView),
     };
 
     [Theory]
