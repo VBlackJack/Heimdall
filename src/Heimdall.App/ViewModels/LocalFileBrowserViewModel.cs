@@ -571,7 +571,11 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
     /// </summary>
     /// <param name="sourcePaths">The clipboard or dropped file paths provided by the view.</param>
     /// <param name="targetDirectoryOverride">Optional target folder override when dropping onto a directory row.</param>
-    public async Task PasteFilesAsync(IReadOnlyList<string> sourcePaths, string? targetDirectoryOverride = null)
+    /// <param name="moveRequested">Whether the clipboard asked for a move; the paste still copies, and says so.</param>
+    public async Task PasteFilesAsync(
+        IReadOnlyList<string> sourcePaths,
+        string? targetDirectoryOverride = null,
+        bool moveRequested = false)
     {
         if (sourcePaths.Count == 0 || !TryGetDialogService(out IDialogService dialogService))
         {
@@ -649,7 +653,15 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
 
         // Said after the refresh, which writes the item count over the status line.
         ReportSkippedLinks(plan.SkippedLinks.Count);
+        if (moveRequested && report.CopiedFiles > 0)
+        {
+            AppendStatus(L10n("FileBrowserPasteCutKeptOriginals"), plan.SkippedLinks.Count > 0);
+        }
     }
+
+    /// <summary>Writes a sentence on the status line, after the one this paste already put there.</summary>
+    private void AppendStatus(string text, bool keepCurrent) =>
+        StatusText = keepCurrent ? $"{StatusText} {text}" : text;
 
     private void ReportSkippedLinks(int count)
     {

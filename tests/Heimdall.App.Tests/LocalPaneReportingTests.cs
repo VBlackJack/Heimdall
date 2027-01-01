@@ -152,6 +152,49 @@ public sealed class LocalPaneReportingTests
         Assert.Contains("gone.txt", error, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(2, true)] // Cut in Explorer.
+    [InlineData(5, false)] // Copy in Explorer: copy or link.
+    public void TheDropEffectOfTheClipboard_TellsACutFromACopy(int effect, bool move)
+    {
+        System.Windows.DataObject data = new();
+        data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(effect)));
+
+        Assert.Equal(move, LocalFileBrowserView.RequestsMove(data));
+    }
+
+    [Fact]
+    public void AClipboardWithNoDropEffect_IsACopy()
+    {
+        Assert.False(LocalFileBrowserView.RequestsMove(new System.Windows.DataObject()));
+        Assert.False(LocalFileBrowserView.RequestsMove(null));
+    }
+
+    [Fact]
+    public async Task PastingCutFiles_KeepsTheOriginals_AndSaysSo()
+    {
+        using Pane pane = await Pane.OpenAsync();
+        using SftpTestKit.ScratchFolder source = new();
+        string file = Path.Combine(source.Path, "a.txt");
+        File.WriteAllText(file, "x");
+
+        await pane.ViewModel.PasteFilesAsync([file], moveRequested: true);
+
+        Assert.True(File.Exists(file));
+        Assert.True(File.Exists(Path.Combine(pane.Folder, "a.txt")));
+        Assert.Equal(pane.Localizer["FileBrowserPasteCutKeptOriginals"], pane.ViewModel.StatusText);
+        Assert.False(pane.ViewModel.IsErrorStatus);
+    }
+
+    [Fact]
+    public void ThePasteHandler_PassesOnThatTheFilesWereCut()
+    {
+        string handler = ViewSource.HandlerBody(ViewLogic(), "private async void OnCtxPaste(");
+
+        Assert.Contains("RequestsMove(Clipboard.GetDataObject())", handler, StringComparison.Ordinal);
+        Assert.Contains("moveRequested: moveRequested", handler, StringComparison.Ordinal);
+    }
+
     private const int LargeFileLength = 8 * 1024 * 1024;
 
     private static string ViewLogic() => ViewSource.WithoutCommentsAndLiterals(File.ReadAllText(Path.Combine(
