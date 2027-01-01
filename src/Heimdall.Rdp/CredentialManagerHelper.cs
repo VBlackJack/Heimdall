@@ -41,6 +41,7 @@ public static class CredentialManagerHelper
 
     internal const uint CredTypeGeneric = 1;
     internal const uint CredTypeDomainPassword = 2;
+    private const uint CredTypeDomainExtended = 6;
     private const uint CredPersistSession = 1;
     private const int CredMaxCredentialBlobSize = 512;
     internal const string DomainCredentialOwnershipPrefix = "Heimdall:RDP:";
@@ -58,9 +59,17 @@ public static class CredentialManagerHelper
     internal static readonly TimeSpan LiveLaunchMarkerWindow = TimeSpan.FromSeconds(90);
 
     /// <summary>
+    /// Prefix of the service form under which the RDP client stores a host's entry.
+    /// </summary>
+    internal const string RdpCredentialTargetPrefix = "TERMSRV/";
+
+    /// <summary>
     /// Enumeration filter matching every credential the RDP client reads for a host.
     /// </summary>
-    internal const string RdpCredentialTargetFilter = "TERMSRV/*";
+    internal const string RdpCredentialTargetFilter = RdpCredentialTargetPrefix + "*";
+
+    // Target of a domain extended entry, followed by the host.
+    private const string DomainExtendedTargetPrefix = "{28bfc32f-10f6-4738-98d1-1ac061df716a}:target=";
 
     #endregion
 
@@ -441,6 +450,79 @@ public static class CredentialManagerHelper
     }
 
     /// <summary>
+    /// Says whose entry the Windows RDP client would take for this host, if any.
+    /// </summary>
+    /// <remarks>
+    /// The client looks entries up by exact name and stops at the first one found. The names and
+    /// their order were measured on the Windows client: the service form as a generic entry, the
+    /// domain extended form, the service form as a domain password, then the bare host as a
+    /// generic entry and as a domain password. No wildcard name is looked at. The client reads
+    /// the entry when it connects, not when it starts. An IPv6 address is looked up without
+    /// brackets (measured).
+    /// <para>Known limit: an entry saved under the bare host name ranks after the staged one, so
+    /// a later launch that stages one still comes first. It is kept because asking would remove a
+    /// silent sign-in that works today.</para>
+    /// <para>A name that cannot be read does not stop the walk, except the one Heimdall stages
+    /// under: an entry found after it is not reported, because a staged one may stand before
+    /// it.</para>
+    /// </remarks>
+    /// <param name="host">The host as the .rdp file addresses it, without a port.</param>
+    public static RdpClientStoredEntry FindEntryForRdpClient(string host)
+    {
+        return FindEntryForRdpClient(host, ReadNativeCredential, CredFree, ReadCredentialComment);
+    }
+
+    internal static RdpClientStoredEntry FindEntryForRdpClient(
+        string host,
+        CredentialReadOperation readCredential,
+        Action<IntPtr> freeCredential,
+        Func<IntPtr, string?> readComment)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+
+        string serviceTarget = RdpCredentialTargetPrefix + host;
+        (string Target, uint Type)[] lookups =
+        [
+            (serviceTarget, CredTypeGeneric),
+            (DomainExtendedTargetPrefix + host, CredTypeDomainExtended),
+            (serviceTarget, CredTypeDomainPassword),
+            (host, CredTypeGeneric),
+            (host, CredTypeDomainPassword)
+        ];
+
+        lock (CredentialGate)
+        {
+            foreach ((string target, uint type) in lookups)
+            {
+                CredentialProbeResult result = ProbeCredential(
+                    target,
+                    type,
+                    DomainCredentialOwnershipPrefix,
+                    exactMarker: false,
+                    readCredential,
+                    freeCredential,
+                    readComment);
+                if (!result.Success)
+                {
+                    // The staged name: whatever stands after it cannot be trusted.
+                    if (type == CredTypeDomainPassword && target == serviceTarget)
+                    {
+                        break;
+                    }
+                }
+                else if (result.Exists)
+                {
+                    return result.MarkerMatches
+                        ? RdpClientStoredEntry.StagedByHeimdall
+                        : RdpClientStoredEntry.SavedOutsideHeimdall;
+                }
+            }
+
+            return RdpClientStoredEntry.None;
+        }
+    }
+
+    /// <summary>
     /// Deletes the DOMAIN_PASSWORD credential only when it still carries this launch's marker.
     /// </summary>
     public static bool DeleteCredential(
@@ -735,15 +817,21 @@ public static class CredentialManagerHelper
             credentialType,
             marker,
             exactMarker,
-            (string target, uint type, out IntPtr credentialPointer, out int errorCode) =>
-            {
-                bool read = CredRead(target, type, 0, out credentialPointer);
-                errorCode = read ? 0 : Marshal.GetLastWin32Error();
-                return read;
-            },
+            ReadNativeCredential,
             CredFree,
             ReadCredentialComment,
             ReadCredentialUserName);
+    }
+
+    private static bool ReadNativeCredential(
+        string targetName,
+        uint credentialType,
+        out IntPtr credentialPointer,
+        out int errorCode)
+    {
+        bool read = CredRead(targetName, credentialType, 0, out credentialPointer);
+        errorCode = read ? 0 : Marshal.GetLastWin32Error();
+        return read;
     }
 
     private static string? ReadCredentialUserName(IntPtr credentialPointer)
