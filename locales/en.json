@@ -6211,6 +6211,7 @@
   "ToolFwA11yCell": "{0} port {1}: {2}",
   "ToolFwEmptyState": "Enter destinations and ports to test firewall rules",
   "ToolFwErrorNoHosts": "Enter at least one destination host.",
+  "ToolFwErrorUnresolved": "These names could not be resolved, so nothing was tested: {0}",
   "ToolFwErrorProbeToolMissing": "The gateway lacks bash or timeout, so no port was tested.",
   "ToolFwErrorNoPorts": "Enter at least one port.",
   "ToolFwTestHostsPlaceholder": "One host per line\n192.168.1.1\nserver.local",

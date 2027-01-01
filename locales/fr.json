@@ -6211,6 +6211,7 @@
   "ToolFwA11yCell": "{0} port {1} : {2}",
   "ToolFwEmptyState": "Saisissez des destinations et des ports pour tester les r\u00e8gles de pare-feu",
   "ToolFwErrorNoHosts": "Saisissez au moins un h\u00f4te de destination.",
+  "ToolFwErrorUnresolved": "Ces noms sont introuvables, rien n'a \u00e9t\u00e9 test\u00e9 : {0}",
   "ToolFwErrorProbeToolMissing": "La passerelle n'a pas bash ou timeout, aucun port n'a donc \u00e9t\u00e9 test\u00e9.",
   "ToolFwErrorNoPorts": "Saisissez au moins un port.",
   "ToolFwTestHostsPlaceholder": "Un h\u00f4te par ligne\n192.168.1.1\nserver.local",
