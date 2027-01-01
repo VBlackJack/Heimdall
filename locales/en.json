@@ -2027,6 +2027,7 @@
   "FileBrowserLoadError": "Could not open this folder - access denied or unavailable.",
   "FileBrowserOpenFailed": "Could not open {0}: {1}",
   "FileBrowserDeleteError": "Failed to delete \"{0}\": {1}",
+  "FileBrowserDeleteFolderPartialError": "Could not delete all of \"{0}\": {1}. The rest of its content may already be deleted.",
   "FileBrowserRenameError": "Failed to rename \"{0}\": {1}",
   "FileBrowserRenameTargetExists": "An item named \"{0}\" already exists.",
   "FileBrowserNewFolderError": "Failed to create folder: {0}",

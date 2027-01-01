@@ -393,8 +393,11 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
 
         foreach (var entry in entries)
         {
+            bool isRealFolder = false;
             try
             {
+                // Read before the delete: a link is removed alone, so its content is never at stake.
+                isRealFolder = entry.IsDirectory && await Task.Run(() => IsRealFolder(entry.FullPath));
                 await Task.Run(() =>
                 {
                     if (entry.IsDirectory)
@@ -409,13 +412,18 @@ public sealed partial class LocalFileBrowserViewModel : ObservableObject
             }
             catch (Exception ex)
             {
-                var errorMessage = string.Format(L10n("FileBrowserDeleteError"), entry.Name, ex.Message);
+                // A folder is emptied as it is walked, so a failure can leave it with content already gone.
+                string key = isRealFolder ? "FileBrowserDeleteFolderPartialError" : "FileBrowserDeleteError";
+                var errorMessage = string.Format(L10n(key), entry.Name, ex.Message);
                 dialogService.ShowError(title, errorMessage);
             }
         }
 
         await Refresh();
     }
+
+    private static bool IsRealFolder(string path) =>
+        (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
 
     /// <summary>
     /// Prompts the user for a new name and renames the selected entry.
