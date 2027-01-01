@@ -76,6 +76,7 @@ internal sealed class UpdateInstaller : IUpdateInstaller
             string logPath = _host.CreateLogPath();
             string failureRecordPath = _host.CreateFailureRecordPath();
             bool requiresElevation = !_host.IsDirectoryWritable(installDir);
+            string? dataRoot = _host.OverriddenDataRoot;
 
             var spec = new UpdateRelaunchSpec(
                 InstallerPath: package.InstallerPath,
@@ -89,7 +90,8 @@ internal sealed class UpdateInstaller : IUpdateInstaller
                 InstallerArguments: UpdateRelaunchScript.InstallerArgumentsFor(installDir),
                 LogPath: logPath,
                 FailureRecordPath: failureRecordPath,
-                StandardErrorPath: _host.ResolveStandardErrorFilePath());
+                StandardErrorPath: _host.ResolveStandardErrorFilePath(),
+                DataRoot: dataRoot);
 
             string script = UpdateRelaunchScript.Build(spec);
             string expectedScriptSha256 = ComputeTextSha256(script);
@@ -105,7 +107,8 @@ internal sealed class UpdateInstaller : IUpdateInstaller
                 scriptPath,
                 expectedScriptSha256,
                 exe,
-                failureRecordPath);
+                failureRecordPath,
+                dataRoot);
             launched = _host.StartDetached(psHost, args);
 
             // The transcript path is recorded here because it is the only account of what

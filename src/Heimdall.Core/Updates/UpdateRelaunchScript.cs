@@ -42,7 +42,8 @@ public sealed record UpdateRelaunchSpec(
     int WaitTimeoutSeconds = UpdateRelaunchScript.DefaultWaitTimeoutSeconds,
     string? LogPath = null,
     string? FailureRecordPath = null,
-    string? StandardErrorPath = null);
+    string? StandardErrorPath = null,
+    string? DataRoot = null);
 
 /// <summary>
 /// Pure builder for the detached PowerShell relauncher used by the in-app updater.
@@ -139,6 +140,12 @@ public static class UpdateRelaunchScript
     /// <summary>Environment variable carrying the executable to the command processor.</summary>
     public const string RelaunchTargetVariable = "HEIMDALL_RELAUNCH_TARGET";
 
+    /// <summary>The application's option naming the data directory it runs on.</summary>
+    public const string DataDirectoryOption = "--data-dir";
+
+    /// <summary>Environment variable carrying the data directory to the command processor.</summary>
+    public const string RelaunchDataRootVariable = "HEIMDALL_RELAUNCH_DATA_ROOT";
+
     /// <summary>Environment variable carrying the error-stream file to the command processor.</summary>
     public const string RelaunchStandardErrorVariable = "HEIMDALL_RELAUNCH_STDERR";
 
@@ -184,13 +191,25 @@ public static class UpdateRelaunchScript
     private static void AppendRelaunchInvocation(StringBuilder sb, UpdateRelaunchSpec spec)
     {
         string target = EscapeSingleQuoted(spec.TargetExecutablePath);
+        bool hasDataRoot = !string.IsNullOrEmpty(spec.DataRoot);
 
         if (!CanCarryThroughCommandProcessor(spec.StandardErrorPath)
-            || !CanCarryThroughCommandProcessor(spec.TargetExecutablePath))
+            || !CanCarryThroughCommandProcessor(spec.TargetExecutablePath)
+            || (hasDataRoot && !CanCarryThroughCommandProcessor(spec.DataRoot)))
         {
             sb.AppendLine(
-                $"            $relaunchProcess = Start-Process -FilePath '{target}' -PassThru");
+                $"            $relaunchProcess = Start-Process -FilePath '{target}'"
+                    + $"{DataDirectoryArgumentList(spec.DataRoot)} -PassThru");
             return;
+        }
+
+        string dataRootTokens = string.Empty;
+        if (hasDataRoot)
+        {
+            sb.AppendLine(
+                $"            $env:{RelaunchDataRootVariable} = "
+                    + $"'{EscapeSingleQuoted(CommandLineDirectory(spec.DataRoot!))}'");
+            dataRootTokens = $"'{DataDirectoryOption}','\"%{RelaunchDataRootVariable}%\"',";
         }
 
         sb.AppendLine($"            $env:{RelaunchTargetVariable} = '{target}'");
@@ -203,8 +222,31 @@ public static class UpdateRelaunchScript
         // own id afterwards - would be a lookup by name racing every other instance.
         sb.AppendLine(
             "            $relaunchProcess = Start-Process -FilePath $env:ComSpec -ArgumentList "
-                + $"'/c','start','\"\"','/b','\"%{RelaunchTargetVariable}%\"',"
+                + $"'/c','start','\"\"','/b','\"%{RelaunchTargetVariable}%\"',{dataRootTokens}"
                 + $"'2>>\"%{RelaunchStandardErrorVariable}%\"' -WindowStyle Hidden -PassThru");
+    }
+
+    /// <summary>
+    /// The <c>-ArgumentList</c> that starts the application on <paramref name="dataRoot"/>
+    /// again, or nothing when it runs on the ordinary profile. One string, which both
+    /// PowerShell hosts pass to the command line as it is.
+    /// </summary>
+    private static string DataDirectoryArgumentList(string? dataRoot) =>
+        string.IsNullOrEmpty(dataRoot)
+            ? string.Empty
+            : $" -ArgumentList '{DataDirectoryOption} "
+                + $"\"{EscapeSingleQuoted(CommandLineDirectory(dataRoot))}\"'";
+
+    /// <summary>
+    /// A directory as it goes between double quotes on a command line. A backslash before the
+    /// closing quote would escape it, so the trailing separator is dropped, and the one a
+    /// drive root must keep is doubled.
+    /// </summary>
+    private static string CommandLineDirectory(string directory)
+    {
+        string trimmed = Path.TrimEndingDirectorySeparator(directory);
+        int trailingBackslashes = trimmed.Length - trimmed.TrimEnd('\\').Length;
+        return trimmed + new string('\\', trailingBackslashes);
     }
 
     /// <summary>
@@ -223,21 +265,28 @@ public static class UpdateRelaunchScript
     /// Where to record a failure that happened before the script started, so the next
     /// startup can say so. Null records nothing.
     /// </param>
+    /// <param name="dataRoot">
+    /// The data directory the application was started on with <see cref="DataDirectoryOption"/>,
+    /// or null for the ordinary profile.
+    /// </param>
     public static string BuildPowerShellArguments(
         string scriptPath,
         string expectedScriptSha256,
         string targetExecutablePath,
-        string? failureRecordPath = null)
+        string? failureRecordPath = null,
+        string? dataRoot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scriptPath);
         ValidateSha256(expectedScriptSha256, nameof(expectedScriptSha256));
         ArgumentException.ThrowIfNullOrWhiteSpace(targetExecutablePath);
+        ValidateOptionalLiteral(dataRoot, nameof(dataRoot));
 
         string bootstrap = BuildScriptBootstrap(
             scriptPath,
             expectedScriptSha256,
             targetExecutablePath,
-            failureRecordPath);
+            failureRecordPath,
+            dataRoot);
         string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(bootstrap));
         return $"{PowerShellFlags} -EncodedCommand {encoded}";
     }
@@ -257,6 +306,7 @@ public static class UpdateRelaunchScript
         ValidateLiteral(spec.InstallerArguments, nameof(spec.InstallerArguments));
         ValidateOptionalLiteral(spec.LogPath, nameof(spec.LogPath));
         ValidateOptionalLiteral(spec.FailureRecordPath, nameof(spec.FailureRecordPath));
+        ValidateOptionalLiteral(spec.DataRoot, nameof(spec.DataRoot));
 
         // Never fall back to matching on the id alone: that is the defect this value fixes.
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(
@@ -536,7 +586,8 @@ public static class UpdateRelaunchScript
         string scriptPath,
         string expectedScriptSha256,
         string targetExecutablePath,
-        string? failureRecordPath)
+        string? failureRecordPath,
+        string? dataRoot = null)
     {
         StringBuilder sb = new();
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
@@ -609,7 +660,7 @@ public static class UpdateRelaunchScript
         sb.AppendLine("} finally {");
         sb.AppendLine($"    if (-not ${RelaunchOwnedVariable}) {{");
         sb.AppendLine("        try {");
-        sb.AppendLine("            Start-Process -FilePath $relaunchTarget");
+        sb.AppendLine($"            Start-Process -FilePath $relaunchTarget{DataDirectoryArgumentList(dataRoot)}");
         sb.AppendLine("        } catch {");
         sb.AppendLine("            Write-Warning $_");
         sb.AppendLine("        }");

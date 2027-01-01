@@ -927,6 +927,76 @@ public sealed class UpdateRelaunchScriptTests
         Assert.DoesNotContain("ComSpec", script, StringComparison.Ordinal);
     }
 
+    private const string DataRoot = @"D:\Heimdall data\it's";
+
+    private const string QuotedDataRootArgument = @"-ArgumentList '--data-dir ""D:\Heimdall data\it''s""'";
+
+    /// <summary>
+    /// A copy started on its own data directory comes back on it, not on the everyday profile.
+    /// </summary>
+    [Fact]
+    public void Build_DataRootGiven_RelaunchesOnIt()
+    {
+        string script = UpdateRelaunchScript.Build(SampleSpec() with { DataRoot = DataRoot + "\\" });
+
+        Assert.Contains(
+            $"$relaunchProcess = Start-Process -FilePath '{RelaunchTarget}' {QuotedDataRootArgument} -PassThru",
+            script,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>A drive root keeps its separator, doubled so that it does not escape the quote.</summary>
+    [Fact]
+    public void Build_DataRootIsADriveRoot_DoublesTheSeparator()
+    {
+        string script = UpdateRelaunchScript.Build(SampleSpec() with { DataRoot = @"D:\" });
+
+        Assert.Contains(@"-ArgumentList '--data-dir ""D:\\""'", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Build_DataRootAndErrorStream_CarriesTheDirectoryThroughTheEnvironment()
+    {
+        string script = UpdateRelaunchScript.Build(
+            SampleSpec(standardErrorPath: StandardErrorPath) with { DataRoot = DataRoot });
+
+        Assert.Contains(
+            $"$env:{UpdateRelaunchScript.RelaunchDataRootVariable} = 'D:\\Heimdall data\\it''s'",
+            script,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            $"'\"%{UpdateRelaunchScript.RelaunchTargetVariable}%\"','--data-dir',"
+                + $"'\"%{UpdateRelaunchScript.RelaunchDataRootVariable}%\"',",
+            script,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Build_DataRootTheProcessorCannotCarry_FallsBackAndKeepsTheDirectory()
+    {
+        string script = UpdateRelaunchScript.Build(
+            SampleSpec(standardErrorPath: StandardErrorPath) with { DataRoot = @"D:\50%" });
+
+        Assert.DoesNotContain("ComSpec", script, StringComparison.Ordinal);
+        Assert.Contains(@"-ArgumentList '--data-dir ""D:\50%""'", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildPowerShellArguments_DataRootGiven_TheBootstrapRelaunchesOnIt()
+    {
+        string bootstrap = DecodeBootstrap(UpdateRelaunchScript.BuildPowerShellArguments(
+            @"C:\Temp\heimdall_relaunch.ps1",
+            ScriptSha256,
+            RelaunchTarget,
+            FailureRecordPath,
+            DataRoot));
+
+        Assert.Contains(
+            $"Start-Process -FilePath $relaunchTarget {QuotedDataRootArgument}",
+            bootstrap,
+            StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData("", false)]

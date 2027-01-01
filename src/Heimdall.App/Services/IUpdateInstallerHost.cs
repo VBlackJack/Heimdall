@@ -57,6 +57,12 @@ internal interface IUpdateInstallerHost
     /// </remarks>
     string? ResolveStandardErrorFilePath();
 
+    /// <summary>
+    /// The data directory this process was started on with <c>--data-dir</c>, or null when it
+    /// runs on the ordinary profile.
+    /// </summary>
+    string? OverriddenDataRoot { get; }
+
     /// <summary>Resolves the absolute path of the PowerShell host the relauncher runs under.</summary>
     string ResolvePowerShellExecutable();
 

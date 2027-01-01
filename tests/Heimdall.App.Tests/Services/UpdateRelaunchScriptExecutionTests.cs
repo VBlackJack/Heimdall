@@ -728,6 +728,41 @@ public sealed class UpdateRelaunchScriptExecutionTests
     /// back.
     /// </summary>
     [Trait("Category", "CIUnstable")]
+    /// <summary>
+    /// All three relaunch forms hand the data directory to the application as one argument,
+    /// through a name with a space, an ampersand and an apostrophe.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PowerShellHosts))]
+    public async Task Relaunch_OnADataDirectory_HandsItToTheApplication(string powerShellHost)
+    {
+        foreach (string form in new[] { "plain", "command processor", "bootstrap" })
+        {
+            using var sandbox = new UpdateScriptSandbox();
+            sandbox.PlaceInstaller(exitCode: 0);
+            string dataRoot = Path.Combine(sandbox.Root, "my data & it's");
+            sandbox.DataRootOverride = dataRoot;
+            if (form == "command processor")
+            {
+                sandbox.StandardErrorPathOverride = Path.Combine(sandbox.Root, "logs", "stderr.log");
+            }
+
+            if (form == "bootstrap")
+            {
+                await sandbox.RunViaBootstrapAsync(
+                    powerShellHost,
+                    tamperAfterHashing: path => File.AppendAllText(path, "#"));
+            }
+            else
+            {
+                await sandbox.RunAsync(powerShellHost);
+            }
+
+            await sandbox.WaitForRoleAsync(RelaunchRole);
+            Assert.Equal(new[] { "--data-dir", dataRoot }, sandbox.RelaunchArguments());
+        }
+    }
+
     [Theory]
     [MemberData(nameof(PowerShellHosts))]
     public async Task Bootstrap_ScriptChangedAfterHashing_RefusesAndStillRelaunches(string powerShellHost)
@@ -1612,6 +1647,20 @@ public sealed class UpdateRelaunchScriptExecutionTests
 
         internal int InstallerExitCode { get; private set; }
 
+        /// <summary>The data directory the application was started on, when it was given one.</summary>
+        internal string? DataRootOverride { get; set; }
+
+        internal string? StandardErrorPathOverride { get; set; }
+
+        /// <summary>What the relaunched stand-in was started with, one argument per line.</summary>
+        internal string[] RelaunchArguments()
+        {
+            string path = $"{SequencePath}.{RelaunchRole}.args";
+            return File.Exists(path)
+                ? ReadSharedText(path).Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)
+                : [];
+        }
+
         /// <summary>
         /// The process the script waits on. By default a stand-in that has already
         /// exited, so the wait returns at once and the probe that follows it finds
@@ -1756,7 +1805,9 @@ public sealed class UpdateRelaunchScriptExecutionTests
                 InstallerArguments: $"--role {InstallerRole} --exit-code {InstallerExitCode}",
                 WaitTimeoutSeconds: WaitTimeoutSecondsOverride ?? TestWaitTimeoutSeconds,
                 LogPath: withLog ? LogPath : null,
-                FailureRecordPath: FailureRecordPath);
+                FailureRecordPath: FailureRecordPath,
+                StandardErrorPath: StandardErrorPathOverride,
+                DataRoot: DataRootOverride);
         }
 
         /// <summary>
@@ -1818,7 +1869,8 @@ public sealed class UpdateRelaunchScriptExecutionTests
                 ScriptPath,
                 digest,
                 TargetExecutablePath,
-                FailureRecordPath);
+                FailureRecordPath,
+                DataRootOverride);
 
             _lastRun = await RunBootstrapHostAsync(
                 powerShellHost,

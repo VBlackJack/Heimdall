@@ -132,6 +132,9 @@ internal sealed class SystemUpdateInstallerHost : IUpdateInstallerHost
     /// Every failure answers null - a diagnostic that cannot be located is simply not carried
     /// forward, and must never be allowed to interrupt an update.
     /// </remarks>
+    public string? OverriddenDataRoot =>
+        ApplicationDataPathResolver.IsOverridden ? ApplicationDataPathResolver.Resolve() : null;
+
     public string? ResolveStandardErrorFilePath()
     {
         try
