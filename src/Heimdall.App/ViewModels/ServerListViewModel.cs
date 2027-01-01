@@ -1827,7 +1827,8 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
     /// </summary>
     /// <remarks>
     /// <see cref="ServerProfileDto.AllowCredentialPrompt"/> stays false: a pane adds no password
-    /// question of its own. A vault failure goes to the status line and is handed back, so the
+    /// question of its own. The lookup is not announced: the pane shows its own Connecting
+    /// overlay, and nothing would replace the line once it is connected. A vault failure goes to the status line and is handed back, so the
     /// caller can say it again after the connect error.
     /// </remarks>
     internal async Task<PaneCredentials> PreparePaneCredentialsAsync(
@@ -1848,8 +1849,7 @@ public partial class ServerListViewModel : ObservableObject, IDisposable, ISessi
             {
                 vaultFailure = message;
                 StatusMessageRequested?.Invoke(message);
-            },
-            announceLookup: true);
+            });
 
         SharedCredentialApplier.SharedCredentialPlan? sharedCredentials = null;
         if (_sharedCredentials is not null && SharedSessionIds.IsSharedProfile(serverDto))
